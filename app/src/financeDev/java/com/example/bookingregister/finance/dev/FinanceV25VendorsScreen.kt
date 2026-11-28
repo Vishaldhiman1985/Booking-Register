@@ -78,6 +78,41 @@ internal class FinanceV25VendorsScreen(
         val billed get() = bills.fold(0L) { a, b -> Math.addExact(a, b.amount) }
     }
 
+    /** Display-only projection: each actual cash payment is shown once, even when allocated to several bills. */
+    private fun bankStyleEvents(
+        ledger: FinanceActivityStore,
+        events: List<FinanceActivityStore.Event>,
+        payments: List<FinanceActivityStore.Payment>
+    ): List<FinanceActivityStore.Event> {
+        val paymentsById = payments.associateBy { it.id }
+        val paymentsAsOne = events.filter { it.type == "PAYMENT" }
+            .groupBy { ledger.paymentIdForEvent(it.id) ?: it.id }
+            .map { (paymentId, allocations) ->
+                val first = allocations.first()
+                val actual = paymentsById[paymentId]
+                    ?: error("Unable to identify original cash payment $paymentId")
+                first.copy(
+                    id = "payment:$paymentId",
+                    title = "Payment Made",
+                    detail = actual.method + if (actual.reference.isBlank()) "" else " · ${actual.reference}",
+                    amount = actual.amount,
+                    billId = null
+                )
+            }
+        return (events.filter { it.type != "PAYMENT" } + paymentsAsOne).sortedWith(
+            compareByDescending<FinanceActivityStore.Event> { it.date }
+                .thenBy { when (it.type) {
+                    "PAYMENT" -> 0
+                    "REVERSAL" -> 1
+                    "ADVANCE" -> 2
+                    "ADJUSTMENT" -> 3
+                    "BILL" -> 4
+                    else -> 5
+                } }
+                .thenByDescending { it.id }
+        )
+    }
+
     private fun accounts(): List<Account> {
         val master = HotelPurchaseVendorStore(activity)
         val suppliers = master.allIncludingArchived().filter { isVendor(it.id) }
@@ -88,7 +123,11 @@ internal class FinanceV25VendorsScreen(
             val today = LocalDate.now()
             val bills = ledger.bills().filter { isVendor(it.vendorId) && !LocalDate.parse(it.date).isAfter(today) }
             val payments = ledger.payments().filter { isVendor(it.vendorId) && !LocalDate.parse(it.date).isAfter(today) }
-            val events = ledger.events().filter { isVendor(it.vendorId) && !LocalDate.parse(it.date).isAfter(today) }
+            val events = bankStyleEvents(
+                ledger,
+                ledger.events().filter { isVendor(it.vendorId) && !LocalDate.parse(it.date).isAfter(today) },
+                ledger.payments(includeReversed = true).filter { isVendor(it.vendorId) }
+            )
             bills.forEach { names.putIfAbsent(it.vendorId, it.vendor) }
             payments.forEach { names.putIfAbsent(it.vendorId, it.vendor) }
             names.map { (id, name) ->
@@ -232,18 +271,70 @@ internal class FinanceV25VendorsScreen(
             }
         }
         parent.addView(space(14))
-        parent.addView(label("Recent ledger activity", 16f, true))
-        parent.addView(label("Bills and payments below are from the existing payable ledger only.", 11f, false, muted))
+        parent.addView(label("Vendor Statement", 16f, true))
+        parent.addView(label("Newest first · One row for each actual payment · Bills increase dues, payments reduce dues", 11f, false, muted))
         parent.addView(space(8))
         if (account.events.isEmpty()) parent.addView(label("No recorded entries yet.", 13f, false, muted))
         account.events.take(80).forEach { entry ->
+            val isPayment = entry.type == "PAYMENT"
+            val isAdvance = entry.type == "ADVANCE"
+            val isBill = entry.type == "BILL"
+            val bill = if (isBill) account.bills.firstOrNull { it.id == entry.billId } else null
+            val color = when {
+                isPayment -> forest
+                isAdvance -> Color.rgb(154, 90, 9)
+                isBill && bill?.source == "PO" -> Color.rgb(37, 99, 164)
+                isBill && bill?.source == "MANUAL" -> Color.rgb(154, 90, 9)
+                isBill && bill?.source == "FIXED" -> Color.rgb(111, 75, 150)
+                entry.type == "REVERSAL" -> danger
+                else -> ink
+            }
+            val symbol = when (entry.type) {
+                "PAYMENT" -> "💸"
+                "BILL" -> when (bill?.source) {
+                    "PO" -> "📋"
+                    "MANUAL" -> "🛍"
+                    "FIXED" -> "📅"
+                    "PAYROLL" -> "👤"
+                    else -> "🧾"
+                }
+                "ADVANCE" -> "💰"
+                "REVERSAL" -> "↶"
+                "ADJUSTMENT" -> "↔"
+                else -> "•"
+            }
+            val title = when (entry.type) {
+                "PAYMENT" -> "Payment Made"
+                "ADVANCE" -> "Advance Paid"
+                "BILL" -> entry.title
+                else -> entry.title
+            }
+            val detail = "${entry.date} · " + when (entry.type) {
+                "BILL" -> when (bill?.source) {
+                    "PO" -> "Purchase Order Bill"
+                    "MANUAL" -> "Direct / Manual Expense"
+                    "FIXED" -> "Recurring Bill"
+                    "PAYROLL" -> "Payroll"
+                    else -> "Bill received"
+                } + (bill?.status?.let { " · $it" } ?: "")
+                "PAYMENT" -> "Money paid"
+                "ADVANCE" -> "Vendor advance"
+                "ADJUSTMENT" -> "Advance applied (no new payment)"
+                else -> entry.type.lowercase().replaceFirstChar { it.uppercase() }
+            }
+            val signedAmount = when (entry.type) {
+                "BILL" -> "+${money(entry.amount)}"
+                "PAYMENT", "ADVANCE" -> "−${money(entry.amount)}"
+                else -> money(entry.amount)
+            }
             parent.addView(card().apply {
                 addView(row().apply {
+                    addView(label(symbol, 21f, true, color), LinearLayout.LayoutParams(dp(31), -2))
                     addView(col().apply {
-                        addView(label(entry.title, 13f, true))
-                        addView(label("${entry.date} · ${entry.type}", 11f, false, muted))
+                        addView(label(title, 13f, true, color))
+                        addView(label(detail, 11f, false, muted))
                     }, LinearLayout.LayoutParams(0, -2, 1f))
-                    addView(label(money(entry.amount), 13f, true))
+                    addView(label(signedAmount, 13f, true, color))
                 })
             })
             parent.addView(space(6))
@@ -266,9 +357,13 @@ internal class FinanceV25VendorsScreen(
             listOf("Vendor", account.name), listOf("Outstanding paise", account.due.toString()),
             listOf("Unallocated advance paise", account.advances.toString()),
             listOf("Note", "Earlier manual settled amounts may not have actual payment dates"),
-            listOf("Date", "Event ID", "Event Type", "Title", "Details", "Amount (paise)"))
-        account.events.sortedWith(compareBy<FinanceActivityStore.Event> { it.date }.thenBy { it.id }).forEach { e ->
-            rows.add(listOf(e.date, e.id, e.type, e.title, e.detail, e.amount.toString()))
+            listOf("Date", "Event ID", "Event Type", "Title", "Details", "Bill (+) paise", "Payment (-) paise", "Other event paise"))
+        account.events.forEach { e ->
+            val bill = if (e.type == "BILL") e.amount else 0L
+            val paid = if (e.type == "PAYMENT" || e.type == "ADVANCE") -e.amount else 0L
+            val other = if (e.type != "BILL" && e.type != "PAYMENT" && e.type != "ADVANCE") e.amount else 0L
+            rows.add(listOf(e.date, e.id, e.type, e.title, e.detail,
+                bill.toString(), paid.toString(), other.toString()))
         }
         return "$title-ledger.csv" to rows.joinToString("\r\n") { r -> r.joinToString(",", transform = ::csv) }
     }

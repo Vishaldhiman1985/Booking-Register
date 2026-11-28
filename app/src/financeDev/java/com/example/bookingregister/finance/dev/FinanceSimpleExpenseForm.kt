@@ -111,20 +111,18 @@ internal class FinanceSimpleExpenseForm(
             FinanceDemoDraftPolicy.vendors.any { it.code == code } && vendors.none { it.code == code }
         }?.let { code -> FinanceDemoDraftPolicy.vendors.firstOrNull { it.code == code } }
         val vendorOptions = vendors + listOfNotNull(legacyVendor)
-        // Choose a registered vendor first; never silently default a new bill to "no payee".
-        val payeeCodes = listOf("__select__", "no_payee", "one_time") + vendorOptions.map { it.code }
-        val selectedVendorIndex = payeeCodes.indexOfFirst { it == existing?.vendorCode }.let { index ->
-            if (existing?.vendorCode?.startsWith("one_time:") == true) 2 else index.coerceAtLeast(0)
-        }
+        // Only Random Purchase (immediate paid) or listed vendors are selectable for new entries.
+        // Historical one-time payees are preserved; never silently rewrite old source records.
+        val payeeCodes = listOf("__select__", "no_payee") + vendorOptions.map { it.code }
+        val selectedVendorIndex = payeeCodes.indexOfFirst { it == existing?.vendorCode }.coerceAtLeast(0)
 
         val form = column().apply { setPadding(dp(16), dp(9), dp(16), dp(20)) }
         val categoryPicker = spinner(listOf("Select expense category"))
         val typePicker = spinner(listOf("Select expense type"))
-        val vendor = spinner(listOf("Select vendor", "No vendor / payee", "One-time supplier") + vendorOptions.map { it.name })
+        val vendor = spinner(listOf("Select supplier", "Random Purchase") + vendorOptions.map { it.name })
         vendor.setSelection(selectedVendorIndex)
         val vendorMaster = HotelPurchaseVendorStore(activity)
-        val oneTimeName = edit("Supplier name", existing?.vendorCode
-            ?.takeIf { it.startsWith("one_time:") }?.removePrefix("one_time:").orEmpty())
+
         val amount = edit("0.00", existing?.let {
             FinanceDemoDraftPolicy.moneyText(it.amountPaise).removePrefix("₹")
         }.orEmpty()).apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }
@@ -161,7 +159,7 @@ internal class FinanceSimpleExpenseForm(
         var chosenCode: String? = null
 
         fun registeredVendor(): FinanceDemoDraftPolicy.VendorOption? =
-            vendorOptions.getOrNull(vendor.selectedItemPosition - 3)
+            vendorOptions.getOrNull(vendor.selectedItemPosition - 2)
         fun masterCodes(): Set<String> = registeredVendor()?.let { vendorMaster.typeCodes(it.code) }.orEmpty()
         fun legacyCategories(): Set<String>? = registeredVendor()?.let { vendorCategoryPrefs.allowed(it.code) }
         fun selectedType() = choices.getOrNull(typePicker.selectedItemPosition - 1)
@@ -205,9 +203,9 @@ internal class FinanceSimpleExpenseForm(
             val index = choices.indexOfFirst { it.second.code == prefer }
             typePicker.setSelection(if (index >= 0) index + 1 else 0)
             selectionHelp.text = when {
-                vendor.selectedItemPosition == 0 -> "Choose a vendor to start."
+                vendor.selectedItemPosition == 0 -> "Select Random Purchase or a listed vendor."
                 selectedCategory == null -> "Choose an expense category."
-                choices.isEmpty() -> "No expense types assigned to this vendor/category. Edit the vendor from Vendors."
+                choices.isEmpty() -> if (vendorChosen) "No expense types assigned to this vendor/category. Edit the vendor from Vendors." else "No active expense types for this category."
                 else -> ""
             }
             selectionHelp.visibility = if (selectionHelp.text.isEmpty()) View.GONE else View.VISIBLE
@@ -251,10 +249,7 @@ internal class FinanceSimpleExpenseForm(
         }
 
         // Everyday entry is intentionally short and in a fixed order.
-        field(form, "1 · VENDOR *", vendor)
-        oneTimeName.visibility = if (selectedVendorIndex == 2) View.VISIBLE else View.GONE
-        form.addView(oneTimeName)
-        form.addView(gap(8))
+        field(form, "1 · SUPPLIER / PURCHASE *", vendor)
         field(form, "2 · EXPENSE CATEGORY *", categoryPicker)
         field(form, "3 · EXPENSE TYPE *", typePicker)
         field(form, "4 · TOTAL BILL AMOUNT (₹) *", amount)
@@ -262,10 +257,19 @@ internal class FinanceSimpleExpenseForm(
         val paidContainer = column()
         field(paidContainer, "AMOUNT PAID (₹) *", paid)
         form.addView(paidContainer)
+        val randomPurchaseHint = notice("Random Purchase must be fully paid now. No vendor payable is created.")
+        form.addView(randomPurchaseHint)
         field(form, "6 · GST BILL RECEIVED? *", gst)
+        var wasRandom = vendor.selectedItemPosition == 1
         fun updatePaid() {
-            paidContainer.visibility = if (statuses[payment.selectedItemPosition] ==
+            val random = vendor.selectedItemPosition == 1
+            if (random) payment.setSelection(statuses.indexOf(FinanceDemoDraftPolicy.PaymentStatus.PAID))
+            else if (wasRandom) payment.setSelection(statuses.indexOf(FinanceDemoDraftPolicy.PaymentStatus.NOT_PAID))
+            wasRandom = random
+            payment.isEnabled = !random
+            paidContainer.visibility = if (!random && statuses[payment.selectedItemPosition] ==
                 FinanceDemoDraftPolicy.PaymentStatus.PARTIALLY_PAID) View.VISIBLE else View.GONE
+            randomPurchaseHint.visibility = if (random) View.VISIBLE else View.GONE
         }
         payment.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -316,12 +320,12 @@ internal class FinanceSimpleExpenseForm(
         vendor.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                oneTimeName.visibility = if (position == 2) View.VISIBLE else View.GONE
-                vendorCategoriesLink.visibility = if (position >= 3) View.VISIBLE else View.GONE
+                vendorCategoriesLink.visibility = if (position >= 2) View.VISIBLE else View.GONE
+                updatePaid()
                 refreshCategories(if (existing?.vendorCode == payeeCodes.getOrNull(position)) previousType?.first?.code else null)
             }
         }
-        vendorCategoriesLink.visibility = if (vendor.selectedItemPosition >= 3) View.VISIBLE else View.GONE
+        vendorCategoriesLink.visibility = if (vendor.selectedItemPosition >= 2) View.VISIBLE else View.GONE
         refreshCategories(previousType?.first?.code)
 
         val reason = if (existing != null) edit("Why are you changing this expense?", multiline = true).also {
@@ -344,7 +348,7 @@ internal class FinanceSimpleExpenseForm(
                     require(category.code != FinanceExpenseCategoryRules.STAFF_ONLY) {
                         "Staff & Employee Benefits must be managed in Manpower"
                     }
-                    require(vendor.selectedItemPosition > 0) { "Choose a vendor first" }
+                    require(vendor.selectedItemPosition > 0) { "Choose Random Purchase or a listed vendor" }
                     val registeredCode = registeredVendor()?.code
                     if (registeredCode != null) {
                         require(FinanceV25VendorSelectionPolicy.permitted(category.code, expenseType.code,
@@ -358,15 +362,8 @@ internal class FinanceSimpleExpenseForm(
                         (existing != null && expenseType.code == existing.expenseTypeCode && category.code == previousType?.first?.code)) {
                         "This expense type is disabled for the property"
                     }
-                    val payee = when (vendor.selectedItemPosition) {
-                        1 -> "no_payee"
-                        2 -> {
-                            val name = oneTimeName.text.toString().trim()
-                            require(name.isNotBlank() && name.length <= 120) { "Enter a one-time supplier name (max 120 characters)" }
-                            "one_time:$name"
-                        }
-                        else -> vendorOptions[vendor.selectedItemPosition - 3].code
-                    }
+                    val payee = if (vendor.selectedItemPosition == 1) "no_payee"
+                        else vendorOptions[vendor.selectedItemPosition - 2].code
                     val total = FinanceDemoDraftPolicy.parseMoney(amount.text.toString())
                     val payStatus = statuses[payment.selectedItemPosition]
                     val paidAmount = when (payStatus) {
@@ -374,6 +371,10 @@ internal class FinanceSimpleExpenseForm(
                         FinanceDemoDraftPolicy.PaymentStatus.PAID -> total
                         FinanceDemoDraftPolicy.PaymentStatus.PARTIALLY_PAID ->
                             FinanceDemoDraftPolicy.parseMoney(paid.text.toString())
+                    }
+                    require(payee != "no_payee" ||
+                        (payStatus == FinanceDemoDraftPolicy.PaymentStatus.PAID && paidAmount == total)) {
+                        "Random Purchase must be paid in full. Select a listed vendor for Pay Later."
                     }
                     if (existing == null) require(gst.selectedItemPosition != 0) {
                         "Choose GST bill received or Non-GST bill"

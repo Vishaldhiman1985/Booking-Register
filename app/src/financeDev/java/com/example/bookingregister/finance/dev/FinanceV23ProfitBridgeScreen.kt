@@ -49,6 +49,9 @@ internal class FinanceV23ProfitBridgeScreen(private val activity: AppCompatActiv
         YearMonth.parse(month)
         val context = activity.applicationContext
         val (bills, revenues) = FinanceActivityStore(context).use { store ->
+            // Only sync PO bills here: a full synchronize() without local drafts
+            // could otherwise deactivate historical manual source rows.
+            store.synchronizePurchaseOrders()
             store.bills().filter { it.period == month } to store.revenueRecords(month)
         }
         val links = FinanceExpenseStockLinkStore(context).all().associateBy { it.draftId }
@@ -59,8 +62,18 @@ internal class FinanceV23ProfitBridgeScreen(private val activity: AppCompatActiv
             if (link?.state == FinanceExpenseStockPolicy.PENDING) {
                 issues.add("Pending stock receipt for bill ${bill.id}; inventory classification remains uncertain")
             }
-            val purchased = link?.state == FinanceExpenseStockPolicy.RECEIVED_DIRECT ||
+            // PO invoices are vendor payables, but inventory cost enters P&L via
+            // actual stock consumption. Do NOT count stock purchases twice.
+            val purchased = bill.source == "PO" ||
+                link?.state == FinanceExpenseStockPolicy.RECEIVED_DIRECT ||
                 link?.state == FinanceExpenseStockPolicy.LINKED_PO
+            if (bill.source == "PO") {
+                val orderId = bill.id.removePrefix("po:")
+                val missing = HotelPurchaseSimpleClosureStore(context).get(orderId).unavailable
+                if (missing.values.any { it > 0.000001 }) {
+                    issues.add("PO ${orderId.take(8)} includes unavailable goods: review any vendor charge for unreceived items before final P&L approval")
+                }
+            }
             FinanceV23ProfitBridgePolicy.Expense(bill.id,month,bill.department,bill.amount,purchased)
         }
         val payroll = FinancePayrollStore(context).use { store ->

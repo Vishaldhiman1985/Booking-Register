@@ -419,7 +419,10 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
                             ))
                             closures.saveUpdate(order.id, finalBill, receiptId,
                                 if (first) "First delivery" else "Remaining goods update", unavailable)
-                            if (complete) closures.close(order, receipts.forOrder(order.id), totalUnavailable, finalBill)
+                            if (complete) {
+                                closures.close(order, receipts.forOrder(order.id), totalUnavailable, finalBill)
+                                if (finalBill != null) postCompletedPurchaseWithoutChangingDelivery()
+                            }
                             dialog.dismiss()
                             onChanged()
                             toast(if (complete && finalBill == null) "Goods received · Pending Invoice" else if (complete) "Order delivered and invoice recorded" else "Short delivery saved")
@@ -430,6 +433,15 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
                         }
                     }.show()
             } catch (error: Exception) { toast(error.message ?: "Correct the quantities") }
+        }
+    }
+
+    private fun postCompletedPurchaseWithoutChangingDelivery() {
+        try {
+            FinanceActivityStore(activity).use { it.synchronizePurchaseOrders() }
+        } catch (error: Exception) {
+            android.util.Log.e("FinancePOAutoBill", "Invoice recorded; payable will retry on ledger refresh", error)
+            toast("Purchase saved. Vendor payable needs a retry: open Expenses or Vendors.")
         }
     }
 
@@ -500,6 +512,7 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
                 }
                 try {
                     closures.recordInvoice(order.id, finalAmount)
+                    postCompletedPurchaseWithoutChangingDelivery()
                     dialog.dismiss()
                     onChanged()
                     toast("Invoice recorded · Order completed")

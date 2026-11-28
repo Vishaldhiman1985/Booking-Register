@@ -63,12 +63,14 @@ internal class FinanceMonthlyExpenseReportScreen(private val activity: AppCompat
                             ?: draft?.category?.takeIf{it.isNotBlank()} ?: "Needs classification"
                     "FIXED"->fixedRule?.category?.takeIf{it.isNotBlank()} ?: "Needs classification · recurring"
                     "PAYROLL"-> if(bill.title.startsWith("Salary ·")) "Salaries & Wages" else "Employee Benefits"
+                    "PO"->"Inventory Purchases"
                     else->"Needs classification"
                 }
                 val type=when(source) {
                     "MANUAL"->mapped?.second?.name ?: draft?.expenseTypeLabel ?: bill.title
                     "FIXED"->fixedRule?.type ?: bill.title
                     "PAYROLL"->if(bill.title.startsWith("Salary ·")) "Monthly salary" else "Company benefit"
+                    "PO"->"Verified supplier invoice"
                     else->bill.title
                 }
                 FinanceMonthlyExpenseReportPolicy.Expense(

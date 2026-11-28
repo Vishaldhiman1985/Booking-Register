@@ -131,6 +131,9 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         currentTab = savedInstanceState?.getString("finance_dev_tab")
             ?.takeIf { it in tabs || it == "Payments" } ?: "Expenses"
         selectedVendorId = savedInstanceState?.getString("finance_v25_selected_vendor")
+        // Capture legacy completed invoices BEFORE any Step 2 accounting synchronization.
+        // This one-time baseline protects older/manual purchases from new auto-posting.
+        FinancePoAutoBillActivationStore(applicationContext).activate()
         refresh()
     }
 
@@ -296,7 +299,8 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                     currentTab = "Vendors"
                     paymentVendorIndex = null
                     refresh()
-                }
+                },
+                { eventId -> openExpenseCorrection(eventId, snapshot.drafts) }
             ).render(content, snapshot.drafts, expenseFilter)
             "Payments" -> FinanceV25PaymentsDuesScreen(this) { refresh() }.render(
                 content, snapshot.drafts
@@ -326,6 +330,13 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
             "Manpower" -> FinanceManpowerDirectoryScreen(this) { refresh() }.render(content)
             "Reports" -> {
                 FinanceMonthlyExpenseReportScreen(this).render(content, snapshot.drafts)
+                content.addView(Button(this).apply {
+                    text = "Performance charts | Weekly / Monthly / Annual (Preview)"
+                    isAllCaps = false
+                    setOnClickListener {
+                        FinancePerformanceReportsScreen(this@FinanceDevSafetyActivity).show(snapshot.drafts)
+                    }
+                }, 0)
                 content.addView(Button(this).apply {
                     text = "Accounting review / CA records"
                     isAllCaps = false
@@ -635,6 +646,49 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
             page.addView(label("${snapshot.discardedCount} discarded draft(s) retained in local history.", 12f, muted, false))
         }
         page.addView(space(82)) // Keep the last card clear of the floating Add Expense button.
+    }
+
+    /** Long press edits an existing manual expense only; never rewrites PO, rent or payroll sources. */
+    private fun openExpenseCorrection(eventId: String, drafts: List<FinanceDemoDraftBill>) {
+        try {
+            require(eventId.startsWith("bill:")) { "Hold an expense bill to correct it" }
+            val billId = eventId.removePrefix("bill:")
+            val bill = FinanceActivityStore(this).use { it.bill(billId) }
+                ?: error("Expense no longer available. Refresh this screen.")
+            when (bill.source) {
+                "MANUAL" -> {
+                    val draft = drafts.firstOrNull { "manual:${it.draftId}" == bill.id }
+                        ?: error("Original expense not found. Refresh this screen.")
+                    showExpenseForm(draft)
+                }
+                "PO" -> AlertDialog.Builder(this)
+                    .setTitle("Purchase Order expense")
+                    .setMessage("This bill is linked to received goods. Correct its invoice or delivery in Purchasing; do not create a second expense.")
+                    .setPositiveButton("Open Purchasing") { _, _ ->
+                        currentTab = "Purchase"
+                        refresh()
+                    }.setNegativeButton("Close", null).show()
+                "FIXED" -> AlertDialog.Builder(this)
+                    .setTitle("Recurring expense")
+                    .setMessage("This bill comes from a recurring rule. Correct it in Recurring Expenses to preserve its history.")
+                    .setPositiveButton("Open Recurring") { _, _ ->
+                        FinanceFixedExpensesScreen(this) { refresh() }.show()
+                    }.setNegativeButton("Close", null).show()
+                "PAYROLL" -> AlertDialog.Builder(this)
+                    .setTitle("Salary expense")
+                    .setMessage("Salary bills are controlled in Manpower. Edit the source there, not in Expenses.")
+                    .setPositiveButton("Open Manpower") { _, _ ->
+                        currentTab = "Manpower"
+                        refresh()
+                    }.setNegativeButton("Close", null).show()
+                else -> AlertDialog.Builder(this)
+                    .setTitle("Correction requires source record")
+                    .setMessage("This expense is linked to another source. Correct the original record with a reason.")
+                    .setPositiveButton("Close", null).show()
+            }
+        } catch (error: Exception) {
+            Toast.makeText(this, error.message ?: "Expense could not be opened", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showStatementDraftActions(draft: FinanceDemoDraftBill) {
@@ -1397,6 +1451,31 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         existing: FinanceDemoDraftBill?,
         initialSelection: Pair<SmartExpenseCategory, SmartExpenseType>? = null
     ) {
+        if (existing != null) {
+            try {
+                // Do not edit a settled obligation or received stock as an ordinary draft.
+                // Historical paid amounts lack actual payment dates, so they also remain locked.
+                val bill = FinanceActivityStore(this).use { it.bill("manual:${existing.draftId}") }
+                    ?: error("Expense is not synchronized yet. Refresh and try again.")
+                val stock = FinanceExpenseStockLinkStore(this).get(existing.draftId)
+                val blocked = when {
+                    bill.allocated > 0L -> "This expense already has a recorded payment. Reverse/correct the payment through the ledger first; the expense cannot be changed silently."
+                    bill.openingPaid > 0L || existing.amountPaidPaise > 0L -> "This expense includes an earlier paid amount without a reliable payment date. Financial correction needs review."
+                    stock?.state == FinanceExpenseStockPolicy.RECEIVED_DIRECT ||
+                        stock?.state == FinanceExpenseStockPolicy.LINKED_PO -> "This expense is linked to confirmed stock. Correct the stock receipt first; amounts and quantities are protected."
+                    else -> null
+                }
+                if (blocked != null) {
+                    AlertDialog.Builder(this).setTitle("Expense correction protected")
+                        .setMessage(blocked)
+                        .setPositiveButton("Close", null).show()
+                    return
+                }
+            } catch (error: Exception) {
+                Toast.makeText(this, error.message ?: "Correction unavailable", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
         FinanceSimpleExpenseForm(
             activity = this,
             catalog = expenseCatalog,
@@ -1411,6 +1490,11 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                 persistCreate(row)
             } else {
                 FinancePeriodEntryLock(this).requireEditOpen(existing.invoiceDate, input.invoiceDate)
+                val current = FinanceActivityStore(this).use { it.bill("manual:${existing.draftId}") }
+                    ?: error("Expense ledger record unavailable. Refresh before editing.")
+                require(current.allocated == 0L && current.openingPaid == 0L && existing.amountPaidPaise == 0L) {
+                    "Expense acquired a payment or settled amount. Correction stopped; no changes saved."
+                }
                 val row = FinanceDemoDraftPolicy.edit(existing, input, editReason, now)
                 FinanceExpenseStockPolicy.requireEditable(existing, row,
                     FinanceExpenseStockLinkStore(this).get(existing.draftId))

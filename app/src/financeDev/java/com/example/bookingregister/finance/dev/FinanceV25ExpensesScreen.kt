@@ -28,7 +28,8 @@ internal class FinanceV25ExpensesScreen(
     private val onChanged: () -> Unit,
     private val onPendingStock: () -> Unit,
     private val onManualActions: (FinanceDemoDraftBill) -> Unit,
-    private val onOpenVendorProfile: (String) -> Unit
+    private val onOpenVendorProfile: (String) -> Unit,
+    private val onLongPressExpense: (String) -> Unit
 ) {
     private val green = Color.rgb(0, 110, 60)
     private val ink = Color.rgb(18, 35, 55)
@@ -581,7 +582,16 @@ internal class FinanceV25ExpensesScreen(
             }
             val bill = e.billId?.let(bills::get)
             typeShown && (bill == null || statusFilter == "All" || bill.status == statusFilter)
-        }.sortedWith(compareByDescending<FinanceActivityStore.Event> { it.date }.thenByDescending { it.id })
+        }.sortedWith(compareByDescending<FinanceActivityStore.Event> { it.date }
+            .thenBy { when (it.type) {
+                "PAYMENT" -> 0
+                "REVERSAL" -> 1
+                "ADVANCE" -> 2
+                "ADJUSTMENT" -> 3
+                "BILL" -> 4
+                else -> 5
+            } }
+            .thenByDescending { it.id })
         val shown = if (showAllActivity) events else events.take(6)
         if (shown.isEmpty()) parent.addView(pageCard().apply {
             addView(text("No transactions in this period.", 13f, muted))
@@ -589,7 +599,13 @@ internal class FinanceV25ExpensesScreen(
         shown.forEach { e ->
             val bill = e.billId?.let(bills::get)
             val badge = when (e.type) {
-                "BILL" -> bill?.status ?: "Bill"
+                "BILL" -> (bill?.status ?: "Bill") + " · " + when (bill?.source) {
+                    "PO" -> "Purchase Order"
+                    "MANUAL" -> "Direct Expense"
+                    "FIXED" -> "Recurring Bill"
+                    "PAYROLL" -> "Payroll"
+                    else -> "Bill"
+                }
                 "PAYMENT" -> "Payment"
                 "ADVANCE" -> "Advance"
                 "REVENUE" -> "Revenue"
@@ -597,8 +613,15 @@ internal class FinanceV25ExpensesScreen(
                 else -> e.type.lowercase().replaceFirstChar { it.uppercase() }
             }
             val icon = when (e.type) {
-                "BILL" -> "▤"
-                "PAYMENT", "ADJUSTMENT", "REVERSAL" -> "↔"
+                "BILL" -> when (bill?.source) {
+                    "PO" -> "📋"
+                    "MANUAL" -> "🛍"
+                    "FIXED" -> "📅"
+                    "PAYROLL" -> "👤"
+                    else -> "🧾"
+                }
+                "PAYMENT" -> "💸"
+                "ADJUSTMENT", "REVERSAL" -> "↔"
                 "ADVANCE" -> "◉"
                 "REVENUE" -> "↗"
                 else -> "▤"
@@ -611,7 +634,7 @@ internal class FinanceV25ExpensesScreen(
             }
             val amountText = when (e.type) {
                 "PAYMENT", "ADVANCE", "ADJUSTMENT" -> "−" + rupees(e.amount)
-                "REVENUE", "REVERSAL" -> "+" + rupees(e.amount)
+                "REVENUE", "REVERSAL", "BILL" -> "+" + rupees(e.amount)
                 else -> rupees(e.amount)
             }
             val card = row().apply {
@@ -627,7 +650,8 @@ internal class FinanceV25ExpensesScreen(
                     addView(text(title, 13f, ink, true).apply { maxLines = 2 })
                     addView(text("${e.vendor} · ${e.date}", 10f, muted).apply { maxLines = 2 })
                     addView(gap(4))
-                    addView(text(badge, 10f, if (badge == "Paid" || badge == "Payment") green else tint, true))
+                    addView(text(badge, 10f, if (badge.startsWith("Paid") || badge == "Payment") green
+                        else if (badge.startsWith("Unpaid")) red else tint, true))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(col().apply {
                     gravity = Gravity.END
@@ -639,6 +663,13 @@ internal class FinanceV25ExpensesScreen(
                 setOnClickListener {
                     FinanceUnifiedStatementScreen(activity, onChanged)
                         .openExpenseEvent(e.id, drafts, onManualActions)
+                }
+                // Simple correction gesture; non-manual bills remain source-locked.
+                if (e.type == "BILL") {
+                    setOnLongClickListener {
+                        onLongPressExpense(e.id)
+                        true
+                    }
                 }
             }
             parent.addView(card); parent.addView(gap(6))

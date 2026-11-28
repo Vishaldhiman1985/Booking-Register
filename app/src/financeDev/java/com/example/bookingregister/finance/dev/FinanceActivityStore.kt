@@ -137,6 +137,24 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
         if(old==null) { db.insertOrThrow("finance_bills",null,values); audit(db,id,"BILL_IMPORTED","$source · $date") }
         else db.update("finance_bills",values,"id=?",arrayOf(id))
     }
+    /** Projects new, verified Purchase Orders into the EXISTING vendor-payables table.
+     * Stable PO IDs are idempotent. This never writes a stock receipt or payment.
+     * Calling this separately does not synchronize/deactivate unrelated manual drafts.
+     */
+    fun synchronizePurchaseOrders() {
+        val candidateBills = FinancePoAutoBillSource(contextForStore).eligibleBills()
+        if (candidateBills.isEmpty()) return
+        transaction { db -> putPurchaseBills(db, candidateBills) }
+    }
+
+    private fun putPurchaseBills(db: SQLiteDatabase, candidates: List<FinancePoAutoBillCandidate>) {
+        candidates.forEach { item ->
+            putBill(db, item.billId, "PO", item.title, item.vendorId, item.vendor,
+                "Unassigned", item.invoiceRecordedDate, item.invoiceRecordedDate,
+                item.period, item.amountPaise, 0L, false)
+        }
+    }
+
     /** Synchronizes existing V16 records without copying or editing their source databases. */
     fun synchronize(drafts:List<FinanceDemoDraftBill> = emptyList(),includeManual:Boolean = true) {
         val fixed=FinanceFixedExpenseStore(contextForStore).use { original ->
@@ -149,6 +167,9 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
         val historical=FinanceDemoDraftPolicy.vendors.associate { it.code to it.name }
         val stock=if(includeManual) FinanceExpenseStockLinkStore(contextForStore).all()
             .filter { it.state==FinanceExpenseStockPolicy.PENDING }.map { it.draftId }.toSet() else emptySet()
+        // Existing completed POs are excluded once at the first Step 2 app launch.
+        // Newly verified ones are read-only source records and receive stable bill IDs.
+        val purchaseBills = FinancePoAutoBillSource(contextForStore).eligibleBills()
         val issuedPayroll=FinancePayrollStore(contextForStore).use { payroll ->
             payroll.issuedRuns().map { run ->
                 run to (payroll.employee(run.employeeId) ?: error("Payroll employee missing"))
@@ -179,6 +200,9 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
                         audit(db,missing,"SOURCE_DRAFT_DISCARDED","Source draft no longer active; no ledger payment allocations")
                     }
             }
+            // Same atomic payable transaction as manually entered, fixed and payroll bills.
+            // Reopening Expenses, Vendors or Payments can repair an interrupted PO import.
+            putPurchaseBills(db, purchaseBills)
             fixed.forEach { (bill,vendorId,payments) ->
                 putBill(db,bill.id,"FIXED",bill.type,vendorId,bill.vendor,bill.department,
                     bill.dueDate,bill.dueDate,bill.month,bill.amount,0L,false)

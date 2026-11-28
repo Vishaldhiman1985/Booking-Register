@@ -199,6 +199,9 @@ internal class FinanceExpenseStockLinkStore(private val context: Context) {
 
     /** PO receipt quantities already appear in stock. Linking never writes another goods receipt. */
     fun attachVerifiedOrder(draft: FinanceDemoDraftBill, order: HotelPurchaseOrder) {
+        require(FinanceActivityStore(context).use { it.bill(FinancePoAutoBillPolicy.billId(order.id)) } == null) {
+            "This Purchase Order is already in Expenses and Vendor Ledger. Do not add it again."
+        }
         val before = get(draft.draftId) ?: error("Stock task not found")
         require(before.state == FinanceExpenseStockPolicy.PENDING) { "This stock task is no longer pending" }
         require(draft.vendorCode == order.vendorId) { "Select the same registered vendor as this Purchase Order" }
@@ -228,6 +231,9 @@ internal class FinanceExpenseStockLinkStore(private val context: Context) {
      * not certify the supplier invoice or create a second receipt/payment.
      */
     fun attachDeliveredOrderByManualMatch(draft: FinanceDemoDraftBill, order: HotelPurchaseOrder) {
+        require(FinanceActivityStore(context).use { it.bill(FinancePoAutoBillPolicy.billId(order.id)) } == null) {
+            "This Purchase Order is already in Expenses and Vendor Ledger. Do not add it again."
+        }
         val before = get(draft.draftId) ?: error("Pending stock task not found; reopen expense")
         require(before.state == FinanceExpenseStockPolicy.PENDING) { "This stock task has already been completed" }
         require(draft.status == FinanceDemoDraftPolicy.STATUS_ACTIVE) { "Expense is no longer active" }
