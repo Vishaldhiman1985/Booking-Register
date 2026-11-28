@@ -313,6 +313,38 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             })
         }
         root.addView(createCard, LinearLayout.LayoutParams(-1, -2))
+        // FINANCE_REINVENTION_PHASE1
+        // These are informative previews, not unfinished transaction buttons.
+        // Existing Purchase Orders and receiving workflows remain unchanged.
+        val futureActions = listOf(
+            "Spot Purchase" to "Immediate goods - Not yet active",
+            "Market Purchase" to "Multi-shop shopping list - Not yet active",
+            "Maintenance" to "Repairs and jobs - Not yet active",
+            "Bills & Services" to "Utilities and services - Not yet active"
+        )
+
+        root.addView(space(14))
+        root.addView(text("Additional Purchase Options", 16f, true))
+        root.addView(space(8))
+
+        futureActions.forEach { (name, detail) ->
+            root.addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(neutralCard, neutralStroke, 14)
+                setPadding(dp(15), dp(12), dp(15), dp(12))
+
+                addView(text(name, 16f, true))
+                addView(text(detail, 12f).apply {
+                    setTextColor(Color.rgb(104, 110, 120))
+                })
+
+                isClickable = false
+                isFocusable = false
+                contentDescription = "$name - Not yet available"
+            }, LinearLayout.LayoutParams(-1, -2))
+
+            root.addView(space(8))
+        }
 
         root.addView(space(16))
         root.addView(homeCard(
