@@ -6,6 +6,9 @@ import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.view.*
 import android.widget.*
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -81,18 +84,46 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
             paint.color=muted;paint.textSize=dp(10).toFloat();captions.forEachIndexed{i,s->if(i==0||i==captions.lastIndex||captions.size<=6||i%((captions.size+4)/5)==0){val tx=(x(i)-paint.measureText(s)/2).coerceIn(0f,maxOf(0f,width-paint.measureText(s)));c.drawText(s,tx,bottom+dp(16),paint)}}
         }
     }
+    @Suppress("DEPRECATION")
     fun show(){
         val dialog=Dialog(activity,android.R.style.Theme_Material_Light_NoActionBar)
         val root=col().apply{setBackgroundColor(white)}
-        val header=row().apply{setBackgroundColor(forest);setPadding(dp(12),dp(10),dp(12),dp(10));addView(label("‹",25f,true,white).apply{setOnClickListener{dialog.dismiss()}});addView(label(if(snapshot.sample)"Finance DEV · Sample reports" else "Booking Register",19f,true,white))}
-        root.addView(header)
+        val header=row().apply{
+            setBackgroundColor(forest)
+            setPadding(dp(8),dp(4),dp(12),dp(4))
+            addView(label("‹",25f,true,white).apply{
+                gravity=Gravity.CENTER
+                minHeight=dp(48)
+                isFocusable=true
+                contentDescription="Back"
+                setOnClickListener{dialog.dismiss()}
+            },LinearLayout.LayoutParams(dp(48),-2))
+            addView(label(if(snapshot.sample)"Finance DEV · Sample reports" else "Booking Register",19f,true,white).apply{
+                maxLines=2
+                ellipsize=android.text.TextUtils.TruncateAt.END
+            },LinearLayout.LayoutParams(0,-2,1f))
+        }
+        root.addView(header,LinearLayout.LayoutParams(-1,-2))
         val body=col().apply{setPadding(dp(10),dp(8),dp(10),dp(12))}
         val scroll=ScrollView(activity).apply{addView(body)}
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));val nav=row();root.addView(nav)
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val nav=row().apply{setBackgroundColor(white);setPadding(dp(4),dp(4),dp(4),dp(4))}
+        root.addView(nav,LinearLayout.LayoutParams(-1,-2))
+        // The full-screen dialog draws behind Android system bars on API 35+.
+        // Keep controls OUT of their touch areas, including three-button/gesture
+        // navigation, display cutouts, rotation and changes in system bar size.
+        // Calculate from the original spacing each dispatch, never accumulated padding.
+        ViewCompat.setOnApplyWindowInsetsListener(root){view,insets->
+            val safe=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left,0,safe.right,0)
+            header.setPadding(dp(8),dp(4)+safe.top,dp(12),dp(4))
+            nav.setPadding(dp(4),dp(4),dp(4),dp(4)+safe.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
         fun render(){
             body.removeAllViews();nav.removeAllViews()
             val names=listOf("Business","Kitchen","Costs")
-            names.forEachIndexed{i,s->nav.addView(textButton(s,page==i){page=i;group=null;typeId=null;recordedCategory=null;recordedAll=false;render()},LinearLayout.LayoutParams(0,-2,1f))}
+            names.forEachIndexed{i,s->nav.addView(textButton(s,page==i){page=i;group=null;typeId=null;recordedCategory=null;recordedAll=false;render();scroll.post{scroll.scrollTo(0,0)}},LinearLayout.LayoutParams(0,-2,1f))}
             val title=if(page==0)"Business Health" else if(page==1)"Kitchen Health" else group?.let{it.title+" Costs"}?:"Cost Efficiency"
             add(body,label(title,24f,true))
             if(!snapshot.sample&&!snapshot.sourceVerified){
@@ -214,7 +245,25 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
 
             }
         }
-        dialog.setContentView(root);dialog.show();dialog.window?.setLayout(-1,-1);render()
+        // Explicit edge-to-edge handling also makes the dialog consistent on older Android.
+        dialog.window?.let{window->
+            WindowCompat.setDecorFitsSystemWindows(window,false)
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+            window.statusBarColor=Color.TRANSPARENT
+            window.navigationBarColor=Color.TRANSPARENT
+        }
+        dialog.setContentView(root)
+        dialog.show()
+        dialog.window?.let{window->
+            window.setLayout(-1,-1)
+            WindowCompat.getInsetsController(window,window.decorView).apply{
+                isAppearanceLightStatusBars=false
+                isAppearanceLightNavigationBars=true
+            }
+        }
+        ViewCompat.requestApplyInsets(root)
+        render()
     }
     private fun ruleSelector(body:LinearLayout,refresh:()->Unit){
         // Session-only controls. Never persist a sample rule or write to Finance.
