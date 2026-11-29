@@ -1,49 +1,53 @@
 package com.example.bookingregister.finance.dev
 
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import android.database.sqlite.SQLiteDatabase
+import com.bookingregister.reporting.RecordedBill
+import com.bookingregister.reporting.RecordedLedger
 import com.bookingregister.reporting.ReportingScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.YearMonth
 
-/**
- * Finance DEV only. Reporting never calls the payable engine's synchronize(),
- * issueThrough(), importRevenue(), or other mutation methods. Opening an existing
- * database with OPEN_READONLY cannot create it or apply SQLiteOpenHelper migrations.
- */
+/** Offline Finance DEV only. No ledger synchronization, migrations, posting or PMS access. */
 internal object FinanceReportingEntry {
-    fun show(activity: AppCompatActivity) {
-        val message = readinessMessage(activity)
-        ReportingScreen(
-            activity,
-            ReportingScreen.Snapshot(
-                days = emptyList(),
-                expenses = emptyList(),
-                propertyNames = emptyMap(),
-                sourceVerified = false,
-                unavailableReason = message
-            )
-        ).show()
+    fun show(activity: AppCompatActivity, drafts:List<FinanceDemoDraftBill>) {
+        val draftSnapshot=drafts.toList()
+        activity.lifecycleScope.launch {
+            val loaded=withContext(Dispatchers.IO) { read(activity,draftSnapshot) }
+            if(activity.isFinishing||activity.isDestroyed)return@launch
+            ReportingScreen(activity,ReportingScreen.Snapshot(
+                days=emptyList(),expenses=emptyList(),propertyNames=emptyMap(),
+                sourceVerified=false,unavailableReason=loaded.second,recorded=loaded.first
+            )).show()
+        }
     }
-
-    private fun readinessMessage(activity: AppCompatActivity): String {
-        val file = activity.getDatabasePath("finance_dev_activity_v17.db")
-        if (!file.isFile) return "Finance records are not yet available. No financial figures can be shown."
+    private fun read(activity:AppCompatActivity,drafts:List<FinanceDemoDraftBill>):Pair<RecordedLedger?,String> {
+        val file=activity.getDatabasePath("finance_dev_activity_v17.db")
+        if(!file.isFile)return null to "No Finance DEV payable register has been created yet."
         return try {
-            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-                // Counts only; no PII, no assumptions about property or source completeness.
-                fun count(query: String): Long = db.rawQuery(query, null).use { cursor ->
-                    check(cursor.moveToFirst())
-                    cursor.getLong(0)
+            // Existing DEV draft list; match stable IDs and the immutable catalog, never a bill title.
+            val manual=drafts.filter{it.propertyId==FinanceDemoDraftPolicy.PROPERTY}.associateBy{"manual:"+it.draftId}
+            val catalog=FinanceExpenseCatalogLoader.load(activity)
+            SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
+                val rows=db.rawQuery("SELECT id,source,department,bill_date,period,amount_paise FROM finance_bills WHERE active=1 ORDER BY bill_date,id",null).use{c->
+                    buildList {
+                        while(c.moveToNext()){
+                            val id=c.getString(0)
+                            val src=c.getString(1)
+                            val code=if(src=="MANUAL")manual[id]?.expenseTypeCode else null
+                            val match=code?.let{catalog.findType(it)}
+                            add(RecordedBill(id,LocalDate.parse(c.getString(3)),YearMonth.parse(c.getString(4)),c.getLong(5),src,c.getString(2),match?.second?.code,match?.second?.name,match?.first?.name))
+                        }
+                    }
                 }
-                val bills = count("SELECT COUNT(*) FROM finance_bills WHERE active=1")
-                val revenue = count("SELECT COUNT(*) FROM finance_revenue")
-                when {
-                    bills == 0L -> "No recorded Finance bills available. Reports require verified expense and sales data."
-                    revenue == 0L -> "No imported sales records available. Reports cannot calculate profit or sales efficiency."
-                    else -> "Finance bills and imported sales are available, but property attribution, expense completeness and occupied room nights are not verified. Profit and efficiency cannot yet be reported reliably."
-                }
+                RecordedLedger(rows,LocalDate.now()) to "Offline Finance DEV · Recorded bills only. Verified sales, occupied room nights, stock consumption and property attribution are not connected."
             }
-        } catch (_: Exception) {
-            "Finance reporting data could not be read or verified. Existing records have not been changed."
+        }catch(_:Exception){
+            null to "Finance reporting records could not be read or verified. Existing records have not been changed."
         }
     }
 }

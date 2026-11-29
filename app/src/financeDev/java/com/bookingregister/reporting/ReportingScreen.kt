@@ -14,7 +14,7 @@ import java.util.Locale
 
 /** Approved reporting design. Immutable inputs only; never calls a finance write or sync. */
 class ReportingScreen(private val activity:Activity,private val snapshot:Snapshot){
-    data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.")
+    data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.",val recorded:RecordedLedger?=null)
     private val engine=ReportEngine(snapshot.days.toList(),snapshot.expenses.toList())
     private val control=CostControl(snapshot.days.toList(),snapshot.expenses.toList())
     private val forest=0xFF064C3A.toInt();private val green=0xFF087B32.toInt();private val red=0xFFD92727.toInt()
@@ -23,6 +23,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
     private var page=0;private var group:ControlGroup?=null;private var typeId:String?=null
     private var property:String?=null;private var selectedMonth:YearMonth?=null;private var grain=Grain.MONTH
     private var primary=true;private var rule=Rule()
+    private var recordedCategory:String?=null;private var recordedAll=false
     private fun dp(n:Int)=(n*activity.resources.displayMetrics.density+.5f).toInt()
     private fun fmt(n:Double?)=n?.let{"₹"+NumberFormat.getNumberInstance(Locale("en","IN")).apply{maximumFractionDigits=0}.format(it/100)}?:"—"
     private fun money(n:Long?)=fmt(n?.toDouble())
@@ -85,10 +86,10 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         fun render(){
             body.removeAllViews();nav.removeAllViews()
             val names=listOf("Business","Kitchen","Costs")
-            names.forEachIndexed{i,s->nav.addView(textButton(s,page==i){page=i;group=null;typeId=null;render()},LinearLayout.LayoutParams(0,-2,1f))}
+            names.forEachIndexed{i,s->nav.addView(textButton(s,page==i){page=i;group=null;typeId=null;recordedCategory=null;recordedAll=false;render()},LinearLayout.LayoutParams(0,-2,1f))}
             val title=if(page==0)"Business Health" else if(page==1)"Kitchen Health" else group?.let{it.title+" Costs"}?:"Cost Efficiency"
             add(body,label(title,24f,true))
-            if(!snapshot.sample&&!snapshot.sourceVerified){add(body,label(snapshot.unavailableReason,14f,true,muted));return}
+            if(!snapshot.sample&&!snapshot.sourceVerified){renderRecorded(body,::render);return}
             select(body,"Property",listOf(null to "All properties")+snapshot.propertyNames.toList(),property){property=it;selectedMonth=null;typeId=null;render()}
             val ids=property?.let{setOf(it)}?:snapshot.propertyNames.keys
             val days=snapshot.days.filter{it.property in ids && !it.date.isAfter(LocalDate.now())}
@@ -183,6 +184,69 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
             }
         }
         dialog.setContentView(root);dialog.show();dialog.window?.setLayout(-1,-1);render()
+    }
+    /** Safe offline projection, not profit, spending, consumption or an efficiency calculation. */
+    private fun renderRecorded(body:LinearLayout, refresh:()->Unit){
+        add(body,label(snapshot.unavailableReason,12f,false,muted))
+        val ledger=snapshot.recorded
+        if(ledger==null||!ledger.hasRows){add(body,label("No recorded bills available.",15f,true,muted));return}
+        val current=YearMonth.from(ledger.asOf)
+        val first=ledger.firstMonth?:current
+        val months=generateSequence(current){it.minusMonths(1).takeIf{m->m>=first}}.take(120).toList()
+        val month=selectedMonth?.takeIf{it in months}?:current
+        select(body,"Month",months.map{it.toString() to it.format(DateTimeFormatter.ofPattern("MMM yyyy",Locale.ENGLISH))},month.toString()){
+            selectedMonth=YearMonth.parse(it!!);refresh()
+        }
+        fun totalTrend(g:ControlGroup?, filter:String?, category:String?, q:Grain=Grain.MONTH):List<RecordedPeriod> =
+            ledger.periods(q,month,g,filter,category)
+        fun showTrend(rows:List<RecordedPeriod>,title:String,q:Grain){
+            val last=rows.last()
+            hero(body,title,money(last.amount),"${last.count} recorded bills · ${last.start.format(DateTimeFormatter.ofPattern("d MMM"))} – ${last.end.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}")
+            chart(body,"Recorded bill trend",rows.map{r->when(q){
+                Grain.WEEK->r.start.format(DateTimeFormatter.ofPattern("dd/MM"))
+                Grain.MONTH->r.start.format(DateTimeFormatter.ofPattern("MMM yy"))
+                Grain.YEAR->"FY "+r.start.year.toString().takeLast(2)+"–"+(r.start.year+1).toString().takeLast(2)
+                Grain.LIFETIME->"Covered history"
+            }},rows.map{it.amount?.toDouble()})
+            add(body,label(if(q==Grain.WEEK)"Bill dates · not cash paid or service-period costs." else "Accounting months · not cash paid or approved consumption. A gap means no records, not verified zero cost.",12f,false,muted))
+        }
+        if(page==0||page==1){
+            add(body,row().apply{Grain.values().forEach{q->addView(textButton(when(q){Grain.WEEK->"Week";Grain.MONTH->"Month";Grain.YEAR->"FY";Grain.LIFETIME->"Lifetime"},grain==q){grain=q;refresh()},LinearLayout.LayoutParams(0,-2,1f))}})
+            val g=if(page==1)ControlGroup.KITCHEN else null
+            showTrend(totalTrend(g,null,null,grain),if(page==1)"Mapped kitchen bills" else "Recorded payable bills",grain)
+            add(body,card().apply{
+                addView(label(if(page==1)"Kitchen Profit / Loss" else "Business Profit / Loss",16f,true))
+                addView(label("Not available — verified revenue and incurred expenses are required.",14f,false,muted))
+                if(page==1)addView(label("Food Sales Efficiency — occupied room nights and food sales required.",12f,false,muted))
+            })
+            if(page==0&&ledger.unclassified>0)add(body,label("${ledger.unclassified} bills across the recorded history are outside the five mapped control groups or need classification.",12f,false,muted))
+            return
+        }
+        val g=group
+        if(g==null&&!recordedAll){
+            ControlGroup.values().forEach{item->
+                val rows=totalTrend(item,null,null)
+                add(body,card().apply{
+                    addView(row().apply{addView(label(item.title,16f,true),LinearLayout.LayoutParams(0,-2,1f));addView(label(money(rows.last().amount),14f,true,forest));addView(label(" ›",20f,true,forest))})
+                    addView(label("Recorded bills · efficiency pending",12f,false,muted))
+                    addView(Plot(rows.map{""},rows.map{it.amount?.toDouble()},null,"money",false,false),LinearLayout.LayoutParams(-1,dp(55)))
+                    setOnClickListener{group=item;typeId=null;recordedCategory=null;refresh()}
+                })
+            }
+            add(body,textButton("Analyse by expense type or category"){recordedAll=true;typeId=null;recordedCategory=null;refresh()})
+            return
+        }
+        add(body,textButton("‹ All expense groups"){group=null;recordedAll=false;typeId=null;recordedCategory=null;refresh()})
+        val cats=ledger.categories(g)
+        if(cats.isNotEmpty())select(body,"Expense category",listOf(null to "All categories")+cats.map{it to it},recordedCategory){recordedCategory=it;typeId=null;refresh()}
+        val types=ledger.types(g).filter{recordedCategory==null||it.category==recordedCategory}
+        if(types.isNotEmpty())select(body,"Expense type",listOf(null to "All types")+types.map{it.id to it.label},typeId){typeId=it;refresh()}
+        showTrend(totalTrend(g,typeId,recordedCategory),"Recorded bills",Grain.MONTH)
+        add(body,card().apply{
+            addView(label("Are we spending wisely?",16f,true))
+            addView(label("Not enough verified data",16f,true,muted))
+            addView(label("Recorded bills alone cannot establish cost efficiency or waste. No alert or saving estimate is calculated.",13f,false,muted))
+        })
     }
     private fun periodLabel(d:LocalDate)=when(grain){Grain.YEAR->"FY "+(if(d.monthValue>=4)d.year else d.year-1).toString().takeLast(2)+"–"+(if(d.monthValue>=4)d.year+1 else d.year).toString().takeLast(2);Grain.WEEK->d.format(DateTimeFormatter.ofPattern("dd/MM"));else->d.month.name.take(3)}
 }

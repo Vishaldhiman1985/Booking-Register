@@ -341,7 +341,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                     text = "Business, Kitchen & Cost Efficiency"
                     isAllCaps = false
                     minHeight = dp(48)
-                    setOnClickListener { FinanceReportingEntry.show(this@FinanceDevSafetyActivity) }
+                    setOnClickListener { FinanceReportingEntry.show(this@FinanceDevSafetyActivity, snapshot.drafts) }
                 }, 0)
                 content.addView(Button(this).apply {
                     text = "Accounting review / CA records"
