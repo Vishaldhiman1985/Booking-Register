@@ -338,6 +338,12 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                     }
                 }, 0)
                 content.addView(Button(this).apply {
+                    text = "Business, Kitchen & Cost Efficiency"
+                    isAllCaps = false
+                    minHeight = dp(48)
+                    setOnClickListener { FinanceReportingEntry.show(this@FinanceDevSafetyActivity) }
+                }, 0)
+                content.addView(Button(this).apply {
                     text = "Accounting review / CA records"
                     isAllCaps = false
                     setOnClickListener { FinanceV24ControlCenter(this@FinanceDevSafetyActivity, snapshot.drafts).show() }
