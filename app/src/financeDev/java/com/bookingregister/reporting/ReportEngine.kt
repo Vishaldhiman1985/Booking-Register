@@ -11,18 +11,19 @@ enum class Health { IMPROVING, STABLE, WORSENING, MIXED, INSUFFICIENT }
 data class Expense(val id: String, val property: String, val date: LocalDate, val paise: Long,
     val category: String, val type: String, val kind: CostKind, val kitchen: Boolean = false,
     val controlGroup: ControlGroup? = null, val typeId: String = type, val staffBasis: ComparisonBasis? = null)
+internal fun Expense.controllable() = kind==CostKind.VARIABLE || kind==CostKind.MIXED || (kind==CostKind.FIXED && controlGroup==ControlGroup.STAFF_WELFARE && staffBasis!=null)
 data class Day(val property: String, val date: LocalDate, val available: Int, val occupied: Int,
     val revenuePaise: Long, val foodRevenuePaise: Long, val complete: Boolean, val staffDays: Long? = null, val roomRevenuePaise: Long? = null, val maintenancePayrollBudgetPaise: Long? = null)
 data class Scope(val properties: Set<String>, val start: LocalDate, val end: LocalDate)
-data class Filter(val category: String? = null, val type: String? = null, val kind: CostKind? = null)
+data class Filter(val category: String? = null, val type: String? = null, val kind: CostKind? = null, val typeId:String?=null, val controllableOnly:Boolean=false)
 data class Rule(val warningPercent: Double = 10.0, val criticalPercent: Double = 20.0) {
     init { require(warningPercent >= 0 && criticalPercent >= warningPercent && criticalPercent.isFinite()) }
 }
 data class Metrics(val expense: Long, val revenue: Long, val occupied: Long, val available: Long,
     val complete: Boolean, val foodRevenue: Long, val kitchenExpense: Long,
     val fixed: Long, val variable: Long) {
-    val profit: Long get() = revenue - expense
-    val kitchenContribution: Long get() = foodRevenue - kitchenExpense
+    val profit: Long get() = Math.subtractExact(revenue,expense)
+    val kitchenContribution: Long get() = Math.subtractExact(foodRevenue,kitchenExpense)
     val occupancy: Double? get() = ratio(occupied, available, 100.0)
     val perOccupiedPaise: Double? get() = ratio(expense, occupied)
     val revenuePercent: Double? get() = ratio(expense, revenue, 100.0)
@@ -41,7 +42,7 @@ class ReportEngine(private val days: List<Day>, private val expenses: List<Expen
     init {
         require(days.distinctBy { it.property to it.date }.size == days.size) { "Duplicate property-day" }
         require(expenses.distinctBy { it.id }.size == expenses.size) { "Duplicate expense ID" }
-        require(days.all { it.available >= 0 && it.occupied in 0..it.available }) { "Invalid occupancy" }
+        require(days.all { it.available >= 0 && it.occupied in 0..it.available && it.revenuePaise>=0 && it.foodRevenuePaise in 0..it.revenuePaise }) { "Invalid occupancy" }
         require(expenses.all { it.paise >= 0 }) { "Normalize credits before reporting" }
     }
     fun metrics(scope: Scope, filter: Filter = Filter()): Metrics {
@@ -51,7 +52,7 @@ class ReportEngine(private val days: List<Day>, private val expenses: List<Expen
         val selected = es.filter {
             (filter.category == null || it.category == filter.category) &&
             (filter.type == null || it.type == filter.type) &&
-            (filter.kind == null || it.kind == filter.kind)
+            (filter.kind == null || it.kind == filter.kind) && (filter.typeId==null || it.typeId==filter.typeId) && (!filter.controllableOnly || it.controllable())
         }
         val expected = (java.time.temporal.ChronoUnit.DAYS.between(scope.start, scope.end) + 1) * scope.properties.size
         return Metrics(selected.map { it.paise }.checkedSum(), ds.map { it.revenuePaise }.checkedSum(),
