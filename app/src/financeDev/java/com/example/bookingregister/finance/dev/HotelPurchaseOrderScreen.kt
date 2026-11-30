@@ -552,6 +552,8 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             initialGroupId = selectedCategoryId,
             initialQuery = query,
             reviewLabel = "Review Order  →",
+            orderSearchFrequency = orders.all().filter { it.vendorId == selectedVendorId && it.status == "PLACED" }
+                .flatMap { order -> order.lines.map { it.itemId } }.groupingBy { it }.eachCount(),
             onStateChanged = { groupId, textValue ->
                 selectedCategoryId = groupId
                 query = textValue

@@ -85,6 +85,7 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
         initialQuery: String,
         reviewLabel: String,
         onStateChanged: (groupId: String?, query: String) -> Unit,
+        orderSearchFrequency: Map<String, Int>? = null,
         onReview: () -> Unit
     ) {
         val purchaseUnits = FinancePurchaseUnitPreferences(activity)
@@ -171,7 +172,9 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
                 }, LinearLayout.LayoutParams(-1, dp(52)))
                 left.addView(space(3))
             }
-            val visible = FinanceSharedItemSelectionPolicy.displayedItems(activeItems, selectedGroupId, query)
+            val visible = if (orderSearchFrequency != null) {
+                FinanceOrderItemSearch.displayedItems(activeItems, selectedGroupId, query, orderSearchFrequency, quantities)
+            } else FinanceSharedItemSelectionPolicy.displayedItems(activeItems, selectedGroupId, query)
             if (visible.isEmpty()) right.addView(text("No matching items", 13f))
             visible.forEach { item ->
                 val row = LinearLayout(activity).apply {
@@ -179,7 +182,9 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
                     setPadding(dp(5), dp(3), 0, dp(3))
                 }
                 val info = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                info.addView(text(item.name, 13f, true))
+                val label = if (orderSearchFrequency != null && query.isNotBlank())
+                    FinanceOrderItemSearch.displayName(item) else item.name
+                info.addView(text(label, 13f, true))
                 val unit = selectedUnits.getOrPut(item.id) { purchaseUnits.preferred(item) }
                 val unitView = text("", 12f, true)
                 FinancePurchaseUnitSelector.bind(unitView, item.unit, unit) { selectedUnits[item.id] = it }
