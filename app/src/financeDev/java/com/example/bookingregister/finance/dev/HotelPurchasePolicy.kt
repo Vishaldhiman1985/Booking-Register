@@ -40,4 +40,17 @@ object HotelPurchasePolicy {
         return item.active &&
             item.categoryId in vendor.suppliedCategoryIds
     }
+
+    /** Recheck the supplier's catalog at save time, including items hidden by the search. */
+    fun validateOrderItems(
+        vendor: HotelPurchaseVendor,
+        selectedItemIds: Collection<String>,
+        items: List<HotelPurchaseItem>
+    ) {
+        require(selectedItemIds.isNotEmpty()) { "Add at least one item" }
+        val byId = items.associateBy { it.id }
+        require(selectedItemIds.all { id -> byId[id]?.let { canOrder(vendor, it) } == true }) {
+            "Some items are no longer supplied by this vendor. Remove them or choose another supplier."
+        }
+    }
 }

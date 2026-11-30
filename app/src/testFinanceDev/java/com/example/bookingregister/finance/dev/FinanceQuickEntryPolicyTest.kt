@@ -57,4 +57,49 @@ class FinanceQuickEntryPolicyTest {
         assertEquals("Unassigned", order.department)
         HotelPurchaseOrderPolicy.validate(order)
     }
+
+    @Test fun supplierFirstSearchAllowsSeveralSuppliersForTheSameItemGroup() {
+        val groceryVendor = HotelPurchaseVendor("v1", "Grocery Store", "", setOf("grocery"))
+        val supermarket = HotelPurchaseVendor("v2", "Supermarket", "", setOf("grocery", "vegetables", "housekeeping"))
+        val groceryItems = HotelPurchasePolicy.itemsForVendor(groceryVendor, items)
+        val supermarketItems = HotelPurchasePolicy.itemsForVendor(supermarket, items)
+
+        assertEquals(listOf("rice", "atta"), groceryItems.map { it.id })
+        assertEquals("atta", FinanceQuickEntryPolicy.orderedItems(groceryItems, "aata", emptyMap(), emptyMap()).single().id)
+        assertTrue(FinanceQuickEntryPolicy.orderedItems(groceryItems, "lehsun", emptyMap(), emptyMap()).isEmpty())
+        assertEquals("garlic", FinanceQuickEntryPolicy.orderedItems(supermarketItems, "lehsun", emptyMap(), emptyMap()).single().id)
+        assertEquals("master_0578", FinanceQuickEntryPolicy.orderedItems(supermarketItems, "jhaadu", emptyMap(), emptyMap()).single().id)
+        HotelPurchasePolicy.validateOrderItems(groceryVendor, listOf("atta", "rice"), items)
+        HotelPurchasePolicy.validateOrderItems(supermarket, listOf("atta", "garlic"), items)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun orderCannotRetainAnItemFromAnotherSuppliersGroups() {
+        val vendor = HotelPurchaseVendor("v1", "Grocery Store", "", setOf("grocery"))
+        HotelPurchasePolicy.validateOrderItems(vendor, listOf("atta", "garlic"), items)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun orderCannotSilentlyDropArchivedItemsAtSaveTime() {
+        val vendor = HotelPurchaseVendor("v1", "Grocery Store", "", setOf("grocery"))
+        HotelPurchasePolicy.validateOrderItems(vendor, listOf("atta", "archived"), items)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun orderCannotSilentlyDropUnknownItemsAtSaveTime() {
+        val vendor = HotelPurchaseVendor("v1", "Grocery Store", "", setOf("grocery"))
+        HotelPurchasePolicy.validateOrderItems(vendor, listOf("atta", "missing"), items)
+    }
+
+    @Test fun supplierFirstSelectionKeepsEnteredQuantityAndUnit() {
+        val vendor = HotelPurchaseVendor("v1", "Grocery Store", "", setOf("grocery"))
+        val selected = FinanceSharedItemSelectionPolicy.selectedLines(
+            HotelPurchasePolicy.itemsForVendor(vendor, items), mapOf("atta" to 250.0), mapOf("atta" to "gram")
+        ).single()
+        assertEquals("atta", selected.first.id)
+        assertEquals("gram", selected.first.unit)
+        assertEquals(250.0, selected.second, 0.0)
+        assertEquals("kg", flour.unit)
+    }
+
 }
