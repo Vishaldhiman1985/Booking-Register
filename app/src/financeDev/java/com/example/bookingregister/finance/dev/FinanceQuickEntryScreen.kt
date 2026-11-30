@@ -318,8 +318,20 @@ internal class FinanceQuickEntryScreen(private val activity: Activity) {
                         }
                         FinanceDemoDraftPolicy.create(part.input, UUID.randomUUID().toString(), System.currentTimeMillis())
                     }
-                    onSave(parts)
-                    dialog.dismiss()
+                    fun submit() {
+                        try { onSave(parts); dialog.dismiss() }
+                        catch (error: Exception) { warn(error.message ?: "Could not save purchase") }
+                    }
+                    val possibleOrderBill = payee != null && FinancePoAutoBillSource(activity).eligibleBills().any {
+                        it.vendorId == payee.id && it.amountPaise == totalAmount &&
+                            kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(it.invoiceRecordedDate), date)) <= 7L
+                    }
+                    if (possibleOrderBill) AlertDialog.Builder(activity)
+                        .setTitle("Possible duplicate bill")
+                        .setMessage("A delivered order for this supplier has the same bill amount. If it is the same purchase, use that order instead.")
+                        .setNegativeButton("Go back", null)
+                        .setPositiveButton("Different purchase") { _, _ -> submit() }.show()
+                    else submit()
                 } catch (error: Exception) { warn(error.message ?: "Check purchase details") }
             })
             showPage(dialog, root)

@@ -202,9 +202,8 @@ class HotelPurchaseOrderScreen(private val activity: Activity,
     private fun masterItems(): List<HotelPurchaseItem> = customItems.catalogItems()
     private fun chosenVendor(): HotelPurchaseVendor? = vendors.all().firstOrNull { it.id == selectedVendorId }
     private fun availableItems(): List<HotelPurchaseItem> =
-        if (selectedDepartment == "Unassigned") chosenVendor()?.let {
-            HotelPurchasePolicy.itemsForVendor(it, masterItems())
-        }.orEmpty() else quickCatalog.itemsFor(selectedDepartment)
+        if (selectedDepartment == "Unassigned") masterItems()
+        else quickCatalog.itemsFor(selectedDepartment)
 
     private fun matchingVendors(lines: List<HotelPurchaseOrderLine>): List<HotelPurchaseVendor> {
         val byId = masterItems().associateBy { it.id }
@@ -524,10 +523,10 @@ class HotelPurchaseOrderScreen(private val activity: Activity,
         selectorRow.addView(text("Place Order", 20f, true), LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(selectorRow)
         root.addView(text("Finance DEV · Local property", 12f))
-        val departments = FinanceGlobalCatalogDefaults.departments +
-            if (selectedDepartment == "Unassigned") listOf("Unassigned") else emptyList()
+        val departments = FinanceGlobalCatalogDefaults.departments + listOf("Unassigned")
         val spinner = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, departments)
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
+                departments.map { if (it == "Unassigned") "Other / All items" else it })
             setSelection(departments.indexOf(selectedDepartment).coerceAtLeast(0))
             backgroundTintList = android.content.res.ColorStateList.valueOf(pale)
             contentDescription = "Department"

@@ -219,7 +219,8 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         // Respect Android edge-to-edge system bars on modern devices.
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val bottom = if (currentTab == "Purchase") maxOf(bars.bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom) else bars.bottom
+            view.setPadding(bars.left, bars.top, bars.right, bottom)
             insets
         }
         val header = LinearLayout(this).apply {
