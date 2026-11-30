@@ -121,11 +121,14 @@ internal class FinanceExpenseStockScreen(private val activity: Activity) {
     /** Uses exactly the same shared two-rail item picker as Create Purchase Order. */
     private fun directEntry(draft: FinanceDemoDraftBill, link: FinanceExpenseStockLink, onChanged: () -> Unit) {
         val groups = HotelPurchaseCategoryStore(activity).all().filter { it.id in link.groupIds }
-        val items = HotelPurchaseCustomItemStore(activity).catalogItems().filter { it.categoryId in link.groupIds }
+        val purchaseUnits = FinancePurchaseUnitPreferences(activity)
+        val items = HotelPurchaseCustomItemStore(activity).catalogItems().filter {
+            it.categoryId in link.groupIds && purchaseUnits.physical(it)
+        }
         val usable = FinanceSharedItemSelectionPolicy.groupsWithItems(groups, items)
         if (usable.isEmpty()) {
             AlertDialog.Builder(activity).setTitle("No items available")
-                .setMessage("Add items to a linked group in Global Catalog, then reopen this expense.")
+                .setMessage("Add physical items to a linked group in Global Catalog, then reopen this expense. Record service charges without stock.")
                 .setPositiveButton("OK", null).show()
             return
         }
@@ -193,35 +196,17 @@ internal class FinanceExpenseStockScreen(private val activity: Activity) {
                     }
                     val label = column()
                     label.addView(text(product.name, 13f, true))
-                    label.addView(text(product.unit, 11f))
-                    row.addView(label, LinearLayout.LayoutParams(0, dp(54), 1f))
-                    val field = edit("Qty").apply {
-                        gravity = Gravity.CENTER
-                        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-                        setText(formatQty(q)); setSelectAllOnFocus(true)
-                        setOnClickListener { selectAll() }
-                    }
-                    row.addView(button("−") {
-                        val next = ((field.text.toString().toDoubleOrNull() ?: 0.0) - 1.0).coerceAtLeast(0.0)
-                        field.setText(formatQty(next))
-                        if (next == 0.0) { quantities.remove(id); refreshReview() }
-                    }, LinearLayout.LayoutParams(dp(38), dp(46)))
-                    row.addView(field, LinearLayout.LayoutParams(dp(55), dp(46)))
-                    row.addView(button("+") {
-                        val next = (field.text.toString().toDoubleOrNull() ?: 0.0) + 1.0
-                        field.setText(formatQty(next))
-                    }, LinearLayout.LayoutParams(dp(38), dp(46)))
-                    row.addView(button("×") { quantities.remove(id); refreshReview() },
-                        LinearLayout.LayoutParams(dp(37), dp(46)))
-                    field.addTextChangedListener(object : android.text.TextWatcher {
-                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                            val value = s.toString().trim().toDoubleOrNull()
-                            if (value != null && value.isFinite() && value > 0) quantities[id] = value
-                            else quantities.remove(id)
+                    val preferred = purchaseUnits.preferred(product)
+                    label.addView(text("Stock unit: ${product.unit}", 11f))
+                    row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+                    row.addView(button(FinancePurchaseUnitPolicy.label(q, product.unit, preferred)) {
+                        FinancePurchaseQuantityDialog.show(activity, product.name, product.unit, preferred, q) { value ->
+                            if (value > 0.0) quantities[id] = value else quantities.remove(id)
+                            refreshReview()
                         }
-                        override fun afterTextChanged(s: android.text.Editable?) = Unit
-                    })
+                    }, LinearLayout.LayoutParams(dp(114), dp(48)))
+                    row.addView(button("×") { quantities.remove(id); refreshReview() },
+                        LinearLayout.LayoutParams(dp(48), dp(48)))
                     list.addView(row)
                     list.addView(View(activity).apply { setBackgroundColor(Color.rgb(232, 234, 239)) },
                         LinearLayout.LayoutParams(-1, dp(1)))

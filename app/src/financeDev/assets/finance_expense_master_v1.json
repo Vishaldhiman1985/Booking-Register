@@ -46,13 +46,13 @@
   "categories": [
     {
       "code": "HC01",
-      "name": "Staff & Employee Benefits",
+      "name": "Staff Expenses",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Department selected on transaction",
       "types": [
         {
           "code": "HE0101",
-          "name": "Salaries & Wages",
+          "name": "Staff Salaries",
           "aliases": [
             "salary",
             "wages",
@@ -60,7 +60,8 @@
             "tankhwa",
             "vetan",
             "तनख्वाह",
-            "वेतन"
+            "वेतन",
+            "Salaries & Wages"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -69,14 +70,15 @@
         },
         {
           "code": "HE0102",
-          "name": "Casual Staff Wages",
+          "name": "Daily Wage Staff",
           "aliases": [
             "daily labour",
             "casual staff",
             "daily wage staff",
             "extra waiter",
             "temporary hotel staff",
-            "दिहाड़ी स्टाफ"
+            "दिहाड़ी स्टाफ",
+            "Casual Staff Wages"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -85,8 +87,10 @@
         },
         {
           "code": "HE0103",
-          "name": "Overtime",
-          "aliases": [],
+          "name": "Staff Overtime",
+          "aliases": [
+            "Overtime"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -94,8 +98,10 @@
         },
         {
           "code": "HE0104",
-          "name": "Bonus & Incentives",
-          "aliases": [],
+          "name": "Staff Bonus & Incentives",
+          "aliases": [
+            "Bonus & Incentives"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -103,8 +109,10 @@
         },
         {
           "code": "HE0105",
-          "name": "Employer PF Contribution",
-          "aliases": [],
+          "name": "Company PF Contribution",
+          "aliases": [
+            "Employer PF Contribution"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -112,8 +120,10 @@
         },
         {
           "code": "HE0106",
-          "name": "Employer ESI Contribution",
-          "aliases": [],
+          "name": "Company ESI Contribution",
+          "aliases": [
+            "Employer ESI Contribution"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -130,8 +140,10 @@
         },
         {
           "code": "HE0108",
-          "name": "Staff Meals & Welfare",
-          "aliases": [],
+          "name": "Staff Food & Welfare",
+          "aliases": [
+            "Staff Meals & Welfare"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -157,8 +169,10 @@
         },
         {
           "code": "HE0111",
-          "name": "Recruitment Fees",
-          "aliases": [],
+          "name": "Staff Hiring Charges",
+          "aliases": [
+            "Recruitment Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -212,8 +226,10 @@
         },
         {
           "code": "HE0202",
-          "name": "Non-Alcoholic Beverages",
-          "aliases": [],
+          "name": "Non-Alcoholic Drinks",
+          "aliases": [
+            "Non-Alcoholic Beverages"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -221,8 +237,10 @@
         },
         {
           "code": "HE0203",
-          "name": "Alcoholic Beverages",
-          "aliases": [],
+          "name": "Alcoholic Drinks",
+          "aliases": [
+            "Alcoholic Beverages"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -230,8 +248,10 @@
         },
         {
           "code": "HE0204",
-          "name": "Packaged Food for Resale",
-          "aliases": [],
+          "name": "Packaged Food for Sale",
+          "aliases": [
+            "Packaged Food for Resale"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -239,8 +259,10 @@
         },
         {
           "code": "HE0205",
-          "name": "Outsourced Prepared Food",
-          "aliases": [],
+          "name": "Ready-Made Food from Outside",
+          "aliases": [
+            "Outsourced Prepared Food"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -248,8 +270,10 @@
         },
         {
           "code": "HE0206",
-          "name": "Food Inventory Wastage Adjustment",
-          "aliases": [],
+          "name": "Food Wastage Adjustment",
+          "aliases": [
+            "Food Inventory Wastage Adjustment"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "accountant_only",
@@ -257,8 +281,10 @@
         },
         {
           "code": "HE0207",
-          "name": "Beverage Inventory Wastage Adjustment",
-          "aliases": [],
+          "name": "Drinks Wastage Adjustment",
+          "aliases": [
+            "Beverage Inventory Wastage Adjustment"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "accountant_only",
@@ -268,14 +294,16 @@
     },
     {
       "code": "HC03",
-      "name": "Kitchen & Restaurant Operations",
+      "name": "Kitchen & Restaurant (Non-Food Expenses)",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Food & Beverage",
       "types": [
         {
           "code": "HE0301",
-          "name": "Kitchen Consumables",
-          "aliases": [],
+          "name": "Kitchen Tools & Non-Food Supplies",
+          "aliases": [
+            "Kitchen Consumables"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -283,8 +311,10 @@
         },
         {
           "code": "HE0302",
-          "name": "Dishwashing & Kitchen Cleaning Supplies",
-          "aliases": [],
+          "name": "Kitchen Cleaning & Dishwashing Supplies",
+          "aliases": [
+            "Dishwashing & Kitchen Cleaning Supplies"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -292,8 +322,10 @@
         },
         {
           "code": "HE0303",
-          "name": "Packaging & Disposables",
-          "aliases": [],
+          "name": "Food Packing & Disposable Items",
+          "aliases": [
+            "Packaging & Disposables"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -301,8 +333,10 @@
         },
         {
           "code": "HE0304",
-          "name": "Crockery & Cutlery Replacement",
-          "aliases": [],
+          "name": "Crockery & Cutlery Purchase",
+          "aliases": [
+            "Crockery & Cutlery Replacement"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -311,8 +345,10 @@
         },
         {
           "code": "HE0305",
-          "name": "Restaurant Linen Laundry",
-          "aliases": [],
+          "name": "Restaurant Laundry Washing",
+          "aliases": [
+            "Restaurant Linen Laundry"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -320,8 +356,10 @@
         },
         {
           "code": "HE0306",
-          "name": "Food Delivery Platform Commission",
-          "aliases": [],
+          "name": "Online Food Delivery Commission",
+          "aliases": [
+            "Food Delivery Platform Commission"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -329,8 +367,10 @@
         },
         {
           "code": "HE0307",
-          "name": "Restaurant Equipment Hire",
-          "aliases": [],
+          "name": "Restaurant Equipment Rent",
+          "aliases": [
+            "Restaurant Equipment Hire"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -347,8 +387,10 @@
         },
         {
           "code": "HE0310",
-          "name": "Restaurant Contract Services",
-          "aliases": [],
+          "name": "Outsourced Restaurant Services",
+          "aliases": [
+            "Restaurant Contract Services"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -358,20 +400,21 @@
     },
     {
       "code": "HC04",
-      "name": "Rooms & Guest Supplies",
+      "name": "Housekeeping & Guest Supplies",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Rooms",
       "types": [
         {
           "code": "HE0401",
-          "name": "Room Linen Laundry",
+          "name": "Laundry Washing",
           "aliases": [
             "laundry",
             "bedsheet washing",
             "towel washing",
             "dhobi",
             "धोबी",
-            "चादर धुलाई"
+            "चादर धुलाई",
+            "Room Linen Laundry"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -396,14 +439,15 @@
         },
         {
           "code": "HE0403",
-          "name": "Room Cleaning Supplies",
+          "name": "Room Cleaning Chemicals & Tools",
           "aliases": [
             "phenyl",
             "mop",
             "cleaner",
             "room cleaning",
             "झाड़ू",
-            "फिनाइल"
+            "फिनाइल",
+            "Room Cleaning Supplies"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -412,12 +456,13 @@
         },
         {
           "code": "HE0404",
-          "name": "In-Room Tea Coffee & Water",
+          "name": "Room Tea, Coffee & Water",
           "aliases": [
             "tea sachet",
             "coffee sachet",
             "room water bottle",
-            "mineral water room"
+            "mineral water room",
+            "In-Room Tea Coffee & Water"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -426,8 +471,10 @@
         },
         {
           "code": "HE0405",
-          "name": "Linen & Towel Replacement",
-          "aliases": [],
+          "name": "Linen & Towel Purchase",
+          "aliases": [
+            "Linen & Towel Replacement"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -445,8 +492,10 @@
         },
         {
           "code": "HE0407",
-          "name": "Guest Welcome Supplies",
-          "aliases": [],
+          "name": "Guest Welcome Items",
+          "aliases": [
+            "Guest Welcome Supplies"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -454,8 +503,10 @@
         },
         {
           "code": "HE0408",
-          "name": "Guest Newspapers & Magazines",
-          "aliases": [],
+          "name": "Newspapers & Magazines",
+          "aliases": [
+            "Guest Newspapers & Magazines"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -463,8 +514,10 @@
         },
         {
           "code": "HE0409",
-          "name": "Room Keys & Access Consumables",
-          "aliases": [],
+          "name": "Room Keys & Key Cards",
+          "aliases": [
+            "Room Keys & Access Consumables"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -472,8 +525,10 @@
         },
         {
           "code": "HE0410",
-          "name": "Guest Service Recovery Supplies",
-          "aliases": [],
+          "name": "Guest Complaint Resolution Supplies",
+          "aliases": [
+            "Guest Service Recovery Supplies"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -492,19 +547,20 @@
     },
     {
       "code": "HC05",
-      "name": "Property Rent & Occupancy",
+      "name": "Rent & Lease",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Nonoperating / occupancy",
       "types": [
         {
           "code": "HE0501",
-          "name": "Hotel Building Rent",
+          "name": "Hotel Lease",
           "aliases": [
             "rent",
             "hotel rent",
             "property rent",
             "kiraya",
-            "किराया"
+            "किराया",
+            "Hotel Building Rent"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": true,
@@ -513,8 +569,10 @@
         },
         {
           "code": "HE0502",
-          "name": "Land Lease Rent",
-          "aliases": [],
+          "name": "Land Lease",
+          "aliases": [
+            "Land Lease Rent"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -531,8 +589,10 @@
         },
         {
           "code": "HE0504",
-          "name": "Common Area Maintenance Charges",
-          "aliases": [],
+          "name": "Shared Area Maintenance Charges",
+          "aliases": [
+            "Common Area Maintenance Charges"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -540,8 +600,10 @@
         },
         {
           "code": "HE0505",
-          "name": "Equipment Hire & Rent",
-          "aliases": [],
+          "name": "Equipment Rent",
+          "aliases": [
+            "Equipment Hire & Rent"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -549,8 +611,10 @@
         },
         {
           "code": "HE0506",
-          "name": "Turnover-Linked Rent",
-          "aliases": [],
+          "name": "Revenue-Based Rent",
+          "aliases": [
+            "Turnover-Linked Rent"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -560,20 +624,21 @@
     },
     {
       "code": "HC06",
-      "name": "Energy, Water & Waste",
+      "name": "Electricity, Water & Fuel",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Energy, Water & Waste",
       "types": [
         {
           "code": "HE0601",
-          "name": "Electricity",
+          "name": "Electricity Bill",
           "aliases": [
             "bijli",
             "light bill",
             "power bill",
             "electric bill",
             "बिजली",
-            "bijlee"
+            "bijlee",
+            "Electricity"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -582,8 +647,10 @@
         },
         {
           "code": "HE0602",
-          "name": "Water Utility Bill",
-          "aliases": [],
+          "name": "Water Bill",
+          "aliases": [
+            "Water Utility Bill"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -591,12 +658,13 @@
         },
         {
           "code": "HE0603",
-          "name": "Water Tanker Supply",
+          "name": "Water Tanker",
           "aliases": [
             "water tanker",
             "tanker",
             "pani tanker",
-            "पानी टैंकर"
+            "पानी टैंकर",
+            "Water Tanker Supply"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -605,7 +673,7 @@
         },
         {
           "code": "HE0604",
-          "name": "Cooking LPG / PNG",
+          "name": "Cooking Gas",
           "aliases": [
             "gas",
             "gas cylinder",
@@ -617,7 +685,8 @@
             "सिलेंडर",
             "silendar",
             "sylinder",
-            "rasoi cylinder"
+            "rasoi cylinder",
+            "Cooking LPG / PNG"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -672,8 +741,10 @@
         },
         {
           "code": "HE0608",
-          "name": "Waste Collection & Disposal",
-          "aliases": [],
+          "name": "Garbage Collection Charges",
+          "aliases": [
+            "Waste Collection & Disposal"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -690,8 +761,10 @@
         },
         {
           "code": "HE0610",
-          "name": "Other Utility Fuel",
-          "aliases": [],
+          "name": "Other Fuel Expenses",
+          "aliases": [
+            "Other Utility Fuel"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -701,7 +774,7 @@
     },
     {
       "code": "HC07",
-      "name": "Repairs, Maintenance & Grounds",
+      "name": "Repair & Maintenance",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Property Operation & Maintenance",
       "types": [
@@ -766,8 +839,10 @@
         },
         {
           "code": "HE0705",
-          "name": "Heating & HVAC Repairs",
-          "aliases": [],
+          "name": "AC & Heating Repairs",
+          "aliases": [
+            "Heating & HVAC Repairs"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -775,8 +850,10 @@
         },
         {
           "code": "HE0706",
-          "name": "Generator Repairs & Service",
-          "aliases": [],
+          "name": "Generator Repair & Service",
+          "aliases": [
+            "Generator Repairs & Service"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -802,8 +879,10 @@
         },
         {
           "code": "HE0709",
-          "name": "Gardening & Landscaping",
-          "aliases": [],
+          "name": "Garden Maintenance",
+          "aliases": [
+            "Gardening & Landscaping"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -811,8 +890,10 @@
         },
         {
           "code": "HE0710",
-          "name": "Pest Control (Property)",
-          "aliases": [],
+          "name": "Pest Control",
+          "aliases": [
+            "Pest Control (Property)"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -820,8 +901,10 @@
         },
         {
           "code": "HE0711",
-          "name": "Annual Maintenance Contracts",
-          "aliases": [],
+          "name": "Annual Maintenance Contracts (AMC)",
+          "aliases": [
+            "Annual Maintenance Contracts"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -848,8 +931,10 @@
         },
         {
           "code": "HE0714",
-          "name": "Carpentry & Glass Repairs",
-          "aliases": [],
+          "name": "Carpenter & Glass Repairs",
+          "aliases": [
+            "Carpentry & Glass Repairs"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -866,8 +951,10 @@
         },
         {
           "code": "HE0716",
-          "name": "Minor Maintenance Materials",
-          "aliases": [],
+          "name": "Small Repair Materials",
+          "aliases": [
+            "Minor Maintenance Materials"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -877,7 +964,7 @@
     },
     {
       "code": "HC08",
-      "name": "Booking & Distribution",
+      "name": "Booking Expenses",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Rooms / Sales & Marketing (mapping configurable)",
       "types": [
@@ -917,8 +1004,10 @@
         },
         {
           "code": "HE0804",
-          "name": "GDS & Reservation Network Fees",
-          "aliases": [],
+          "name": "Booking Network Charges (GDS)",
+          "aliases": [
+            "GDS & Reservation Network Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -926,10 +1015,11 @@
         },
         {
           "code": "HE0805",
-          "name": "Channel Manager Subscription",
+          "name": "Channel Manager Charges",
           "aliases": [
             "channel manager",
-            "ota sync fee"
+            "ota sync fee",
+            "Channel Manager Subscription"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -938,8 +1028,10 @@
         },
         {
           "code": "HE0806",
-          "name": "Booking Engine Subscription",
-          "aliases": [],
+          "name": "Online Booking System Charges",
+          "aliases": [
+            "Booking Engine Subscription"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -956,8 +1048,10 @@
         },
         {
           "code": "HE0808",
-          "name": "Affiliate Booking Commission",
-          "aliases": [],
+          "name": "Referral Booking Commission",
+          "aliases": [
+            "Affiliate Booking Commission"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -967,14 +1061,16 @@
     },
     {
       "code": "HC09",
-      "name": "Sales & Marketing",
+      "name": "Marketing & Sales",
       "visible_in_small_hotel_preset": false,
       "hotel_reporting_hint": "Sales & Marketing",
       "types": [
         {
           "code": "HE0901",
-          "name": "Digital Advertising",
-          "aliases": [],
+          "name": "Google & Other Online Ads",
+          "aliases": [
+            "Digital Advertising"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -982,8 +1078,10 @@
         },
         {
           "code": "HE0902",
-          "name": "Social Media Advertising",
-          "aliases": [],
+          "name": "Social Media Ads",
+          "aliases": [
+            "Social Media Advertising"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -991,8 +1089,10 @@
         },
         {
           "code": "HE0903",
-          "name": "Print & Outdoor Advertising",
-          "aliases": [],
+          "name": "Newspaper, Posters & Hoarding Ads",
+          "aliases": [
+            "Print & Outdoor Advertising"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1000,8 +1100,10 @@
         },
         {
           "code": "HE0904",
-          "name": "Photography & Videography",
-          "aliases": [],
+          "name": "Photography & Video",
+          "aliases": [
+            "Photography & Videography"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1009,8 +1111,10 @@
         },
         {
           "code": "HE0905",
-          "name": "Marketing Agency Fees",
-          "aliases": [],
+          "name": "Marketing Agency Charges",
+          "aliases": [
+            "Marketing Agency Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1018,8 +1122,10 @@
         },
         {
           "code": "HE0906",
-          "name": "Influencer & Creator Fees",
-          "aliases": [],
+          "name": "Influencer & Content Creator Charges",
+          "aliases": [
+            "Influencer & Creator Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1027,8 +1133,10 @@
         },
         {
           "code": "HE0907",
-          "name": "SEO & Content Marketing",
-          "aliases": [],
+          "name": "Website Ranking & Content Marketing",
+          "aliases": [
+            "SEO & Content Marketing"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1036,8 +1144,10 @@
         },
         {
           "code": "HE0908",
-          "name": "Promotional Printing & Materials",
-          "aliases": [],
+          "name": "Marketing Printing & Materials",
+          "aliases": [
+            "Promotional Printing & Materials"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1045,8 +1155,10 @@
         },
         {
           "code": "HE0909",
-          "name": "Loyalty Program Costs",
-          "aliases": [],
+          "name": "Guest Loyalty Program Expenses",
+          "aliases": [
+            "Loyalty Program Costs"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1063,8 +1175,10 @@
         },
         {
           "code": "HE0911",
-          "name": "Market Research & Analytics",
-          "aliases": [],
+          "name": "Market Research",
+          "aliases": [
+            "Market Research & Analytics"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1074,14 +1188,16 @@
     },
     {
       "code": "HC10",
-      "name": "IT, Communications & TV",
+      "name": "WIFI, Phone & DTH",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Information & Telecommunications Systems",
       "types": [
         {
           "code": "HE1001",
-          "name": "Internet & Guest Wi-Fi",
-          "aliases": [],
+          "name": "Wi-Fi Bill",
+          "aliases": [
+            "Internet & Guest Wi-Fi"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1089,8 +1205,10 @@
         },
         {
           "code": "HE1002",
-          "name": "Telephone & Mobile Recharge",
-          "aliases": [],
+          "name": "Phone Bill & Mobile Recharge",
+          "aliases": [
+            "Telephone & Mobile Recharge"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1098,7 +1216,7 @@
         },
         {
           "code": "HE1003",
-          "name": "DTH / Cable TV Recharge",
+          "name": "DTH & Cable TV Recharge",
           "aliases": [
             "dth",
             "dish tv",
@@ -1111,7 +1229,8 @@
             "डिश",
             "dish rechaarge",
             "tv ka recharge",
-            "dth recharge"
+            "dth recharge",
+            "DTH / Cable TV Recharge"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -1120,12 +1239,13 @@
         },
         {
           "code": "HE1004",
-          "name": "Guest TV Streaming Subscription",
+          "name": "Guest OTT Subscriptions",
           "aliases": [
             "netflix",
             "ott",
             "hotstar",
-            "streaming tv"
+            "streaming tv",
+            "Guest TV Streaming Subscription"
           ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
@@ -1134,11 +1254,12 @@
         },
         {
           "code": "HE1005",
-          "name": "PMS Subscription",
+          "name": "Hotel Management Software Charges",
           "aliases": [
             "booking register subscription",
             "hotel software",
-            "pms fee"
+            "pms fee",
+            "PMS Subscription"
           ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
@@ -1147,8 +1268,10 @@
         },
         {
           "code": "HE1006",
-          "name": "Other Software Subscriptions",
-          "aliases": [],
+          "name": "Other Software Charges",
+          "aliases": [
+            "Other Software Subscriptions"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1165,8 +1288,10 @@
         },
         {
           "code": "HE1008",
-          "name": "Cloud Storage & Services",
-          "aliases": [],
+          "name": "Online Data Storage & Services",
+          "aliases": [
+            "Cloud Storage & Services"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1174,8 +1299,10 @@
         },
         {
           "code": "HE1009",
-          "name": "IT Equipment Repairs",
-          "aliases": [],
+          "name": "Computer & IT Equipment Repairs",
+          "aliases": [
+            "IT Equipment Repairs"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1183,8 +1310,10 @@
         },
         {
           "code": "HE1010",
-          "name": "Cybersecurity Services",
-          "aliases": [],
+          "name": "Computer & Data Security",
+          "aliases": [
+            "Cybersecurity Services"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1192,8 +1321,10 @@
         },
         {
           "code": "HE1011",
-          "name": "Computer Consumables",
-          "aliases": [],
+          "name": "Computer Supplies",
+          "aliases": [
+            "Computer Consumables"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1212,14 +1343,16 @@
     },
     {
       "code": "HC11",
-      "name": "Administration & Professional Fees",
+      "name": "Office & Professional Expenses",
       "visible_in_small_hotel_preset": true,
       "hotel_reporting_hint": "Administrative & General",
       "types": [
         {
           "code": "HE1101",
-          "name": "Accounting & Bookkeeping Fees",
-          "aliases": [],
+          "name": "Accountant Fees",
+          "aliases": [
+            "Accounting & Bookkeeping Fees"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1227,8 +1360,10 @@
         },
         {
           "code": "HE1102",
-          "name": "Statutory Audit Fees",
-          "aliases": [],
+          "name": "Audit Fees",
+          "aliases": [
+            "Statutory Audit Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1236,8 +1371,10 @@
         },
         {
           "code": "HE1103",
-          "name": "Tax Advisory & Return Filing Fees",
-          "aliases": [],
+          "name": "Tax Advice & Return Filing Fees",
+          "aliases": [
+            "Tax Advisory & Return Filing Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1245,8 +1382,10 @@
         },
         {
           "code": "HE1104",
-          "name": "Legal Fees",
-          "aliases": [],
+          "name": "Lawyer & Legal Fees",
+          "aliases": [
+            "Legal Fees"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1254,8 +1393,10 @@
         },
         {
           "code": "HE1105",
-          "name": "Business Consultancy Fees",
-          "aliases": [],
+          "name": "Business Consultant Fees",
+          "aliases": [
+            "Business Consultancy Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1272,8 +1413,10 @@
         },
         {
           "code": "HE1107",
-          "name": "Office Printing & Photocopying",
-          "aliases": [],
+          "name": "Printing & Photocopying",
+          "aliases": [
+            "Office Printing & Photocopying"
+          ],
           "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1290,8 +1433,10 @@
         },
         {
           "code": "HE1109",
-          "name": "Office Consumables",
-          "aliases": [],
+          "name": "Office Supplies",
+          "aliases": [
+            "Office Consumables"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1299,8 +1444,10 @@
         },
         {
           "code": "HE1110",
-          "name": "Administrative Travel",
-          "aliases": [],
+          "name": "Office Travel Expenses",
+          "aliases": [
+            "Administrative Travel"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1308,8 +1455,10 @@
         },
         {
           "code": "HE1111",
-          "name": "Professional Memberships",
-          "aliases": [],
+          "name": "Professional Membership Fees",
+          "aliases": [
+            "Professional Memberships"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1317,8 +1466,10 @@
         },
         {
           "code": "HE1112",
-          "name": "Meeting & Office Refreshments",
-          "aliases": [],
+          "name": "Office & Meeting Refreshments",
+          "aliases": [
+            "Meeting & Office Refreshments"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1352,8 +1503,10 @@
         },
         {
           "code": "HE1203",
-          "name": "FSSAI License & Renewal",
-          "aliases": [],
+          "name": "Food License (FSSAI)",
+          "aliases": [
+            "FSSAI License & Renewal"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1361,8 +1514,10 @@
         },
         {
           "code": "HE1204",
-          "name": "Fire Safety Certification",
-          "aliases": [],
+          "name": "Fire Safety Certificate",
+          "aliases": [
+            "Fire Safety Certification"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1370,8 +1525,10 @@
         },
         {
           "code": "HE1205",
-          "name": "Pollution & Environment Consent",
-          "aliases": [],
+          "name": "Pollution & Environment Permissions",
+          "aliases": [
+            "Pollution & Environment Consent"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1379,8 +1536,10 @@
         },
         {
           "code": "HE1206",
-          "name": "Statutory Filing Fees",
-          "aliases": [],
+          "name": "Mandatory Government Filing Fees",
+          "aliases": [
+            "Statutory Filing Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1388,8 +1547,10 @@
         },
         {
           "code": "HE1207",
-          "name": "Inspection & Certification Fees",
-          "aliases": [],
+          "name": "Inspection & Certificate Fees",
+          "aliases": [
+            "Inspection & Certification Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1397,8 +1558,10 @@
         },
         {
           "code": "HE1208",
-          "name": "Other Operating Permits",
-          "aliases": [],
+          "name": "Other Business Permits",
+          "aliases": [
+            "Other Operating Permits"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1406,8 +1569,10 @@
         },
         {
           "code": "HE1209",
-          "name": "Compliance Testing & Certification",
-          "aliases": [],
+          "name": "Mandatory Testing & Certification",
+          "aliases": [
+            "Compliance Testing & Certification"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1417,7 +1582,7 @@
     },
     {
       "code": "HC13",
-      "name": "Insurance, Security & Property Levies",
+      "name": "Insurance, Security & Property Tax",
       "visible_in_small_hotel_preset": false,
       "hotel_reporting_hint": "Nonoperating / Administrative & General",
       "types": [
@@ -1441,8 +1606,10 @@
         },
         {
           "code": "HE1303",
-          "name": "Business Interruption Insurance",
-          "aliases": [],
+          "name": "Business Closure & Interruption Insurance",
+          "aliases": [
+            "Business Interruption Insurance"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1459,8 +1626,10 @@
         },
         {
           "code": "HE1305",
-          "name": "CCTV Monitoring & Security Services",
-          "aliases": [],
+          "name": "CCTV & Security Services",
+          "aliases": [
+            "CCTV Monitoring & Security Services"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1468,8 +1637,10 @@
         },
         {
           "code": "HE1306",
-          "name": "Fire Extinguisher Servicing",
-          "aliases": [],
+          "name": "Fire Extinguisher Service",
+          "aliases": [
+            "Fire Extinguisher Servicing"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1477,8 +1648,10 @@
         },
         {
           "code": "HE1307",
-          "name": "Safety & First Aid Supplies",
-          "aliases": [],
+          "name": "Safety & First Aid Items",
+          "aliases": [
+            "Safety & First Aid Supplies"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1486,8 +1659,10 @@
         },
         {
           "code": "HE1308",
-          "name": "Municipal Property Tax",
-          "aliases": [],
+          "name": "Property Tax",
+          "aliases": [
+            "Municipal Property Tax"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1495,8 +1670,10 @@
         },
         {
           "code": "HE1309",
-          "name": "Other Municipal Levies",
-          "aliases": [],
+          "name": "Other Municipal Charges",
+          "aliases": [
+            "Other Municipal Levies"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1504,8 +1681,10 @@
         },
         {
           "code": "HE1310",
-          "name": "Security Consumables",
-          "aliases": [],
+          "name": "Security Supplies",
+          "aliases": [
+            "Security Consumables"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1515,18 +1694,19 @@
     },
     {
       "code": "HC14",
-      "name": "Transport & Logistics",
+      "name": "Transport & Delivery",
       "visible_in_small_hotel_preset": false,
       "hotel_reporting_hint": "Department selected on transaction",
       "types": [
         {
           "code": "HE1401",
-          "name": "Guest Taxi & Transfers",
+          "name": "Guest Taxi, Pickup & Drop",
           "aliases": [
             "guest cab",
             "guest taxi",
             "guest pickup",
-            "drop"
+            "drop",
+            "Guest Taxi & Transfers"
           ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
@@ -1535,8 +1715,10 @@
         },
         {
           "code": "HE1402",
-          "name": "Staff Transportation",
-          "aliases": [],
+          "name": "Staff Transport",
+          "aliases": [
+            "Staff Transportation"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1544,8 +1726,10 @@
         },
         {
           "code": "HE1403",
-          "name": "Vehicle Fuel",
-          "aliases": [],
+          "name": "Vehicle Petrol & Diesel",
+          "aliases": [
+            "Vehicle Fuel"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1553,8 +1737,10 @@
         },
         {
           "code": "HE1404",
-          "name": "Vehicle Repairs & Maintenance",
-          "aliases": [],
+          "name": "Vehicle Repair & Service",
+          "aliases": [
+            "Vehicle Repairs & Maintenance"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1562,8 +1748,10 @@
         },
         {
           "code": "HE1405",
-          "name": "Vehicle Hire",
-          "aliases": [],
+          "name": "Vehicle Rent",
+          "aliases": [
+            "Vehicle Hire"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1580,8 +1768,10 @@
         },
         {
           "code": "HE1407",
-          "name": "Goods Delivery & Logistics",
-          "aliases": [],
+          "name": "Goods Transport & Delivery",
+          "aliases": [
+            "Goods Delivery & Logistics"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1598,8 +1788,10 @@
         },
         {
           "code": "HE1409",
-          "name": "Driver Contract Services",
-          "aliases": [],
+          "name": "Hired Driver Charges",
+          "aliases": [
+            "Driver Contract Services"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1609,14 +1801,16 @@
     },
     {
       "code": "HC15",
-      "name": "Banking & Finance",
+      "name": "Bank & Loan Charges",
       "visible_in_small_hotel_preset": false,
       "hotel_reporting_hint": "Nonoperating / Administrative & General",
       "types": [
         {
           "code": "HE1501",
-          "name": "Bank Service Charges",
-          "aliases": [],
+          "name": "Bank Charges",
+          "aliases": [
+            "Bank Service Charges"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1624,11 +1818,12 @@
         },
         {
           "code": "HE1502",
-          "name": "Payment Gateway Charges",
+          "name": "Online Payment Charges",
           "aliases": [
             "razorpay fee",
             "gateway fee",
-            "online transaction fee"
+            "online transaction fee",
+            "Payment Gateway Charges"
           ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
@@ -1637,8 +1832,10 @@
         },
         {
           "code": "HE1503",
-          "name": "Card Processing Charges",
-          "aliases": [],
+          "name": "Card Payment Charges",
+          "aliases": [
+            "Card Processing Charges"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1678,8 +1875,10 @@
         },
         {
           "code": "HE1507",
-          "name": "Other Borrowing Costs",
-          "aliases": [],
+          "name": "Other Loan Charges",
+          "aliases": [
+            "Other Borrowing Costs"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1687,8 +1886,10 @@
         },
         {
           "code": "HE1508",
-          "name": "Foreign Exchange Bank Charges",
-          "aliases": [],
+          "name": "Foreign Currency Exchange Charges",
+          "aliases": [
+            "Foreign Exchange Bank Charges"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1704,8 +1905,10 @@
       "types": [
         {
           "code": "HE1601",
-          "name": "Base Hotel Management Fee",
-          "aliases": [],
+          "name": "Basic Hotel Management Fee",
+          "aliases": [
+            "Base Hotel Management Fee"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1713,8 +1916,10 @@
         },
         {
           "code": "HE1602",
-          "name": "Incentive Management Fee",
-          "aliases": [],
+          "name": "Performance-Based Management Fee",
+          "aliases": [
+            "Incentive Management Fee"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1740,8 +1945,10 @@
         },
         {
           "code": "HE1605",
-          "name": "Central Management Services",
-          "aliases": [],
+          "name": "Head Office Management Charges",
+          "aliases": [
+            "Central Management Services"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1749,8 +1956,10 @@
         },
         {
           "code": "HE1606",
-          "name": "Brand Reservation Assessment",
-          "aliases": [],
+          "name": "Brand Booking System Charges",
+          "aliases": [
+            "Brand Reservation Assessment"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1758,8 +1967,10 @@
         },
         {
           "code": "HE1607",
-          "name": "Brand Marketing Assessment",
-          "aliases": [],
+          "name": "Brand Marketing Charges",
+          "aliases": [
+            "Brand Marketing Assessment"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1767,8 +1978,10 @@
         },
         {
           "code": "HE1608",
-          "name": "Shared Services Charge",
-          "aliases": [],
+          "name": "Shared Services Charges",
+          "aliases": [
+            "Shared Services Charge"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1778,14 +1991,16 @@
     },
     {
       "code": "HC17",
-      "name": "Recreation, Spa & Events",
+      "name": "Entertainment, Spa & Events",
       "visible_in_small_hotel_preset": false,
       "hotel_reporting_hint": "Other Operated Departments",
       "types": [
         {
           "code": "HE1701",
-          "name": "Spa Consumables",
-          "aliases": [],
+          "name": "Spa Supplies",
+          "aliases": [
+            "Spa Consumables"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1793,8 +2008,10 @@
         },
         {
           "code": "HE1702",
-          "name": "Spa Contract Therapist Fees",
-          "aliases": [],
+          "name": "Hired Spa Therapist Charges",
+          "aliases": [
+            "Spa Contract Therapist Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1802,8 +2019,10 @@
         },
         {
           "code": "HE1703",
-          "name": "Banquet & Event Supplies",
-          "aliases": [],
+          "name": "Party & Event Supplies",
+          "aliases": [
+            "Banquet & Event Supplies"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1811,8 +2030,10 @@
         },
         {
           "code": "HE1704",
-          "name": "Event Vendor Services",
-          "aliases": [],
+          "name": "Outside Event Services",
+          "aliases": [
+            "Event Vendor Services"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1820,8 +2041,10 @@
         },
         {
           "code": "HE1705",
-          "name": "Guest Entertainment Artists",
-          "aliases": [],
+          "name": "Music & Entertainment Artist Fees",
+          "aliases": [
+            "Guest Entertainment Artists"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1829,8 +2052,10 @@
         },
         {
           "code": "HE1706",
-          "name": "Adventure & Activity Operator Fees",
-          "aliases": [],
+          "name": "Adventure & Activity Charges",
+          "aliases": [
+            "Adventure & Activity Operator Fees"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1838,8 +2063,10 @@
         },
         {
           "code": "HE1707",
-          "name": "Recreation Equipment Hire",
-          "aliases": [],
+          "name": "Games & Activity Equipment Rent",
+          "aliases": [
+            "Recreation Equipment Hire"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1847,8 +2074,10 @@
         },
         {
           "code": "HE1708",
-          "name": "Minibar Merchandise",
-          "aliases": [],
+          "name": "Minibar Items",
+          "aliases": [
+            "Minibar Merchandise"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1856,8 +2085,10 @@
         },
         {
           "code": "HE1709",
-          "name": "Parking Operation Expenses",
-          "aliases": [],
+          "name": "Parking Running Expenses",
+          "aliases": [
+            "Parking Operation Expenses"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1865,8 +2096,10 @@
         },
         {
           "code": "HE1710",
-          "name": "Event Equipment Hire",
-          "aliases": [],
+          "name": "Event Equipment Rent",
+          "aliases": [
+            "Event Equipment Hire"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1876,14 +2109,16 @@
     },
     {
       "code": "HC18",
-      "name": "Other & Controlled Adjustments",
+      "name": "Other Expenses & Adjustments",
       "visible_in_small_hotel_preset": false,
       "hotel_reporting_hint": "Administrative & General / review",
       "types": [
         {
           "code": "HE1801",
-          "name": "Other Approved Operating Expense",
-          "aliases": [],
+          "name": "Other Approved Expenses",
+          "aliases": [
+            "Other Approved Operating Expense"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "staff_with_approval_if_flagged",
@@ -1900,8 +2135,10 @@
         },
         {
           "code": "HE1803",
-          "name": "Bad Debt Expense",
-          "aliases": [],
+          "name": "Unrecoverable Payments Due",
+          "aliases": [
+            "Bad Debt Expense"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "accountant_only",
@@ -1909,8 +2146,10 @@
         },
         {
           "code": "HE1804",
-          "name": "Inventory Shrinkage Adjustment",
-          "aliases": [],
+          "name": "Stock Shortage Adjustment",
+          "aliases": [
+            "Inventory Shrinkage Adjustment"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "accountant_only",
@@ -1918,8 +2157,10 @@
         },
         {
           "code": "HE1805",
-          "name": "Exceptional Expense",
-          "aliases": [],
+          "name": "Exceptional & Unusual Expenses",
+          "aliases": [
+            "Exceptional Expense"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "accountant_only",
@@ -1927,8 +2168,10 @@
         },
         {
           "code": "HE1806",
-          "name": "Prior-Period Adjustment",
-          "aliases": [],
+          "name": "Previous Period Adjustment",
+          "aliases": [
+            "Prior-Period Adjustment"
+          ],
           "enabled_by_default": false,
           "requires_accountant_review": true,
           "entry_role": "accountant_only",

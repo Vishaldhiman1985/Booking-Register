@@ -156,6 +156,7 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
                 short.forEach { summary.addView(text(it, 13f)) }
             }
         }
+        val purchaseUnits = FinancePurchaseUnitPreferences(activity)
         order.lines.forEach { item ->
             val balance = balances[item.itemId] ?: 0.0
             val itemRow = row().apply { setPadding(0, dp(8), 0, dp(8)) }
@@ -182,8 +183,15 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
                     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                     setSingleLine(true)
                     textSize = 14f
+                    hint = "Enter received quantity (${item.unit})"
                     setText("")
-                    setSelectAllOnFocus(true)
+                    isFocusable = false
+                    setOnClickListener {
+                        FinancePurchaseQuantityDialog.show(activity, item.itemName, item.unit,
+                            purchaseUnits.preferred(item.itemId, item.unit), text.toString().toDoubleOrNull() ?: 0.0) { value ->
+                                setText(FinancePurchaseUnitPolicy.format(value))
+                            }
+                    }
                     background = rounded(offWhite, lineColor)
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                     visibility = View.GONE
@@ -221,7 +229,7 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
                 itemRow.addView(toggleHolder)
                 val itemCol = col()
                 itemCol.addView(itemRow)
-                itemCol.addView(actual, LinearLayout.LayoutParams(dp(120), -2).apply { gravity = Gravity.END; bottomMargin = dp(5) })
+                itemCol.addView(actual, LinearLayout.LayoutParams(-1, -2).apply { gravity = Gravity.END; bottomMargin = dp(5) })
                 content.addView(itemCol)
             }
             content.addView(rule(), LinearLayout.LayoutParams(-1, dp(1)))
@@ -249,6 +257,13 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
                     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                     setSingleLine(true)
                     hint = "Received now (${item.unit})"
+                    isFocusable = false
+                    setOnClickListener {
+                        FinancePurchaseQuantityDialog.show(activity, item.itemName, item.unit,
+                            purchaseUnits.preferred(item.itemId, item.unit), text.toString().toDoubleOrNull() ?: 0.0) { value ->
+                                setText(FinancePurchaseUnitPolicy.format(value))
+                            }
+                    }
                     background = rounded(Color.WHITE, lineColor)
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                     visibility = View.GONE

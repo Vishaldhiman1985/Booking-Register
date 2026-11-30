@@ -1,0 +1,5262 @@
+{
+  "rice": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "atta": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "maida": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "sugar": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "salt": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "dal_moong": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "dal_arhar": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "dal_urad": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0001": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0002": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0003": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0004": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0005": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0006": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0007": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0009": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0010": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0011": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0012": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0013": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0014": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0015": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0018": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0019": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0020": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0022": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0023": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0024": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0025": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0026": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0027": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0028": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0029": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0031": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0032": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0033": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0034": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0035": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0036": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0037": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0038": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0039": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0040": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0041": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0042": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0043": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0044": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0045": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0046": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0047": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0048": {
+    "stock": "kg",
+    "purchase": "packet"
+  },
+  "master_0049": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0050": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0051": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0052": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0053": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0054": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0055": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0056": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0057": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0058": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0059": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0060": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0061": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0062": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0063": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0064": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0065": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0066": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0067": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0068": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0069": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0070": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0071": {
+    "stock": "kg",
+    "purchase": "ml"
+  },
+  "master_0072": {
+    "stock": "kg",
+    "purchase": "ml"
+  },
+  "master_0073": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0074": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0075": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0076": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0077": {
+    "stock": "kg",
+    "purchase": "packet"
+  },
+  "master_0078": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0079": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0080": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0081": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0082": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0083": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0084": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0085": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0086": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0087": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0088": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0089": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0090": {
+    "stock": "kg",
+    "purchase": "ml"
+  },
+  "master_0091": {
+    "stock": "kg",
+    "purchase": "ml"
+  },
+  "master_0092": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0093": {
+    "stock": "kg",
+    "purchase": "ml"
+  },
+  "master_0094": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "master_0095": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "master_0096": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "master_0097": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "potato": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "onion": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "tomato": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "capsicum": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "spinach": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "coriander": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "ginger": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "garlic": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0103": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0104": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0105": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0106": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0107": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0108": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0109": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0110": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0111": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0112": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0113": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0114": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0115": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0116": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0117": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0118": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0119": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0120": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0121": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0123": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0124": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0125": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0126": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0127": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0128": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0129": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0130": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0131": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0132": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0133": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0134": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0135": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0136": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0137": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0138": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0139": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0140": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0141": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0142": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0143": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0144": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0145": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0146": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0147": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0148": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0149": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "master_0150": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0151": {
+    "stock": "kg",
+    "purchase": "dozen"
+  },
+  "master_0152": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0153": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0154": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0155": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0156": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "master_0157": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0158": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0159": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0160": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0161": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0162": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0163": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0164": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0165": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0166": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0167": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0168": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0169": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0170": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0171": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0172": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "master_0173": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0174": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0175": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0176": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "milk": {
+    "stock": "litre",
+    "purchase": "litre"
+  },
+  "curd": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "paneer": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "butter": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "eggs": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0177": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0178": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0179": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0180": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0181": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0182": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0183": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0185": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0186": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0187": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0188": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0190": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0191": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0192": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0193": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0194": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0195": {
+    "stock": "kg",
+    "purchase": "packet"
+  },
+  "master_0196": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0197": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0198": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0199": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0200": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0201": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0202": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0203": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0204": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "master_0205": {
+    "stock": "kg",
+    "purchase": "piece"
+  },
+  "master_0206": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0207": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0208": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0209": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0210": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0211": {
+    "stock": "kg",
+    "purchase": "litre"
+  },
+  "master_0212": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "chicken": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "mutton": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "fish": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0213": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0214": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0215": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0216": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0217": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0218": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0219": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0220": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0221": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0222": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0223": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0224": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0225": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0226": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0227": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0228": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0229": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0230": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0231": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0232": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0233": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0234": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0235": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0236": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0237": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0238": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0239": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0240": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0241": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0242": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0243": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "bread": {
+    "stock": "packet",
+    "purchase": "packet"
+  },
+  "burger_bun": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "pizza_base": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0244": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0245": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0246": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0247": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0248": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0249": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0250": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0252": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0253": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0254": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0255": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0256": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0257": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0258": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0259": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0260": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0261": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0262": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0263": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0264": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0265": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0266": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0267": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0268": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0269": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0270": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0271": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0272": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0273": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0274": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0275": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0276": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0277": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0278": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0279": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0280": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0281": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0282": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0283": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0284": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0285": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0286": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0287": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0288": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0289": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "tea": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "coffee": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0290": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0291": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0292": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0293": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0294": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0295": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0296": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0297": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0298": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0299": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0300": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0301": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0302": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0303": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0304": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0305": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0306": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0307": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0308": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0309": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0310": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0311": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0312": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0313": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0314": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0315": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0316": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0317": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0318": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0319": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0320": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0321": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0322": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0323": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0324": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0325": {
+    "stock": "piece",
+    "purchase": "gram"
+  },
+  "master_0326": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0327": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0328": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0329": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0330": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0331": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "cooking_oil": {
+    "stock": "litre",
+    "purchase": "litre"
+  },
+  "turmeric": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "chilli": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0333": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0334": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0335": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0336": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0337": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0338": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0339": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0340": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0341": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0342": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0343": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0344": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0345": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0346": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0347": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0348": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0349": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0350": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0351": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0352": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0353": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0354": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0355": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0356": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0357": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0358": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0359": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0360": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0361": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0362": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0363": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0364": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0365": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0366": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0367": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0368": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0369": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0370": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0371": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0372": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0373": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0374": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0375": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0376": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0377": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0378": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0379": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0380": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0381": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0382": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0383": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0384": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0385": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0386": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0387": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0388": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0389": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0390": {
+    "stock": "kg",
+    "purchase": "gram"
+  },
+  "master_0391": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0392": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0393": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0394": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0395": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0396": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0397": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0398": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0399": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0400": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0401": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0402": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0403": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0404": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0405": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0406": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0407": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0408": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0409": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0410": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0411": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0412": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0413": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0414": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0415": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0416": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0417": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0418": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0419": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0420": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0421": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0422": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0423": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0424": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_0425": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0426": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0427": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0428": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0429": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0430": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0431": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0432": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0433": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0434": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0435": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0436": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0437": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0438": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0439": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0440": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0441": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0442": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0443": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0444": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0445": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0446": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0447": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0448": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0449": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0450": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0451": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0452": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0453": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0454": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0455": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0456": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0457": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0458": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0459": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0460": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0461": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0462": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0463": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0464": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0465": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0466": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0467": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0468": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0469": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0470": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0471": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0472": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0473": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0474": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0475": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0476": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0477": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0478": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0479": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0480": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0481": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0482": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0483": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0484": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0485": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0486": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0487": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0488": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0489": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0490": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0491": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0492": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0493": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0494": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0495": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0496": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0497": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0498": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0499": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0500": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0501": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0502": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0503": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0504": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0505": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0506": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0507": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0508": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0509": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0510": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0511": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0512": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0513": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0514": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0515": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0516": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0517": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0518": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0519": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0520": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0521": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0522": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0523": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0524": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0525": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0526": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0527": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0528": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0529": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0530": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0531": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0532": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0533": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0534": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0535": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "floor_cleaner": {
+    "stock": "litre",
+    "purchase": "litre"
+  },
+  "toilet_cleaner": {
+    "stock": "litre",
+    "purchase": "litre"
+  },
+  "master_0537": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0539": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0540": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0541": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0542": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0543": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0544": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0545": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0546": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0547": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0548": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0549": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0550": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0551": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0552": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0553": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0554": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0555": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0556": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0557": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0558": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0559": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0560": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0561": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0562": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0563": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0564": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0565": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0566": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0567": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0568": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0569": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0570": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0571": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0572": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0573": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0574": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0575": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0576": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0577": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0578": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0579": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0580": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0581": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0582": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0583": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0584": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0585": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0586": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0587": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0588": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0589": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0590": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0591": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0592": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0593": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0594": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0595": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0596": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0597": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0598": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0599": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0600": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0601": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0602": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0603": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0604": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0605": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0606": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0607": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0608": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0609": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0610": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0611": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0612": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0613": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0614": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0615": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0616": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0617": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0618": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "toothbrush": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "soap": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "shampoo": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0619": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0620": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0621": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0622": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0623": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0624": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0625": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0626": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0627": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0628": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0629": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0630": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0631": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0632": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0633": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0634": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0635": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0636": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0637": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0638": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0639": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0640": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0641": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0642": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0643": {
+    "stock": "piece",
+    "purchase": "box"
+  },
+  "master_0644": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0645": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0646": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0647": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0648": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0649": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0650": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0651": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0652": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0653": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0654": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0655": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0656": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0657": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0658": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0659": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0660": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0661": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0662": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0663": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0664": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0665": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0666": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0667": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "bedsheet": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "pillow_cover": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "bath_towel": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0668": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0669": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0670": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0671": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0672": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0673": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0674": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0675": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0676": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0677": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0678": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0680": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0681": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0682": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0683": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0684": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0685": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0686": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0687": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0688": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0689": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0690": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0691": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0692": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0694": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0695": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0696": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0697": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0698": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0699": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0700": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0701": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0702": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0703": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0704": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0705": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0706": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0707": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0708": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0709": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0710": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0711": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0712": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0713": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0714": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0715": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0716": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0717": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0718": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0719": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0720": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0721": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0722": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0723": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0724": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0725": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0726": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0727": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0728": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0729": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0730": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0731": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0732": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0733": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0734": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0735": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0736": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0737": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0738": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0739": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0740": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0741": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0742": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0743": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0744": {
+    "stock": "piece",
+    "purchase": "bottle"
+  },
+  "master_0745": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0746": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0747": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0748": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0749": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0750": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0751": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0752": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0753": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0754": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0755": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0756": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0757": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0758": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0759": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0760": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0761": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0762": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0763": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0764": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0765": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0766": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0767": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0768": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0769": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0770": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0771": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0772": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0773": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0774": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0775": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_0776": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0777": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0778": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0779": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0780": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0781": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0782": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_0783": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0784": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0785": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0786": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0787": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0788": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0789": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0790": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0791": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0792": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0793": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0794": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0795": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0796": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0797": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0798": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0799": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0800": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0801": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0802": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0803": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0804": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0805": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0806": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0807": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0808": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0809": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0810": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0811": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0812": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0813": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0814": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0815": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0816": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0817": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0818": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0819": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0820": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0821": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0822": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0823": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0824": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0825": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0826": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0827": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0828": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0829": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0830": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0831": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0832": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0833": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0834": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0835": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0836": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0837": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0838": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0839": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0840": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0841": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0842": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0843": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0844": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0845": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0846": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0847": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0848": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0849": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0850": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0851": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0852": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0853": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0854": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0855": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0856": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0857": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0858": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0859": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0860": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0861": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0862": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0863": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0864": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0865": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0866": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0867": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0868": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0869": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0870": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0871": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0872": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0873": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0874": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0875": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0876": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0877": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0878": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0879": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0880": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0881": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0882": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0883": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0884": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0885": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0886": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0887": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0888": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0889": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0890": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0891": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0892": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0893": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0894": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0895": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0896": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_0897": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0898": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0899": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0900": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0901": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0902": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0903": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0904": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0905": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0906": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0907": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0908": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0909": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0910": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0911": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0912": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0913": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0914": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0915": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0916": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0917": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0918": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_0919": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0920": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0921": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0922": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0923": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_0924": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0925": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0926": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0927": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0928": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_0929": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0930": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0931": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0932": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0933": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0934": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0935": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0936": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0937": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0938": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0939": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_0940": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0941": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0942": {
+    "stock": "piece",
+    "purchase": "service"
+  },
+  "master_0943": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0944": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0945": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0946": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0947": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0948": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0949": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0950": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0951": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0952": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0953": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0954": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0955": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0956": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0957": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0958": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0959": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0960": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0961": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0962": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0963": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0964": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0965": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0966": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0967": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0968": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0969": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0970": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0971": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0972": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0973": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0974": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0975": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0976": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0977": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0978": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0979": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0980": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0981": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0982": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0983": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0984": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0985": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0986": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0987": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0988": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0989": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0990": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0991": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0992": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0993": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0994": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0995": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0996": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0997": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0998": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_0999": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1000": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1001": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1002": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1003": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1004": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1005": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1006": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1007": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1008": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1009": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1010": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1011": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1012": {
+    "stock": "piece",
+    "purchase": "ml"
+  },
+  "master_1013": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_1014": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1015": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1016": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1017": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1018": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1019": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1020": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1021": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1022": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1023": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1024": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1025": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1026": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1027": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1028": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1029": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1030": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1031": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_1032": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1033": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1034": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_1035": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_1036": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_1037": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_1038": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1039": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1040": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "pool_chlorine": {
+    "stock": "kg",
+    "purchase": "kg"
+  },
+  "master_1041": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1042": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1043": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1044": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1045": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_1046": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_1047": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_1048": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_1049": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1050": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1051": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1052": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1053": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1054": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1055": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1056": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1057": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1058": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1059": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1060": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1061": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1062": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1063": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1064": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1065": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1066": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1067": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1068": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1069": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1070": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1071": {
+    "stock": "piece",
+    "purchase": "litre"
+  },
+  "master_1072": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1073": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1074": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1075": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1076": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_1077": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1078": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1079": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1080": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1081": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1082": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1083": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1084": {
+    "stock": "piece",
+    "purchase": "set"
+  },
+  "master_1085": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1086": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1087": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1088": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1089": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1090": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1091": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1092": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1093": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1094": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1095": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1096": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1097": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1098": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1099": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1100": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1101": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1102": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1103": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1104": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1105": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1106": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1107": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1108": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1109": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1110": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1111": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1112": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1113": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1114": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1115": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1116": {
+    "stock": "piece",
+    "purchase": "pair"
+  },
+  "master_1117": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1118": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1119": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1120": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1121": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1122": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1123": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1124": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1125": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1126": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1127": {
+    "stock": "piece",
+    "purchase": "kg"
+  },
+  "master_1128": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1129": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1130": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1131": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "printer_paper": {
+    "stock": "ream",
+    "purchase": "ream"
+  },
+  "master_1132": {
+    "stock": "piece",
+    "purchase": "ream"
+  },
+  "master_1133": {
+    "stock": "piece",
+    "purchase": "ream"
+  },
+  "master_1134": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1135": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1136": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1137": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1138": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1139": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1140": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1141": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1142": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1143": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1144": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1145": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_1146": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1147": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1148": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1149": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1150": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1151": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1152": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1153": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1154": {
+    "stock": "piece",
+    "purchase": "box"
+  },
+  "master_1155": {
+    "stock": "piece",
+    "purchase": "box"
+  },
+  "master_1156": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1157": {
+    "stock": "piece",
+    "purchase": "box"
+  },
+  "master_1158": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1159": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1160": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1161": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1162": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1163": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1164": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1165": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1166": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1167": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1168": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1169": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1170": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1171": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1172": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1173": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1174": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1175": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1176": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1177": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1178": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1179": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1180": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1181": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1182": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_1183": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1184": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1185": {
+    "stock": "piece",
+    "purchase": "packet"
+  },
+  "master_1186": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1187": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1188": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1189": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1190": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1191": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1192": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1193": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1194": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1195": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1196": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1197": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1198": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1199": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1200": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1201": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1202": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1203": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1204": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1205": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1206": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1207": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1208": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1209": {
+    "stock": "piece",
+    "purchase": "roll"
+  },
+  "master_1210": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1211": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1212": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1213": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1214": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1215": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1216": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1217": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1218": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1219": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1220": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1221": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1222": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1223": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1224": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1225": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1226": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1227": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1228": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1229": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1230": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1231": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1232": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "master_1233": {
+    "stock": "piece",
+    "purchase": "service"
+  },
+  "master_1234": {
+    "stock": "piece",
+    "purchase": "service"
+  },
+  "master_1235": {
+    "stock": "piece",
+    "purchase": "service"
+  },
+  "master_1236": {
+    "stock": "piece",
+    "purchase": "service"
+  },
+  "master_1237": {
+    "stock": "piece",
+    "purchase": "service"
+  },
+  "master_1238": {
+    "stock": "piece",
+    "purchase": "service"
+  },
+  "master_1239": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1240": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1241": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1242": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1243": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1244": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1245": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1246": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1247": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1248": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1249": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1250": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1251": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1252": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1253": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1254": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1255": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1256": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1257": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1258": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1259": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1260": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1261": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1262": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1263": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1264": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1265": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1266": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1267": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1268": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1269": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1270": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1271": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1272": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1273": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1274": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1275": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1276": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1277": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1278": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1279": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1280": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1281": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1282": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1283": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1284": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1285": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1286": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1287": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1288": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1289": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1290": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1291": {
+    "stock": "service",
+    "purchase": "service"
+  },
+  "master_1292": {
+    "stock": "service",
+    "purchase": "service"
+  }
+}

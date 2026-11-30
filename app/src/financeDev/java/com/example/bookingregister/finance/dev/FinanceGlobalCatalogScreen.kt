@@ -34,6 +34,7 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
     private val settings by lazy { FinanceGlobalCatalogSettings(activity) }
     private val groups by lazy { HotelPurchaseCategoryStore(activity) }
     private val items by lazy { HotelPurchaseCustomItemStore(activity) }
+    private val purchaseUnits by lazy { FinancePurchaseUnitPreferences(activity) }
 
     private var selectedCategory: SmartExpenseCategory? = null
     private var selectedType: SmartExpenseType? = null
@@ -444,7 +445,8 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
         if (filtered.isEmpty()) empty(parent, "No matching items", "Use Add item for missing products. Never duplicate an item that already exists.")
         filtered.forEach { item ->
             val container = row()
-            container.addView(card(item.name, "Stock unit: ${item.unit}  ·  ${if (item.active) "Active" else "Archived"}", item.unit) {
+            val preferred = purchaseUnits.preferred(item)
+            container.addView(card(item.name, "Buy in: $preferred  ·  Stock: ${item.unit}  ·  ${if (item.active) "Active" else "Archived"}", preferred) {
                 editItem(item)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             container.addView(text("⋮", 25f, false, navy).apply {
@@ -454,7 +456,7 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
             }, LinearLayout.LayoutParams(dp(40), dp(66)))
             put(parent, container)
         }
-        parent.addView(text("Existing item IDs are preserved. If an item has order or stock history, its name/unit cannot be silently changed.", 12f, false, muted))
+        parent.addView(text("You can change the purchase unit at any time. Stock units and item names are protected once used.", 12f, false, muted))
     }
 
     private fun editTypeSettings() {
@@ -638,7 +640,7 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
         }
     }
 
-    private val unitOptions = listOf("kg", "gram", "litre", "ml", "piece", "packet", "box", "bottle", "dozen", "bag", "roll", "set", "pair", "carton", "service")
+    private val unitOptions = FinancePurchaseUnitPolicy.units
 
     private fun editItem(existing: HotelPurchaseItem?) {
         val availableGroups = groups.all()
@@ -669,6 +671,22 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
             setSelection(units.indexOf(existing?.unit ?: "piece").coerceAtLeast(0))
         }
         field("STOCK UNIT", unit)
+        val purchaseOptions = (unitOptions + listOfNotNull(existing?.unit, existing?.let(purchaseUnits::preferred))).distinct()
+        val purchaseUnit = Spinner(activity).apply {
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, purchaseOptions)
+            setSelection(purchaseOptions.indexOf(existing?.let(purchaseUnits::preferred) ?: "piece").coerceAtLeast(0))
+        }
+        if (existing == null) {
+            unit.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    purchaseUnit.setSelection(purchaseOptions.indexOf(units[position]).coerceAtLeast(0))
+                }
+            }
+        }
+        field("DEFAULT PURCHASE UNIT", purchaseUnit)
+        form.addView(text("This is the unit staff normally buy in. Changing it does not change past purchases or stock balances.", 12f, false, muted))
+        form.addView(gap(10))
         val aliases = EditText(activity).apply {
             hint = "Hindi / alternative names, separated by commas"
             setText(existing?.synonyms?.joinToString(", ").orEmpty())
@@ -685,7 +703,7 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
             form.addView(text("Existing item ID: ${existing.id}", 11f, false, muted))
             form.addView(gap(7))
             field("REASON FOR EDIT (REQUIRED)", reason)
-            form.addView(text("Once used in orders, receipts or stock, name and unit are protected.", 12f, false, muted))
+            form.addView(text("Once used in orders, receipts or stock, name and stock unit are protected. Purchase unit is editable.", 12f, false, muted))
         }
         val dlg = AlertDialog.Builder(activity)
             .setTitle(if (existing == null) "Add catalog item" else "Edit catalog item")
@@ -696,14 +714,20 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
                 try {
                     val categoryId = availableGroups[group.selectedItemPosition].id
                     val unitName = unit.selectedItem.toString()
+                    val purchaseUnitName = purchaseUnit.selectedItem.toString()
+                    require(unitName != "service" || purchaseUnitName == "service") { "A service must have a service purchase unit" }
                     val synonyms = aliases.text.toString().split(',').map(String::trim).filter(String::isNotEmpty)
                     if (existing == null) {
                         val created = items.add(name.text.toString(), categoryId, unitName, synonyms)
+                        purchaseUnits.save(created.id, purchaseUnitName)
                         HotelCatalogChangeLog(activity).record("ITEM_ADD", created.id, "Created in Global Catalog")
                     } else {
                         val note = reason.text.toString().trim()
                         require(note.length >= 3) { "Enter a reason for editing the catalog item" }
-                        items.edit(existing.id, name.text.toString(), categoryId, unitName, synonyms)
+                        val itemChanged = existing.name != name.text.toString().trim() ||
+                            existing.categoryId != categoryId || existing.unit != unitName || existing.synonyms != synonyms
+                        if (itemChanged) items.edit(existing.id, name.text.toString(), categoryId, unitName, synonyms)
+                        purchaseUnits.save(existing.id, purchaseUnitName)
                         HotelCatalogChangeLog(activity).record("ITEM_EDIT", existing.id, note)
                     }
                     dlg.dismiss(); render(); toast("Catalog item saved")

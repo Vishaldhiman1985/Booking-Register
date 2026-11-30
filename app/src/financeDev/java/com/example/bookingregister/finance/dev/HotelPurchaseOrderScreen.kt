@@ -536,7 +536,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         selectorRow.addView(spinner, LinearLayout.LayoutParams(0, dp(45), 1f))
 
         root.addView(selectorRow)
-        // Unified item picker: exactly the same category rail, item search, +/- quantities,
+        // Unified item picker: exactly the same category rail, item search, purchase units,
         // and fixed review footer as direct received-stock entry.
         pendingFields.clear()
         FinanceSharedItemPicker(activity).render(
@@ -578,6 +578,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
 
     private fun formatQty(n: Double): String = if (n % 1.0 == 0.0) n.toLong().toString() else n.toString()
     private fun drawReview(root: LinearLayout) {
+        val purchaseUnits = FinancePurchaseUnitPreferences(activity)
         root.addView(text("Review Order", 19f, true))
         root.addView(space(8))
         root.addView(text("Vendor: ${chosenVendor()?.name ?: editingOrder?.vendorName.orEmpty()}", 15f, true))
@@ -588,35 +589,16 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val label = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             label.addView(text(orderLine.itemName, 14f, true))
-            label.addView(text(orderLine.unit, 12f))
-            row.addView(label, LinearLayout.LayoutParams(0, dp(55), 1f))
-            row.addView(button("−") {
-                selectedQuantities[orderLine.itemId] = ((selectedQuantities[orderLine.itemId] ?: orderLine.quantity) - 1).coerceAtLeast(0.0)
-                renderPage()
-            }, LinearLayout.LayoutParams(dp(40), dp(45)))
-            val quantity = EditText(activity).apply {
-                gravity = Gravity.CENTER
-                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-                setSingleLine(true)
-                textSize = 15f
-                setText(formatQty(selectedQuantities[orderLine.itemId] ?: orderLine.quantity))
-                setSelectAllOnFocus(true)
-                setOnClickListener { selectAll() }
-            }
-            row.addView(quantity, LinearLayout.LayoutParams(dp(57), dp(45)))
-            quantity.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    val q = s.toString().toDoubleOrNull()
-                    if (q != null && q.isFinite() && q >= 0) selectedQuantities[orderLine.itemId] = q
+            label.addView(text("Stock unit: ${orderLine.unit}", 12f))
+            row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+            val preferred = purchaseUnits.preferred(orderLine.itemId, orderLine.unit)
+            row.addView(button(FinancePurchaseUnitPolicy.label(orderLine.quantity, orderLine.unit, preferred)) {
+                FinancePurchaseQuantityDialog.show(activity, orderLine.itemName, orderLine.unit, preferred, orderLine.quantity) { value ->
+                    if (value > 0.0) selectedQuantities[orderLine.itemId] = value else selectedQuantities.remove(orderLine.itemId)
+                    renderPage()
                 }
-                override fun afterTextChanged(s: Editable?) {}
-            })
-            row.addView(button("+") {
-                selectedQuantities[orderLine.itemId] = (quantity.text.toString().toDoubleOrNull() ?: 0.0) + 1
-                renderPage()
-            }, LinearLayout.LayoutParams(dp(40), dp(45)))
-            row.addView(button("×") { selectedQuantities.remove(orderLine.itemId); renderPage() }, LinearLayout.LayoutParams(dp(42), dp(45)))
+            }, LinearLayout.LayoutParams(dp(114), dp(48)))
+            row.addView(button("×") { selectedQuantities.remove(orderLine.itemId); renderPage() }, LinearLayout.LayoutParams(dp(48), dp(48)))
             root.addView(row)
             line(root)
         }
