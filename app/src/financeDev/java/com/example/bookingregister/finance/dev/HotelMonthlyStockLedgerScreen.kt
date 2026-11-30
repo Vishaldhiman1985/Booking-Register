@@ -207,16 +207,17 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             if (changes.isNotEmpty()) information("CORRECTION HISTORY · ${changes.size} change(s)\n" + changes.joinToString("\n"))
             if (closed != null && stock.receiptsChangedAfterClose(key))
                 information("Warning: receipts changed after approval. Reconcile the period before relying on consumption.")
-            val begins = opening.associateBy { it.itemId }
-            val receipts = purchased.associateBy { it.itemId }
-            val ends = closing.associateBy { it.itemId }
+            val policy = HotelMonthlyStockPolicy
+            val begins = policy.merge(opening).associateBy(policy::key)
+            val receipts = policy.merge(purchased).associateBy(policy::key)
+            val ends = policy.merge(closing).associateBy(policy::key)
             val ids = (begins.keys + receipts.keys + ends.keys).distinct()
             val catalog = HotelPurchaseCustomItemStore(activity).catalogItems(includeArchived = true).associateBy { it.id }
             val categories = HotelPurchaseCategoryStore(activity).allIncludingArchived().associate { it.first.id to it.first.name }
             val query = search.text.toString().trim()
             val groups = ids.map { id ->
                 val snap = begins[id] ?: receipts[id] ?: ends.getValue(id)
-                val category = catalog[id]?.categoryId?.let { categories[it] } ?: "Other / historical items"
+                val category = catalog[snap.itemId]?.categoryId?.let { categories[it] } ?: "Other / historical items"
                 Triple(id, category, snap)
             }.filter { query.isBlank() || it.third.name.contains(query, true) }
                 .groupBy { it.second }
@@ -229,8 +230,9 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                     setPadding(dp(9), dp(17), dp(8), dp(9))
                 })
                 entries.sortedBy { it.third.name.lowercase(Locale.ROOT) }.forEach { (id, _, item) ->
-                    tableRow(item.name, item.unit, begins[id]?.quantity ?: 0.0,
-                        receipts[id]?.quantity ?: 0.0, ends[id]?.quantity)
+                    tableRow(item.name, item.unit, begins[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
+                        receipts[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
+                        ends[id]?.let { policy.quantityIn(it, item.unit) })
                 }
             }
             if (closed != null) information("Approved closing automatically carries forward to ${period.plusMonths(1).format(format)}.")

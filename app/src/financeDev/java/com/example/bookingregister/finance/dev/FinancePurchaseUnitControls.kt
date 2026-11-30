@@ -1,18 +1,8 @@
 package com.example.bookingregister.finance.dev
 
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
-import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
+import android.graphics.Color
+import android.widget.PopupMenu
 import android.widget.TextView
 import org.json.JSONObject
 
@@ -44,105 +34,30 @@ internal class FinancePurchaseUnitPreferences(context: Context) {
         item.unit != "service" && preferred(item) != "service"
 }
 
-/**
- * Every confirmed value remains in the existing stock unit. Packaging conversions require
- * the actual measured contents; no default bottle/packet weights are assumed.
- */
-internal object FinancePurchaseQuantityDialog {
-    fun show(
-        activity: Activity,
-        name: String,
-        stock: String,
-        preferred: String,
-        current: Double,
-        onConfirm: (Double) -> Unit
-    ) {
-        val policy = FinancePurchaseUnitPolicy
-        val options = policy.options(stock, preferred)
-        // A previously entered canonical quantity must not be silently reinterpreted.
-        val initial = if (current > 0 && policy.displayedQuantity(current, stock, preferred) == null) stock
-            else preferred.takeIf { it in options } ?: stock
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = (20 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, pad / 2)
+/** The only purchase-unit control: an inline label with a short drop-down menu. */
+internal object FinancePurchaseUnitSelector {
+    fun bind(view: TextView, stockUnit: String, initialUnit: String, onSelected: (String) -> Unit) {
+        fun display(unit: String) {
+            view.text = "$unit ▾"
+            view.contentDescription = "Purchase unit: $unit. Change unit"
         }
-        fun caption(label: String) = TextView(activity).apply { text = label; textSize = 14f }
-        fun number(hintText: String) = EditText(activity).apply {
-            hint = hintText
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setSingleLine(true)
-            setSelectAllOnFocus(true)
-        }
-        val quantity = number("Quantity")
-        val factor = number("Actual amount")
-        val factorLabel = caption("")
-        val stockNotice = caption("Stock is recorded in $stock. Existing stock and past purchases stay unchanged.")
-        val preview = caption("")
-        val spinner = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, options)
-            setSelection(options.indexOf(initial).coerceAtLeast(0))
-        }
-        root.addView(caption("Purchase unit"))
-        root.addView(spinner)
-        root.addView(caption("Quantity purchased"))
-        root.addView(quantity)
-        root.addView(factorLabel)
-        root.addView(factor)
-        root.addView(preview)
-        root.addView(stockNotice)
-        if (preferred == "service" && stock != "service")
-            root.addView(caption("For a service charge, record an expense without stock. Only enter a quantity here for physical goods."))
-        var chosen = initial
-        fun updatePreview() {
-            val result = runCatching { policy.stockQuantity(quantity.text.toString(), chosen, stock, factor.text.toString()) }.getOrNull()
-            preview.text = result?.let { "Recorded stock quantity: ${policy.format(it)} $stock" } ?: "Enter the quantity and actual contents, if required."
-        }
-        fun configure(unit: String) {
-            chosen = unit
-            val exact = policy.exactFactor(unit, stock)
-            factorLabel.text = "How many $stock in one $unit? Enter the actual contents."
-            factorLabel.visibility = if (exact == null) View.VISIBLE else View.GONE
-            factor.visibility = factorLabel.visibility
-            factor.setText("")
-            quantity.setText(if (current > 0 && exact != null)
-                policy.displayedQuantity(current, stock, unit)?.let(policy::format).orEmpty() else "")
-        }
-        val watcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updatePreview() }
-            override fun afterTextChanged(s: Editable?) = Unit
-        }
-        quantity.addTextChangedListener(watcher)
-        factor.addTextChangedListener(watcher)
-        configure(initial)
-        updatePreview()
-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val unit = options[position]
-                if (unit != chosen) configure(unit)
+        display(initialUnit)
+        view.setTextColor(Color.rgb(0, 115, 46))
+        view.minHeight = (28 * view.resources.displayMetrics.density).toInt()
+        view.isClickable = true
+        view.isFocusable = true
+        view.setOnClickListener {
+            val menu = PopupMenu(view.context, view)
+            FinancePurchaseUnitPolicy.options(stockUnit, initialUnit).forEach { unit ->
+                menu.menu.add(unit)
             }
-        }
-        val dialog = AlertDialog.Builder(activity).setTitle(name)
-            .setView(ScrollView(activity).apply { addView(root) })
-            .setNegativeButton("Cancel", null)
-            .setNeutralButton("Remove", null)
-            .setPositiveButton("Confirm", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                onConfirm(0.0); dialog.dismiss()
+            menu.setOnMenuItemClickListener { item ->
+                val unit = item.title.toString()
+                display(unit)
+                onSelected(unit)
+                true
             }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                try {
-                    val canonical = policy.stockQuantity(quantity.text.toString(), chosen, stock, factor.text.toString())
-                    onConfirm(canonical)
-                    dialog.dismiss()
-                } catch (error: IllegalArgumentException) {
-                    quantity.error = error.message ?: "Check the quantity"
-                }
-            }
+            menu.show()
         }
-        dialog.show()
     }
 }

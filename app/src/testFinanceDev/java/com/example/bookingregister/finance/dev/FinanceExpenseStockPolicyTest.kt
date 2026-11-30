@@ -11,10 +11,13 @@ class FinanceExpenseStockPolicyTest {
     private fun line(id: String = rice.id, name: String = rice.name, unit: String = rice.unit, amount: Double = 2.0) =
         FinanceExpenseStockLine(id, name, unit, amount)
 
-    @Test fun directReceiptRequiresActiveCatalogItemsAllowedGroupsAndMatchingUnits() {
+    @Test fun directReceiptRequiresActiveCatalogItemsAllowedGroupsAndValidUnits() {
         FinanceExpenseStockPolicy.validateLines(listOf(line()), listOf(rice, milk), setOf("grocery"))
         rejects { FinanceExpenseStockPolicy.validateLines(emptyList(), listOf(rice), setOf("grocery")) }
-        rejects { FinanceExpenseStockPolicy.validateLines(listOf(line(unit = "piece")), listOf(rice), setOf("grocery")) }
+        FinanceExpenseStockPolicy.validateLines(listOf(line(unit = "piece")), listOf(rice), setOf("grocery"))
+        FinanceExpenseStockPolicy.validateLines(listOf(line(unit = "gram", amount = 75.0)), listOf(rice), setOf("grocery"))
+        rejects { FinanceExpenseStockPolicy.validateLines(listOf(line(unit = "invalid")), listOf(rice), setOf("grocery")) }
+        rejects { FinanceExpenseStockPolicy.validateLines(listOf(line(unit = "service")), listOf(rice), setOf("grocery")) }
         rejects { FinanceExpenseStockPolicy.validateLines(listOf(line(amount = 0.0)), listOf(rice), setOf("grocery")) }
         rejects { FinanceExpenseStockPolicy.validateLines(listOf(line(amount = Double.NaN)), listOf(rice), setOf("grocery")) }
         rejects { FinanceExpenseStockPolicy.validateLines(listOf(line(), line()), listOf(rice), setOf("grocery")) }

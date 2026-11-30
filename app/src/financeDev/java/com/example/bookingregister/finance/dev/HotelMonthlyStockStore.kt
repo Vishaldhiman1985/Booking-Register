@@ -25,33 +25,51 @@ object HotelMonthlyStockPolicy {
     private const val EPS = 0.000001
     fun validMonth(month: String): YearMonth = YearMonth.parse(month)
 
+    /**
+     * Receipts keep the unit staff actually selected. Only known metric equivalents
+     * share a stock balance; a packet/piece/kg are separate balances without a pack size.
+     */
+    fun key(item: HotelStockQuantity): Pair<String, String> =
+        item.itemId to FinancePurchaseUnitPolicy.stockFamily(item.unit)
+
+    fun quantityIn(item: HotelStockQuantity, targetUnit: String): Double =
+        FinancePurchaseUnitPolicy.convertStock(item.quantity, item.unit, targetUnit)
+
     fun merge(items: List<HotelStockQuantity>): List<HotelStockQuantity> {
-        val result = linkedMapOf<String, HotelStockQuantity>()
+        val result = linkedMapOf<Pair<String, String>, HotelStockQuantity>()
+        val names = mutableMapOf<String, String>()
         for (item in items) {
             require(item.itemId.isNotBlank() && item.name.isNotBlank() && item.unit.isNotBlank())
             require(item.quantity.isFinite() && item.quantity >= 0) { "Negative or invalid stock is not permitted" }
-            val previous = result[item.itemId]
-            require(previous == null || (previous.unit == item.unit && previous.name == item.name)) {
-                "Item has mismatched units: ${item.name}. Resolve units before closing stock."
+            require(names.putIfAbsent(item.itemId, item.name)?.let { it == item.name } != false) {
+                "Item name changed: ${item.name}"
             }
-            result[item.itemId] = item.copy(quantity = (previous?.quantity ?: 0.0) + item.quantity)
+            val id = key(item)
+            val previous = result[id]
+            val sum = if (previous == null) item.quantity else previous.quantity + quantityIn(item, previous.unit)
+            require(sum.isFinite()) { "Invalid total stock for ${item.name}" }
+            result[id] = (previous ?: item).copy(quantity = sum)
         }
         return result.values.toList()
     }
 
     fun balance(opening: List<HotelStockQuantity>, purchases: List<HotelStockQuantity>, closing: List<HotelStockQuantity>): List<HotelStockQuantity> {
-        val starts = merge(opening).associateBy { it.itemId }
-        val bought = merge(purchases).associateBy { it.itemId }
-        val ends = merge(closing).associateBy { it.itemId }
+        val starts = merge(opening).associateBy(::key)
+        val bought = merge(purchases).associateBy(::key)
+        val ends = merge(closing).associateBy(::key)
         val ids = (starts.keys + bought.keys + ends.keys).distinct()
         return ids.map { id ->
             val example = starts[id] ?: bought[id] ?: ends.getValue(id)
             for (item in listOfNotNull(starts[id], bought[id], ends[id])) {
-                require(item.unit == example.unit && item.name == example.name) { "Item/unit changed: ${example.name}" }
+                require(item.name == example.name) { "Item name changed: ${example.name}" }
             }
-            val available = (starts[id]?.quantity ?: 0.0) + (bought[id]?.quantity ?: 0.0)
-            val counted = ends[id]?.quantity ?: throw IllegalArgumentException("Count remaining stock for ${example.name}, including 0")
-            require(counted <= available + EPS) { "${example.name}: closing stock exceeds opening + receipts; check missing purchases or stock transfers" }
+            val available = (starts[id]?.let { quantityIn(it, example.unit) } ?: 0.0) +
+                (bought[id]?.let { quantityIn(it, example.unit) } ?: 0.0)
+            val counted = ends[id]?.let { quantityIn(it, example.unit) }
+                ?: throw IllegalArgumentException("Count remaining stock for ${example.name} (${example.unit}), including 0")
+            require(available.isFinite() && counted <= available + EPS) {
+                "${example.name} (${example.unit}): closing stock exceeds opening + receipts; check missing purchases or stock transfers"
+            }
             example.copy(quantity = (available - counted).coerceAtLeast(0.0))
         }
     }
@@ -177,15 +195,15 @@ class HotelMonthlyStockStore(context: Context) {
         received: List<HotelStockQuantity>,
         entered: List<HotelStockQuantity>
     ): List<HotelStockQuantity> {
-        val enteredById = HotelMonthlyStockPolicy.merge(entered).associateBy { it.itemId }
-        val baseline = HotelMonthlyStockPolicy.merge(opening + received).associateBy { it.itemId }
-        val merged = linkedMapOf<String, HotelStockQuantity>()
+        val enteredById = HotelMonthlyStockPolicy.merge(entered).associateBy(HotelMonthlyStockPolicy::key)
+        val baseline = HotelMonthlyStockPolicy.merge(opening + received).associateBy(HotelMonthlyStockPolicy::key)
+        val merged = linkedMapOf<Pair<String, String>, HotelStockQuantity>()
         baseline.forEach { (id, item) ->
             val chosen = enteredById[id]
-            if (chosen != null) require(chosen.unit == item.unit && chosen.name == item.name) {
-                "The name or unit changed for ${item.name}; reconcile the catalog first"
+            if (chosen != null) require(chosen.name == item.name) {
+                "The name changed for ${item.name}; reconcile the catalog first"
             }
-            merged[id] = item.copy(quantity = chosen?.quantity ?: 0.0)
+            merged[id] = item.copy(quantity = chosen?.let { HotelMonthlyStockPolicy.quantityIn(it, item.unit) } ?: 0.0)
         }
         enteredById.forEach { (id, item) -> merged.putIfAbsent(id, item) }
         return merged.values.toList()

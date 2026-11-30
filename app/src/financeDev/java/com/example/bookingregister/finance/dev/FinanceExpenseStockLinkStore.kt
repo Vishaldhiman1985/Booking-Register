@@ -8,7 +8,7 @@ import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.YearMonth
 
-/** A physical receipt line. Item identity and stock unit are immutable snapshots. */
+/** A physical receipt line. Item identity and received unit are immutable snapshots. */
 internal data class FinanceExpenseStockLine(
     val itemId: String,
     val itemName: String,
@@ -54,7 +54,10 @@ internal object FinanceExpenseStockPolicy {
         lines.forEach { line ->
             val item = known[line.itemId] ?: error("Catalog item not found: ${line.itemName}")
             require(item.active && item.categoryId in allowedGroups) { "Item is not available for this expense type: ${line.itemName}" }
-            require(item.name == line.itemName && item.unit == line.unit) { "Item or stock unit has changed: ${line.itemName}" }
+            require(item.name == line.itemName) { "Item name has changed: ${line.itemName}" }
+            require(item.unit != "service" && line.unit in FinancePurchaseUnitPolicy.options(item.unit, item.unit)) {
+                "Select a valid physical purchase unit for ${line.itemName}"
+            }
             require(line.quantity.isFinite() && line.quantity > 0.0 && line.quantity <= 1_000_000.0) {
                 "Enter a positive received quantity for ${line.itemName}"
             }

@@ -263,24 +263,32 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
     private fun showEditor(month: String, initial: Boolean, correction: Boolean = false) {
         val opening = if (initial) emptyList() else store.opening(month).orEmpty()
         val purchased = if (initial) emptyList() else store.purchased(month).first
-        val required = (opening + purchased).associateBy { it.itemId }
-        val counts = mutableMapOf<String, String>()
-        if (correction) {
-            val saved = if (initial) store.initialOpening(month).orEmpty()
-                else store.all().firstOrNull { it.month == month }?.closing.orEmpty()
-            saved.forEach { counts[it.itemId] = qty(it.quantity) }
-        }
+        val stockPolicy = HotelMonthlyStockPolicy
+        val required = stockPolicy.merge(opening + purchased).associateBy(stockPolicy::key)
+        val counts = mutableMapOf<Pair<String, String>, String>()
+        val saved = if (!correction) emptyList() else if (initial) store.initialOpening(month).orEmpty()
+            else store.all().firstOrNull { it.month == month }?.closing.orEmpty()
 
         // Same live, customizable catalog used by Create Purchase Order.
         val catalogStore = HotelPurchaseCustomItemStore(activity)
         val activeCatalog = catalogStore.catalogItems()
         val activeIds = activeCatalog.map { it.id }.toSet()
-        val archivedRequired = catalogStore.catalogItems(true).filter { it.id in required.keys && it.id !in activeIds }
+        val requiredIds = required.values.map { it.itemId }.toSet()
+        val savedIds = saved.map { it.itemId }.toSet()
+        val archivedRequired = catalogStore.catalogItems(true).filter { it.id in (requiredIds + savedIds) && it.id !in activeIds }
         val purchaseItems = activeCatalog + archivedRequired
         val byId = purchaseItems.associateBy { it.id }
-        val allStock = linkedMapOf<String, HotelStockQuantity>()
-        required.values.forEach { allStock[it.itemId] = it }
-        purchaseItems.forEach { allStock.putIfAbsent(it.id, HotelStockQuantity(it.id, it.name, it.unit, 0.0)) }
+        val allStock = linkedMapOf<Pair<String, String>, HotelStockQuantity>()
+        required.forEach { (id, item) -> allStock[id] = item }
+        stockPolicy.merge(saved).forEach {
+            val id = stockPolicy.key(it)
+            val row = allStock.getOrPut(id) { it }
+            counts[id] = qty(stockPolicy.quantityIn(it, row.unit))
+        }
+        purchaseItems.forEach {
+            val row = HotelStockQuantity(it.id, it.name, it.unit, 0.0)
+            allStock.putIfAbsent(stockPolicy.key(row), row)
+        }
 
         val categoryList = HotelPurchaseCategoryStore(activity).allIncludingArchived().map { it.first }
         val categoryIds = purchaseItems.map { it.categoryId }.toSet()
@@ -360,7 +368,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         footer.addView(bottom)
         root.addView(footer)
 
-        val visibleFields = mutableMapOf<String, EditText>()
+        val visibleFields = mutableMapOf<Pair<String, String>, EditText>()
         fun saveVisible() {
             visibleFields.forEach { (id, field) -> counts[id] = field.text.toString() }
             visibleFields.clear()
@@ -402,21 +410,26 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
                 left.addView(View(activity), LinearLayout.LayoutParams(-1, dp(3)))
             }
             val q = searchQuery.trim()
-            val visibleCatalog = if (showAllCatalog) purchaseItems else purchaseItems.filter { it.id in required.keys }
+            val visibleCatalog = if (showAllCatalog) purchaseItems else purchaseItems.filter { it.id in requiredIds }
             // Preserve Create Order's category-left and item-right navigation.
             val matching = visibleCatalog.filter { item ->
                 (q.isNotBlank() && (item.name.contains(q, true) || item.synonyms.any { it.contains(q, true) })) ||
                     (q.isBlank() && item.categoryId == selectedCategoryId)
             }
             // Retain previously counted/received legacy item IDs, even if removed from catalog.
-            val legacy = required.values.filter { it.itemId !in byId &&
+            val legacy = allStock.values.filter { it.itemId !in byId &&
                 (q.isNotBlank() && it.name.contains(q, true)) }
-            val visible = (matching.map { allStock.getValue(it.id) } + legacy).take(pageSize)
-            showMore.visibility = if (matching.size + legacy.size > pageSize) View.VISIBLE else View.GONE
+            val matchingIds = matching.map { it.id }.toSet()
+            val matchingRows = allStock.values.filter {
+                it.itemId in matchingIds && (showAllCatalog || stockPolicy.key(it) in required)
+            }
+            val visible = (matchingRows + legacy).take(pageSize)
+            showMore.visibility = if (matchingRows.size + legacy.size > pageSize) View.VISIBLE else View.GONE
             if (visible.isEmpty()) {
                 right.addView(label("No matching items", 13f, false, muted))
             }
             for (item in visible) {
+                val stockKey = stockPolicy.key(item)
                 // Two-line rows: names no longer collide with the quantity selector on small phones.
                 val row = linear().apply { setPadding(dp(7), dp(10), dp(6), dp(10)) }
                 val itemTitle = linear(false).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -432,14 +445,14 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
                     setSelectAllOnFocus(true)
                     minHeight = dp(48)
                     hint = "0"
-                    setText(counts[item.itemId].orEmpty())
+                    setText(counts[stockKey].orEmpty())
                     setOnClickListener { selectAll() }
                 }
-                visibleFields[item.itemId] = field
+                visibleFields[stockKey] = field
                 field.addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        counts[item.itemId] = s?.toString().orEmpty()
+                        counts[stockKey] = s?.toString().orEmpty()
                         updateProgress()
                     }
                     override fun afterTextChanged(s: Editable?) {}
@@ -498,12 +511,12 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
                     allStock.getValue(id).copy(quantity = value)
                 }
                 val result = if (initial) entered else {
-                    val selected = entered.associateBy { it.itemId }
-                    val complete = linkedMapOf<String, HotelStockQuantity>()
-                    required.values.forEach { requiredItem ->
-                        complete[requiredItem.itemId] = selected[requiredItem.itemId] ?: requiredItem.copy(quantity = 0.0)
+                    val selected = entered.associateBy(stockPolicy::key)
+                    val complete = linkedMapOf<Pair<String, String>, HotelStockQuantity>()
+                    required.forEach { (id, requiredItem) ->
+                        complete[id] = selected[id] ?: requiredItem.copy(quantity = 0.0)
                     }
-                    entered.forEach { complete[it.itemId] = it }
+                    entered.forEach { complete[stockPolicy.key(it)] = it }
                     complete.values.toList()
                 }
                 if (initial && !correction) {

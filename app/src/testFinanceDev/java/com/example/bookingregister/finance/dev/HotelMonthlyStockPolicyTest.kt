@@ -22,11 +22,33 @@ class HotelMonthlyStockPolicyTest {
         try { HotelMonthlyStockPolicy.balance(listOf(q("rice", 2.0)), emptyList(), listOf(q("rice", 3.0))); fail("expected failure") }
         catch (_: IllegalArgumentException) { }
     }
-    @Test fun unitMismatchBlocked() {
+    @Test fun missingCountForSeparateUnitsBlocked() {
         try { HotelMonthlyStockPolicy.balance(listOf(q("milk", 2.0, "Packet")), listOf(q("milk", 1.0, "Litre")), listOf(q("milk", 1.0, "Packet"))); fail("expected failure") }
         catch (_: IllegalArgumentException) { }
     }
     @Test fun mergesMultipleReceipts() {
         assertEquals(11.5, HotelMonthlyStockPolicy.merge(listOf(q("rice", 10.0), q("rice", 1.5))).single().quantity, 0.000001)
+    }
+
+    @Test fun gramsAndKilogramsCombineWithoutChangingReceiptUnits() {
+        val opening = listOf(q("masala", 1.0, "kg"))
+        val purchases = listOf(q("masala", 250.0, "gram"), q("masala", 0.25, "kg"))
+        val closing = listOf(q("masala", 750.0, "gram"))
+        val result = HotelMonthlyStockPolicy.balance(opening, purchases, closing).single()
+        assertEquals("kg", result.unit)
+        assertEquals(0.75, result.quantity, 0.000001)
+        assertEquals("gram", purchases.first().unit)
+        assertEquals(250.0, purchases.first().quantity, 0.0)
+    }
+
+    @Test fun differentUnitsRemainSeparateWithoutCreatingNewItemIds() {
+        val opening = listOf(q("detergent", 2.0, "piece"))
+        val purchases = listOf(q("detergent", 5.0, "kg"), q("detergent", 1000.0, "gram"))
+        val closing = listOf(q("detergent", 1.0, "piece"), q("detergent", 3.0, "kg"))
+        val result = HotelMonthlyStockPolicy.balance(opening, purchases, closing)
+        assertEquals(2, result.size)
+        assertEquals(setOf("detergent"), result.map { it.itemId }.toSet())
+        assertEquals(1.0, result.single { it.unit == "piece" }.quantity, 0.000001)
+        assertEquals(3.0, result.single { it.unit == "kg" }.quantity, 0.000001)
     }
 }

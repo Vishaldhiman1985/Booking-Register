@@ -41,6 +41,23 @@ class FinanceSharedItemSelectionPolicyTest {
         assertRejects { FinanceSharedItemSelectionPolicy.selectedLines(items, emptyMap()) }
     }
 
+    @Test fun selectedUnitAndQuantityArePreservedWithoutChangingTheCatalogue() {
+        val selection = FinanceSharedItemSelectionPolicy.selectedLines(
+            items, mapOf("rice" to 75.0), mapOf("rice" to "gram")
+        ).single()
+        assertEquals("rice", selection.first.id)
+        assertEquals("gram", selection.first.unit)
+        assertEquals(75.0, selection.second, 0.0)
+        assertEquals("kg", items.first { it.id == "rice" }.unit)
+        // No pack-size question or conversion is needed to record an actual purchase unit.
+        val packed = FinanceSharedItemSelectionPolicy.selectedLines(
+            items, mapOf("rice" to 2.0), mapOf("rice" to "packet")
+        ).single()
+        assertEquals("packet", packed.first.unit)
+        assertEquals(2.0, packed.second, 0.0)
+        assertRejects { FinanceSharedItemSelectionPolicy.selectedLines(items, mapOf("rice" to 1.0), mapOf("rice" to "service")) }
+    }
+
     private fun assertRejects(block: () -> Unit) {
         var rejected = false
         try { block() } catch (_: IllegalArgumentException) { rejected = true } catch (_: IllegalStateException) { rejected = true }
