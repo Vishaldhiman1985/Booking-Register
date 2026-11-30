@@ -10,7 +10,7 @@ import java.time.YearMonth
 import java.util.UUID
 
 /** Isolated on-device DEV ledger. Not a production journal, tax engine or bank payment. */
-internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(context, "finance_dev_fixed_expenses_v16.db", null, 1) {
+internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(context, "finance_dev_fixed_expenses_v16.db", null, FinanceDatabaseCompatibility.FIXED_VERSION) {
     private val entryLock = FinancePeriodEntryLock(context.applicationContext)
     data class Rule(
         val id: String, val categoryCode: String, val category: String, val typeCode: String,
@@ -60,9 +60,13 @@ internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(con
         )""")
         db.execSQL("CREATE INDEX fixed_bill_month_idx ON fixed_bills(month, due_date)")
         db.execSQL("CREATE INDEX fixed_payment_bill_idx ON fixed_payments(bill_id)")
+        FinanceDatabaseCompatibility.addFixedV2(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        throw IllegalStateException("Unsupported fixed-expense database migration $oldVersion to $newVersion. Data was not deleted.")
+        require(oldVersion == 1 && newVersion == FinanceDatabaseCompatibility.FIXED_VERSION) {
+            "Unsupported fixed-expense database migration $oldVersion to $newVersion. Data was not deleted."
+        }
+        FinanceDatabaseCompatibility.addFixedV2(db)
     }
     private fun audit(db: SQLiteDatabase, ref: String, action: String, detail: String) {
         db.insertOrThrow("fixed_events", null, ContentValues().apply {
@@ -82,6 +86,8 @@ internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(con
     private fun rule(c: Cursor) = Rule(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getInt(8),c.getString(9),if(c.isNull(10))null else c.getString(10),c.getInt(11)==1)
     fun rules(): List<Rule> = select(readableDatabase,
         "SELECT id,category_code,category,type_code,type,vendor_id,vendor,department,due_day,start_month,end_month,active FROM fixed_rules ORDER BY active DESC, created_at DESC", convert=::rule)
+    fun propertyLinkedRuleIds(): Set<String> = select(readableDatabase,
+        "SELECT id FROM fixed_rules WHERE property_id IS NOT NULL") { it.getString(0) }.toSet()
     fun create(categoryCode: String, category: String, typeCode: String, type: String, vendorId: String, vendor: String, department: String, dueDay: Int, startMonth: String, amountPaise: Long): String {
         require(categoryCode.isNotBlank() && typeCode.isNotBlank() && vendor.isNotBlank() && department.isNotBlank())
         require(categoryCode != FinanceExpenseCategoryRules.STAFF_ONLY) {
@@ -126,6 +132,7 @@ internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(con
         require(reason.trim().length >= 3) { "Enter a reason for this change" }
         val from = FinanceFixedPolicy.month(effectiveMonth)
         return tx { database ->
+            require(!FinanceDatabaseCompatibility.protectedFixedRule(database,rule.id)) { FinanceDatabaseCompatibility.READ_ONLY_REASON }
             val found = select(database,
                 "SELECT id,category_code,category,type_code,type,vendor_id,vendor,department,due_day,start_month,end_month,active FROM fixed_rules WHERE id=?",
                 arrayOf(rule.id), ::rule).singleOrNull()
@@ -218,6 +225,7 @@ internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(con
         FinanceFixedPolicy.validateRevision(effective,YearMonth.parse(rule.startMonth),latestBillMonth(rule.id))
         require(rule.endMonth==null || effective <= YearMonth.parse(rule.endMonth))
         tx { db ->
+            require(!FinanceDatabaseCompatibility.protectedFixedRule(db,rule.id)) { FinanceDatabaseCompatibility.READ_ONLY_REASON }
             db.insertOrThrow("fixed_revisions",null,ContentValues().apply {
                 put("id",UUID.randomUUID().toString());put("rule_id",rule.id)
                 put("effective_month",effectiveMonth);put("amount_paise",newAmount)
@@ -232,6 +240,7 @@ internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(con
         require(cutoff > YearMonth.parse(rule.startMonth)) { "Stop month must be after start month" }
         require(latestBillMonth(rule.id)?.let { cutoff > it } ?: true) { "Already generated bills cannot be removed" }
         tx { db ->
+            require(!FinanceDatabaseCompatibility.protectedFixedRule(db,rule.id)) { FinanceDatabaseCompatibility.READ_ONLY_REASON }
             val n=db.update("fixed_rules",ContentValues().apply { put("end_month",cutoff.minusMonths(1).toString());put("active",0) },"id=? AND active=1",arrayOf(rule.id))
             require(n==1) { "Rule has already changed" }
             audit(db,rule.id,"STOP","No new bills from $stopFromMonth · ${reason.trim()}")
@@ -242,7 +251,7 @@ internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(con
         val target=minOf(through,YearMonth.now())
         var created=0
         tx { db ->
-            val all=select(db,"SELECT id,category_code,category,type_code,type,vendor_id,vendor,department,due_day,start_month,end_month,active FROM fixed_rules",convert=::rule)
+            val all=select(db,"SELECT id,category_code,category,type_code,type,vendor_id,vendor,department,due_day,start_month,end_month,active FROM fixed_rules WHERE property_id IS NULL",convert=::rule)
             for(r in all) {
                 var month=maxOf(YearMonth.parse(r.startMonth),start)
                 val end=r.endMonth?.let(YearMonth::parse)
@@ -275,6 +284,7 @@ internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(con
         entryLock.requireDateOpen(date)
         val id=UUID.randomUUID().toString()
         tx { db ->
+            require(!FinanceDatabaseCompatibility.protectedFixedBill(db,billId)) { FinanceDatabaseCompatibility.READ_ONLY_REASON }
             val rows=select(db,"""SELECT b.amount_paise,COALESCE((SELECT SUM(p.amount_paise) FROM fixed_payments p WHERE p.bill_id=b.id),0) FROM fixed_bills b WHERE b.id=?""",arrayOf(billId)){c->c.getLong(0) to c.getLong(1)}
             require(rows.size==1 && amount<=FinanceFixedPolicy.remaining(rows[0].first,rows[0].second)) { "Amount exceeds outstanding balance" }
             db.insertOrThrow("fixed_payments",null,ContentValues().apply {

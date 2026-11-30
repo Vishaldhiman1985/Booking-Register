@@ -14,7 +14,7 @@ import java.util.UUID
  * Finance DEV screens; NOT a production journal, synchronized service or banking integration.
  * Existing V16 sources remain untouched. Their historical records are imported idempotently.
  */
-internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context, "finance_dev_activity_v17.db", null, 2) {
+internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context, "finance_dev_activity_v17.db", null, FinanceDatabaseCompatibility.ACTIVITY_VERSION) {
     private val contextForStore:Context = context.applicationContext
     data class Bill(
         val id: String, val source: String, val title: String, val vendorId: String,
@@ -80,14 +80,19 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
         db.execSQL("CREATE INDEX finance_bills_vendor_idx ON finance_bills(vendor_id,due_date)")
         db.execSQL("CREATE INDEX finance_allocations_bill_idx ON finance_allocations(bill_id)")
         db.execSQL("CREATE INDEX finance_payments_vendor_idx ON finance_payments(vendor_id,payment_date)")
+        FinanceDatabaseCompatibility.addActivityV3(db)
     }
     override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) {
-        if(oldVersion==1 && newVersion==2) {
+        require(oldVersion in 1..2 && newVersion == FinanceDatabaseCompatibility.ACTIVITY_VERSION) {
+            "Unsupported ledger migration $oldVersion → $newVersion; data preserved"
+        }
+        if(oldVersion==1) {
             db.execSQL("""CREATE TABLE finance_payment_reversals(
                 payment_id TEXT PRIMARY KEY REFERENCES finance_payments(id),
                 reason TEXT NOT NULL, reversed_on TEXT NOT NULL, created_at INTEGER NOT NULL
             )""")
-        } else throw IllegalStateException("Unsupported ledger migration $oldVersion → $newVersion; data preserved")
+        }
+        FinanceDatabaseCompatibility.addActivityV3(db)
     }
     private inline fun <T> transaction(body:(SQLiteDatabase)->T):T {
         val db=writableDatabase; db.beginTransaction()
@@ -107,7 +112,8 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
         WHERE a.bill_id=? AND NOT EXISTS(
             SELECT 1 FROM finance_payment_reversals r WHERE r.payment_id=a.payment_id)""",arrayOf(id)) { it.getLong(0) }.single()
     private fun putBill(db:SQLiteDatabase,id:String,source:String,title:String,vendorId:String,vendor:String,
-                        department:String,date:String,dueDate:String,period:String,amount:Long,openingPaid:Long,stock:Boolean) {
+                        department:String,date:String,dueDate:String,period:String,amount:Long,openingPaid:Long,stock:Boolean):Boolean {
+        if (FinanceDatabaseCompatibility.protectedBill(db,id)) return false
         LocalDate.parse(date);LocalDate.parse(dueDate)
         require(id.isNotBlank() && vendorId.isNotBlank() && amount>0 && openingPaid>=0)
         val old=select(db,"SELECT amount_paise,opening_paid,vendor_id FROM finance_bills WHERE id=?",arrayOf(id)) {
@@ -136,6 +142,7 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
         }
         if(old==null) { db.insertOrThrow("finance_bills",null,values); audit(db,id,"BILL_IMPORTED","$source · $date") }
         else db.update("finance_bills",values,"id=?",arrayOf(id))
+        return true
     }
     /** Projects new, verified Purchase Orders into the EXISTING vendor-payables table.
      * Stable PO IDs are idempotent. This never writes a stock receipt or payment.
@@ -160,7 +167,8 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
         val fixed=FinanceFixedExpenseStore(contextForStore).use { original ->
             original.issueThrough(YearMonth.now())
             val rules=original.rules().associateBy { it.id }
-            original.bills().map { bill -> Triple(bill,rules[bill.ruleId]?.vendorId ?: bill.vendor,
+            val protectedRules=original.propertyLinkedRuleIds()
+            original.bills().filterNot { it.ruleId in protectedRules }.map { bill -> Triple(bill,rules[bill.ruleId]?.vendorId ?: bill.vendor,
                 original.payments(bill.id)) }
         }
         val names=if(includeManual) HotelPurchaseVendorStore(contextForStore).allIncludingArchived().associate { it.id to it.name } else emptyMap()
@@ -192,7 +200,7 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
             if(includeManual) {
                 val incoming=drafts.map { "manual:${it.draftId}" }.toSet()
                 select(db,"SELECT id FROM finance_bills WHERE source='MANUAL' AND active=1") { it.getString(0) }
-                    .filter { it !in incoming }.forEach { missing ->
+                    .filter { it !in incoming && !FinanceDatabaseCompatibility.protectedBill(db,it) }.forEach { missing ->
                         require(existingSettled(db,missing)==0L) {
                             "Paid draft disappeared from the source. Ledger retained it for review: $missing"
                         }
@@ -204,8 +212,8 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
             // Reopening Expenses, Vendors or Payments can repair an interrupted PO import.
             putPurchaseBills(db, purchaseBills)
             fixed.forEach { (bill,vendorId,payments) ->
-                putBill(db,bill.id,"FIXED",bill.type,vendorId,bill.vendor,bill.department,
-                    bill.dueDate,bill.dueDate,bill.month,bill.amount,0L,false)
+                if (!putBill(db,bill.id,"FIXED",bill.type,vendorId,bill.vendor,bill.department,
+                    bill.dueDate,bill.dueDate,bill.month,bill.amount,0L,false)) return@forEach
                 payments.forEach { p ->
                     val id="legacy-fixed:${p.id}"
                     val new=db.insertWithOnConflict("finance_payments",null,ContentValues().apply {
@@ -258,6 +266,8 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
         c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getString(8),
         c.getLong(9),c.getLong(10),c.getLong(11),c.getInt(12)==1) }
     fun bill(id:String):Bill?=bills().firstOrNull { it.id==id }
+    fun legacyBillEditable(id:String):Boolean = !FinanceDatabaseCompatibility.protectedBill(readableDatabase,id)
+    fun legacyPaymentEditable(id:String):Boolean = !FinanceDatabaseCompatibility.protectedPayment(readableDatabase,id)
     /** Read-only historical advance projection over existing cash and allocation rows.
      * For prior periods, exclude allocations and reversals effective AFTER the requested date.
      * Does not touch salary, vendor or tax sources and creates no parallel balance table.
@@ -337,6 +347,7 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
                 previous[5] == ref) { "Payment request was already used for different details" }
             return@transaction PayeePaymentReceipt(previous[0], amountPaise, true)
         }
+        require(!FinanceDatabaseCompatibility.protectedPayee(db,payeeId)) { FinanceDatabaseCompatibility.READ_ONLY_REASON }
         val raw = select(db, """SELECT id,bill_date,due_date,amount_paise,opening_paid
             FROM finance_bills WHERE active=1 AND vendor_id=? AND bill_date<=?
             ORDER BY bill_date,due_date,id""", arrayOf(payeeId, date)) { c ->
@@ -361,6 +372,7 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
 
     /** All new bill settlements are written HERE; one bank/UPI payment, one allocation. */
     fun payBill(billId:String,amount:Long,date:String,method:String,reference:String):String = transaction { db ->
+        require(!FinanceDatabaseCompatibility.protectedBill(db,billId)) { FinanceDatabaseCompatibility.READ_ONLY_REASON }
         val dateValue=LocalDate.parse(date)
         FinancePeriodEntryLock(contextForStore).requireDateOpen(date)
         require(!dateValue.isAfter(LocalDate.now())) { "Future payments cannot be marked as completed" }
@@ -382,6 +394,7 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
     }
     /** Money sent before a bill exists. Cash moves, but no expense or payable is settled yet. */
     fun advance(vendorId:String,vendor:String,amount:Long,date:String,method:String,reference:String):String = transaction { db ->
+        require(!FinanceDatabaseCompatibility.protectedPayee(db,vendorId)) { FinanceDatabaseCompatibility.READ_ONLY_REASON }
         require(vendorId.isNotBlank() && vendor.isNotBlank() && amount>0)
         require(!LocalDate.parse(date).isAfter(LocalDate.now()))
         FinancePeriodEntryLock(contextForStore).requireDateOpen(date)
@@ -413,6 +426,9 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
     }
     /** Apply an earlier advance to a specific bill, without recording a second cash payment. */
     fun allocateAdvance(paymentId:String,billId:String,amount:Long,appliedOn:String):Unit = transaction { db ->
+        require(!FinanceDatabaseCompatibility.protectedBill(db,billId) && !FinanceDatabaseCompatibility.protectedPayment(db,paymentId)) {
+            FinanceDatabaseCompatibility.READ_ONLY_REASON
+        }
         require(!LocalDate.parse(appliedOn).isAfter(LocalDate.now()))
         FinancePeriodEntryLock(contextForStore).requireDateOpen(appliedOn)
         val p=select(db,"SELECT vendor_id,kind,amount_paise FROM finance_payments WHERE id=?",arrayOf(paymentId)) {
@@ -445,6 +461,7 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
      * No actual bank refund, journal entry or transfer occurs here.
      * Legacy fixed-bill payments are immutable until corrected in their original source. */
     fun reversePayment(paymentId:String,reason:String) = transaction { db ->
+        require(!FinanceDatabaseCompatibility.protectedPayment(db,paymentId)) { FinanceDatabaseCompatibility.READ_ONLY_REASON }
         FinancePeriodEntryLock(contextForStore).requireDateOpen(LocalDate.now().toString())
         require(reason.trim().length>=8) { "Provide a specific reversal reason (at least 8 characters)" }
         val payment=select(db,"SELECT source_id,kind,vendor_id,amount_paise FROM finance_payments WHERE id=?",arrayOf(paymentId)) {

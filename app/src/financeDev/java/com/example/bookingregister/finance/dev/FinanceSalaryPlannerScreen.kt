@@ -266,8 +266,8 @@ internal class FinanceSalaryPlannerScreen(
             ledger.synchronize(includeManual=false)
             issued.forEach { run ->
                 val bill=ledger.bill(run.id) ?: return@forEach
-                if(bill.due<=0L)return@forEach
-                val advances=ledger.payments().filter { it.kind=="ADVANCE" && it.vendorId==bill.vendorId }
+                if(bill.due<=0L || !ledger.legacyBillEditable(bill.id))return@forEach
+                val advances=ledger.payments().filter { it.kind=="ADVANCE" && it.vendorId==bill.vendorId && ledger.legacyPaymentEditable(it.id) }
                     .map { FinanceSalaryAdvancePolicy.Advance(it.id,it.date,it.amount,it.available) }
                 FinanceSalaryAdvancePolicy.plan(YearMonth.parse(run.period),bill.due,advances).forEach { item ->
                     ledger.allocateAdvance(item.paymentId,bill.id,item.amount,LocalDate.now().toString())
