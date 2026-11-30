@@ -98,6 +98,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         }
     }
     private var purchaseScreen: HotelPurchaseOrderScreen? = null
+    private var openNewPurchaseOrder = false
     private val pageBackgroundColor = Color.rgb(247, 248, 250)
     private val ink = Color.rgb(32, 42, 56)
     private val muted = Color.rgb(94, 106, 120)
@@ -183,6 +184,12 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                     )
                 }
                 snapshot.drafts.forEach(FinanceDemoDraftPolicy::validate)
+                // Recover missing tasks after an interruption between the committed market bill
+                // and the stock store write. Do not re-enrol historical, unrelated expenses.
+                snapshot.drafts.filter { it.notes.startsWith("Direct purchase ref: ") && it.notes.contains("\nDirect stock task: yes\n") }.forEach { row ->
+                    runCatching { FinanceExpenseStockLinkStore(this@FinanceDevSafetyActivity).ensurePending(row) }
+                        .onFailure { android.util.Log.e("FinanceQuickPurchase", "Stock task needs review", it) }
+                }
                 showScreen(snapshot)
             } catch (error: Exception) {
                 showDatabaseError(error)
@@ -203,7 +210,8 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         FinanceMastersScreen(this) { refresh() }.show()
     }
     private fun showScreen(snapshot: ScreenSnapshot) {
-        purchaseScreen = if (currentTab == "Purchase") HotelPurchaseOrderScreen(this) else null
+        purchaseScreen = if (currentTab == "Purchase") HotelPurchaseOrderScreen(this,
+            onDirectPurchase = { showQuickDirectPurchase() }, onOtherExpense = { showQuickOtherExpense() }) else null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
@@ -305,7 +313,10 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
             "Payments" -> FinanceV25PaymentsDuesScreen(this) { refresh() }.render(
                 content, snapshot.drafts
             )
-            "Purchase" -> purchaseScreen?.apply { bindToolbar(header); render(content) }
+            "Purchase" -> purchaseScreen?.apply {
+                bindToolbar(header); render(content)
+                if (openNewPurchaseOrder) { openNewPurchaseOrder = false; startNewOrder() }
+            }
             "Vendors" -> FinanceV25VendorsScreen(
                 this, snapshot.drafts, selectedVendorId,
                 onOpen = { id -> selectedVendorId = id; refresh() },
@@ -369,7 +380,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                 elevation = dp(7).toFloat()
                 background = rounded(forest, 50f)
                 contentDescription = "Add Expense"
-                setOnClickListener { showExpenseForm(null) }
+                setOnClickListener { showQuickEntryChoices() }
             }
             contentArea.addView(addExpense, FrameLayout.LayoutParams(dp(58), dp(58),
                 Gravity.END or Gravity.BOTTOM).apply {
@@ -600,7 +611,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
             background = outlinedCard(0xFFEAF8EF.toInt(), 10f)
             minHeight = dp(48)
             contentDescription = "Add expense draft"
-            setOnClickListener { showExpenseForm(null) }
+            setOnClickListener { showQuickEntryChoices() }
         })
         page.addView(space(8))
         page.addView(label("Category  >  Expense Type  >  Department  >  Amount", 12f, muted, false))
@@ -1452,10 +1463,75 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         }
     }
 
+    /** Same three entry routes from Expenses and Purchase; no duplicate write path. */
+    private fun showQuickEntryChoices() {
+        AlertDialog.Builder(this).setTitle("Add expense or purchase")
+            .setItems(arrayOf("Place Order", "Direct Purchase", "Other Expense")) { _, index ->
+                when (index) {
+                    0 -> { openNewPurchaseOrder = true; currentTab = "Purchase"; refresh() }
+                    1 -> showQuickDirectPurchase()
+                    2 -> showQuickOtherExpense()
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+    private fun showQuickOtherExpense() {
+        FinanceQuickEntryScreen(this).otherExpense(
+            onChoose = { department, choice -> showExpenseForm(null, choice, department) },
+            onLegacy = { showExpenseForm(null) }
+        )
+    }
+    private fun showQuickDirectPurchase() {
+        FinanceQuickEntryScreen(this).directPurchase { parts -> persistQuickPurchase(parts) }
+    }
+    private fun persistQuickPurchase(parts: List<FinanceQuickPurchasePart>) {
+        val rows = parts.map { part ->
+            FinanceDemoDraftPolicy.create(part.input, UUID.randomUUID().toString(), System.currentTimeMillis())
+        }
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val settings = FinanceGlobalCatalogSettings(applicationContext)
+                    val currentCatalog = HotelPurchaseCustomItemStore(applicationContext).catalogItems()
+                    rows.zip(parts).forEach { (row, part) ->
+                        FinancePeriodEntryLock(applicationContext).requireDateOpen(row.invoiceDate)
+                        val config = settings.forType(requireNotNull(row.expenseTypeCode))
+                        require(config.stockable == row.notes.contains("\nDirect stock task: yes\n")) {
+                            "Stock settings changed; reopen the purchase before saving."
+                        }
+                        if (config.stockable) {
+                            FinanceExpenseStockPolicy.requireOpenReceiptMonth(row.invoiceDate,
+                                HotelMonthlyStockStore(applicationContext).all().map { it.month })
+                            FinanceExpenseStockPolicy.validateLines(part.lines, currentCatalog, config.groupIds)
+                        }
+                    }
+                    localDatabase.drafts().createBatchWithEvents(rows)
+                }
+            } catch (error: Exception) { showDatabaseError(error); return@launch }
+            // Bill is committed once. If a receipt fails, retain the bill and pending task;
+            // never ask the user to save the whole purchase a second time.
+            var needsStockReview = false
+            rows.zip(parts).forEach { (row, part) ->
+                try {
+                    val store = FinanceExpenseStockLinkStore(this@FinanceDevSafetyActivity)
+                    val pending = if (row.notes.contains("\nDirect stock task: yes\n")) store.ensurePending(row) else null
+                    if (pending?.state == FinanceExpenseStockPolicy.PENDING) {
+                        store.receiveDirect(row, row.invoiceDate, part.lines)
+                    }
+                } catch (error: Exception) { needsStockReview = true }
+            }
+            Toast.makeText(this@FinanceDevSafetyActivity,
+                if (needsStockReview) "Purchase saved. Complete remaining stock tasks from Expenses; do not save the purchase again."
+                else "Purchase saved once",
+                Toast.LENGTH_LONG).show()
+            refresh()
+        }
+    }
+
     /** V14: straightforward CA category/type form; old smart search is no longer part of entry. */
     private fun showExpenseForm(
         existing: FinanceDemoDraftBill?,
-        initialSelection: Pair<SmartExpenseCategory, SmartExpenseType>? = null
+        initialSelection: Pair<SmartExpenseCategory, SmartExpenseType>? = null,
+        quickDepartment: String? = null
     ) {
         if (existing != null) {
             try {
@@ -1488,7 +1564,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
             visibility = expenseVisibility,
             stockSettings = FinanceGlobalCatalogSettings(this),
             vendors = sharedVendorOptions()
-        ).show(existing, initialSelection) { input, editReason ->
+        ).show(existing, initialSelection, quickDepartment) { input, editReason ->
             val now = System.currentTimeMillis()
             if (existing == null) {
                 FinancePeriodEntryLock(this).requireDateOpen(input.invoiceDate)

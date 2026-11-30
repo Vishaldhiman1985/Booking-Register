@@ -18,7 +18,10 @@ import androidx.appcompat.app.AlertDialog
 import java.util.UUID
 
 /** Finance DEV purchasing: home -> compact item picker -> review. */
-class HotelPurchaseOrderScreen(private val activity: Activity) {
+class HotelPurchaseOrderScreen(private val activity: Activity,
+    private val onDirectPurchase: () -> Unit = {},
+    private val onOtherExpense: () -> Unit = {}
+) {
     private val vendors = HotelPurchaseVendorStore(activity)
     private val orders = HotelPurchaseOrderStore(activity)
     private val receipts = HotelPurchaseGoodsReceiptStore(activity)
@@ -31,6 +34,8 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     fun bindToolbar(toolbar: View) { mainToolbar = toolbar }
     private var page = "HOME"
     private var selectedVendorId: String? = null
+    private var selectedDepartment = "Kitchen"
+    private val quickCatalog by lazy { FinanceQuickEntryCatalog(activity) }
     private val selectedQuantities = mutableMapOf<String, Double>()
     private val selectedUnits = mutableMapOf<String, String>()
     private val purchaseUnits by lazy { FinancePurchaseUnitPreferences(activity) }
@@ -196,9 +201,17 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     }
     private fun masterItems(): List<HotelPurchaseItem> = customItems.catalogItems()
     private fun chosenVendor(): HotelPurchaseVendor? = vendors.all().firstOrNull { it.id == selectedVendorId }
-    private fun availableItems(): List<HotelPurchaseItem> = chosenVendor()?.let {
-        HotelPurchasePolicy.itemsForVendor(it, masterItems())
-    } ?: emptyList()
+    private fun availableItems(): List<HotelPurchaseItem> =
+        if (selectedDepartment == "Unassigned") chosenVendor()?.let {
+            HotelPurchasePolicy.itemsForVendor(it, masterItems())
+        }.orEmpty() else quickCatalog.itemsFor(selectedDepartment)
+
+    private fun matchingVendors(lines: List<HotelPurchaseOrderLine>): List<HotelPurchaseVendor> {
+        val byId = masterItems().associateBy { it.id }
+        return vendors.all().filter { vendor -> lines.isNotEmpty() && lines.all { line ->
+            byId[line.itemId]?.let { HotelPurchasePolicy.canOrder(vendor, it) } == true
+        } }
+    }
     private fun allSelectedLines(): List<HotelPurchaseOrderLine> {
         saveVisibleInputs()
         val byId = masterItems().associateBy { it.id }
@@ -217,6 +230,12 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             }
         }
         pendingFields.clear()
+    }
+    fun startNewOrder() {
+        selectedQuantities.clear(); selectedUnits.clear()
+        selectedVendorId = null; selectedDepartment = "Kitchen"
+        selectedCategoryId = null; editingOrder = null; query = ""
+        page = "CREATE"; renderPage()
     }
     fun render(container: LinearLayout) {
         host = container
@@ -280,42 +299,23 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         val buckets = homeBuckets()
 
         root.addView(space(6))
-        val createCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = rounded(Color.rgb(241, 250, 244), green, 22)
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            elevation = dp(2).toFloat()
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                val available = vendors.all().filter { it.suppliedCategoryIds.isNotEmpty() }
-                if (available.isEmpty()) {
-                    Toast.makeText(activity, "Select a vendor configured in Finance Settings > Masters > Vendor Master", Toast.LENGTH_LONG).show()
-                } else {
-                    selectedQuantities.clear()
-                    selectedUnits.clear()
-                    selectedVendorId = available.first().id
-                    selectedCategoryId = null
-                    editingOrder = null
-                    query = ""
-                    page = "CREATE"
-                    renderPage()
-                }
-            }
-            addView(TextView(activity).apply {
-                text = "+"
-                textSize = 34f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(green)
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(dp(38), dp(38)))
-            addView(text("Create New Order", 20f, true).apply {
-                setTextColor(Color.BLACK)
-                setPadding(dp(10), 0, 0, 0)
-            })
+        fun entry(title: String, detail: String, action: () -> Unit) {
+            root.addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(Color.rgb(241, 250, 244), green, 14)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                isClickable = true; isFocusable = true
+                addView(text(title, 19f, true).apply { setTextColor(green) })
+                addView(text(detail, 13f))
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(-1, -2))
+            root.addView(space(8))
         }
-        root.addView(createCard, LinearLayout.LayoutParams(-1, -2))
+        entry("Place Order", "Items you want to purchase") {
+            startNewOrder()
+        }
+        entry("Direct Purchase", "Items you have already purchased", onDirectPurchase)
+        entry("Other Expense", "Laundry, electricity, repairs, rent", onOtherExpense)
 
         root.addView(space(16))
         root.addView(homeCard(
@@ -506,6 +506,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             root.addView(button("${order.vendorName}   •   ${order.lines.size} items   ›") {
                 editingOrder = order
                 selectedVendorId = order.vendorId
+                selectedDepartment = order.department
                 selectedQuantities.clear()
                 selectedUnits.clear()
                 order.lines.forEach { selectedQuantities[it.itemId] = it.quantity; selectedUnits[it.itemId] = it.unit }
@@ -516,84 +517,67 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     }
 
     private fun drawCreate(root: LinearLayout) {
-        val availableVendors = vendors.all().filter { it.suppliedCategoryIds.isNotEmpty() }
-        if (availableVendors.isEmpty()) { page = "HOME"; drawHome(root); return }
-        if (selectedVendorId !in availableVendors.map { it.id }) selectedVendorId = availableVendors.first().id
-        // Compact navigation: back, vendor dropdown and menu on one row.
         val selectorRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
-        val back = TextView(activity).apply {
-            text = "‹"
-            textSize = 30f
-            gravity = Gravity.CENTER
-            setTextColor(dark)
-            contentDescription = "Back to pending orders"
-            setOnClickListener { saveVisibleInputs(); page = "HOME"; renderPage() }
-        }
-        selectorRow.addView(back, LinearLayout.LayoutParams(dp(38), dp(45)))
-        val spinner = Spinner(activity).apply {
-            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, availableVendors.map { it.name })
-            setSelection(availableVendors.indexOfFirst { it.id == selectedVendorId }.coerceAtLeast(0))
-        }
-        selectorRow.addView(spinner, LinearLayout.LayoutParams(0, dp(45), 1f))
-
+        selectorRow.addView(button("‹") { navigateBack() }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        selectorRow.addView(text("Place Order", 20f, true), LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(selectorRow)
-        // Unified item picker: exactly the same category rail, item search, +/- quantities,
-        // and fixed review footer as direct received-stock entry.
+        root.addView(text("Finance DEV · Local property", 12f))
+        val departments = FinanceGlobalCatalogDefaults.departments +
+            if (selectedDepartment == "Unassigned") listOf("Unassigned") else emptyList()
+        val spinner = Spinner(activity).apply {
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, departments)
+            setSelection(departments.indexOf(selectedDepartment).coerceAtLeast(0))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(pale)
+            contentDescription = "Department"
+        }
+        root.addView(spinner, LinearLayout.LayoutParams(-1, dp(48)))
         pendingFields.clear()
         FinanceSharedItemPicker(activity).render(
-            root = root,
-            groups = categories.all(),
-            items = availableItems(),
-            quantities = selectedQuantities,
-            selectedUnits = selectedUnits,
-            initialGroupId = selectedCategoryId,
-            initialQuery = query,
-            reviewLabel = "Review Order  →",
-            onStateChanged = { groupId, textValue ->
-                selectedCategoryId = groupId
-                query = textValue
-            },
+            root = root, groups = categories.all(), items = availableItems(),
+            quantities = selectedQuantities, selectedUnits = selectedUnits,
+            initialGroupId = selectedCategoryId, initialQuery = query,
+            reviewLabel = "Review Order  →", flatList = true,
+            frequency = quickCatalog.frequency(selectedDepartment),
+            onStateChanged = { groupId, textValue -> selectedCategoryId = groupId; query = textValue },
             onReview = {
-                if (allSelectedLines().isEmpty()) {
-                    Toast.makeText(activity, "Add at least one item", Toast.LENGTH_SHORT).show()
-                } else {
-                    page = "REVIEW"
-                    renderPage()
-                }
+                if (allSelectedLines().isEmpty()) Toast.makeText(activity, "Add at least one item", Toast.LENGTH_SHORT).show()
+                else { page = "REVIEW"; renderPage() }
             }
         )
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val newId = availableVendors[position].id
-                if (selectedVendorId != newId) {
-                    selectedVendorId = newId
-                    selectedQuantities.clear()
-                    selectedUnits.clear()
-                    selectedCategoryId = null
-                    query = ""
-                    pendingFields.clear()
-                    renderPage()
+                val next = departments[position]
+                if (next == selectedDepartment) return
+                fun change() {
+                    selectedDepartment = next; selectedQuantities.clear(); selectedUnits.clear()
+                    selectedVendorId = null; selectedCategoryId = null; query = ""; renderPage()
                 }
+                if (selectedQuantities.isEmpty()) change()
+                else AlertDialog.Builder(activity).setTitle("Change department?")
+                    .setMessage("This will clear the selected items.")
+                    .setNegativeButton("Keep items") { _, _ -> spinner.setSelection(departments.indexOf(selectedDepartment)) }
+                    .setOnCancelListener { spinner.setSelection(departments.indexOf(selectedDepartment)) }
+                    .setPositiveButton("Change") { _, _ -> change() }.show()
             }
         }
     }
 
     private fun formatQty(n: Double): String = if (n % 1.0 == 0.0) n.toLong().toString() else n.toString()
     private fun drawReview(root: LinearLayout) {
+        root.addView(button("‹ Back to items") { page = "CREATE"; renderPage() })
         root.addView(text("Review Order", 19f, true))
         root.addView(space(8))
-        root.addView(text("Vendor: ${chosenVendor()?.name ?: editingOrder?.vendorName.orEmpty()}", 15f, true))
+        root.addView(text("$selectedDepartment · Finance DEV local property", 14f, true))
         root.addView(space(9))
         val lines = allSelectedLines()
         if (lines.isEmpty()) root.addView(text("No items selected"))
         lines.forEach { orderLine ->
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val label = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            label.addView(text(orderLine.itemName, 14f, true))
+            label.addView(text(masterItems().firstOrNull { it.id == orderLine.itemId }?.let(FinanceQuickEntryPolicy::displayName) ?: orderLine.itemName, 14f, true))
             val unitView = text("", 12f, true)
             FinancePurchaseUnitSelector.bind(unitView, orderLine.unit, orderLine.unit) { selectedUnits[orderLine.itemId] = it }
             label.addView(unitView, LinearLayout.LayoutParams(-1, -2))
@@ -632,6 +616,23 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         root.addView(space(12))
         root.addView(text("Total Items: ${lines.size}", 16f, true))
         root.addView(space(12))
+        val eligible = matchingVendors(lines)
+        root.addView(text("Select supplier", 15f, true))
+        if (selectedVendorId !in eligible.map { it.id }) selectedVendorId = null
+        val vendorPicker = Spinner(activity).apply {
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Choose supplier") + eligible.map { it.name })
+            setSelection(eligible.indexOfFirst { it.id == selectedVendorId } + 1)
+            contentDescription = "Supplier"
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    selectedVendorId = eligible.getOrNull(position - 1)?.id
+                }
+            }
+        }
+        root.addView(vendorPicker, LinearLayout.LayoutParams(-1, dp(48)))
+        if (eligible.isEmpty()) root.addView(text("No supplier is assigned to every selected item. Split the order or update the vendor's supplies.", 13f))
         root.addView(button("Add More Items") { page = "CREATE"; renderPage() })
         root.addView(button("Save Draft") { persist("DRAFT", share = false) })
         root.addView(button("Place Order & Share") { persist("PLACED", share = true) })
@@ -643,6 +644,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         val lines = allSelectedLines()
         if (lines.isEmpty()) { Toast.makeText(activity, "Add at least one item", Toast.LENGTH_SHORT).show(); return }
         try {
+            require(matchingVendors(lines).any { it.id == vendor.id }) { "Choose a supplier who provides every selected item" }
             val existing = editingOrder
             if (existing != null && !isDraft(existing)) {
                 Toast.makeText(activity, "Placed orders cannot be edited. Use receiving to record deliveries.", Toast.LENGTH_LONG).show()
@@ -651,7 +653,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             val order = HotelPurchaseOrder(
                 id = existing?.id ?: UUID.randomUUID().toString(), vendorId = vendor.id,
                 vendorName = vendor.name, createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis(),
-                lines = lines, status = status
+                lines = lines, status = status, department = selectedDepartment
             )
             orders.save(order)
             editingOrder = null
@@ -665,6 +667,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         val message = buildString {
             appendLine("PURCHASE ORDER")
             appendLine("Vendor: ${order.vendorName}")
+            if (order.department != "Unassigned") appendLine("Department: ${order.department}")
             appendLine("Order ID: ${order.id.take(8)}")
             appendLine()
             order.lines.forEachIndexed { index, line -> appendLine("${index + 1}. ${line.itemName} - ${formatQty(line.quantity)} ${line.unit}") }
@@ -746,7 +749,16 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     fun navigateBack(): Boolean {
         if (page == "HOME") return false
         if (page == "REVIEW") { page = "CREATE"; renderPage(); return true }
-        if (page == "CREATE") saveVisibleInputs()
+        if (page == "CREATE") {
+            saveVisibleInputs()
+            if (selectedQuantities.isNotEmpty()) {
+                AlertDialog.Builder(activity).setTitle("Leave this order?")
+                    .setMessage("Unsaved changes will be discarded. Existing saved orders stay unchanged.")
+                    .setNegativeButton("Keep editing", null)
+                    .setPositiveButton("Leave") { _, _ -> page = "HOME"; renderPage() }.show()
+                return true
+            }
+        }
         page = "HOME"
         renderPage()
         return true

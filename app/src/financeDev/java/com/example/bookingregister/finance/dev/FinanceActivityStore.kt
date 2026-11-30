@@ -157,7 +157,7 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
     private fun putPurchaseBills(db: SQLiteDatabase, candidates: List<FinancePoAutoBillCandidate>) {
         candidates.forEach { item ->
             putBill(db, item.billId, "PO", item.title, item.vendorId, item.vendor,
-                "Unassigned", item.invoiceRecordedDate, item.invoiceRecordedDate,
+                item.department, item.invoiceRecordedDate, item.invoiceRecordedDate,
                 item.period, item.amountPaise, 0L, false)
         }
     }

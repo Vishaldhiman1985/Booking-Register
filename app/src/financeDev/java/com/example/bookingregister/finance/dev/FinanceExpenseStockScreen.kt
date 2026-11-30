@@ -294,6 +294,7 @@ internal class FinanceExpenseStockScreen(private val activity: Activity) {
                 initialGroupId = selectedGroup,
                 initialQuery = query,
                 reviewLabel = "Review Received Items  →",
+                flatList = true,
                 onStateChanged = { group, term -> selectedGroup = group; query = term },
                 onReview = { openReview() }
             )

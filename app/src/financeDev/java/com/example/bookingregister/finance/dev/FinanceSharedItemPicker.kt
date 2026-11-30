@@ -85,7 +85,9 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
         initialQuery: String,
         reviewLabel: String,
         onStateChanged: (groupId: String?, query: String) -> Unit,
-        onReview: () -> Unit
+        onReview: () -> Unit,
+        flatList: Boolean = false,
+        frequency: Map<String, Int> = emptyMap()
     ) {
         val purchaseUnits = FinancePurchaseUnitPreferences(activity)
         val activeItems = items.filter { it.active && (purchaseUnits.physical(it) || (quantities[it.id] ?: 0.0) > 0.0) }
@@ -93,6 +95,7 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
         var selectedGroupId = initialGroupId?.takeIf { key -> allowedGroups.any { it.id == key } }
             ?: allowedGroups.firstOrNull()?.id
         var query = initialQuery
+        var visibleLimit = 60
         onStateChanged(selectedGroupId, query)
         val fields = linkedMapOf<String, EditText>()
 
@@ -114,8 +117,8 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
         val itemScroll = ScrollView(activity).apply {
             isFillViewport = false; isVerticalScrollBarEnabled = false; addView(right)
         }
-        body.addView(categoryScroll, LinearLayout.LayoutParams(0, -1, 0.32f))
-        body.addView(itemScroll, LinearLayout.LayoutParams(0, -1, 0.68f))
+        if (!flatList) body.addView(categoryScroll, LinearLayout.LayoutParams(0, -1, 0.32f))
+        body.addView(itemScroll, LinearLayout.LayoutParams(0, -1, if (flatList) 1f else 0.68f))
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val footer = LinearLayout(activity).apply {
@@ -155,7 +158,7 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
             flushVisible()
             fields.clear()
             left.removeAllViews(); right.removeAllViews()
-            allowedGroups.forEach { group ->
+            if (!flatList) allowedGroups.forEach { group ->
                 val active = group.id == selectedGroupId
                 left.addView(button(group.name) {
                     if (selectedGroupId != group.id) {
@@ -171,7 +174,10 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
                 }, LinearLayout.LayoutParams(-1, dp(52)))
                 left.addView(space(3))
             }
-            val visible = FinanceSharedItemSelectionPolicy.displayedItems(activeItems, selectedGroupId, query)
+            val matching = if (flatList) FinanceQuickEntryPolicy.orderedItems(activeItems, query, frequency, quantities)
+                else FinanceSharedItemSelectionPolicy.displayedItems(activeItems, selectedGroupId, query)
+            val visible = if (flatList) matching.take(visibleLimit) else matching
+            if (flatList && query.isBlank()) right.addView(text("Frequently purchased / common items", 14f, true))
             if (visible.isEmpty()) right.addView(text("No matching items", 13f))
             visible.forEach { item ->
                 val row = LinearLayout(activity).apply {
@@ -179,11 +185,11 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
                     setPadding(dp(5), dp(3), 0, dp(3))
                 }
                 val info = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                info.addView(text(item.name, 13f, true))
+                info.addView(text(if (flatList) FinanceQuickEntryPolicy.displayName(item) else item.name, 14f, true))
                 val unit = selectedUnits.getOrPut(item.id) { purchaseUnits.preferred(item) }
                 val unitView = text("", 12f, true)
                 FinancePurchaseUnitSelector.bind(unitView, item.unit, unit) { selectedUnits[item.id] = it }
-                info.addView(unitView, LinearLayout.LayoutParams(-1, -2))
+                if (!flatList) info.addView(unitView, LinearLayout.LayoutParams(-1, -2))
                 row.addView(info, LinearLayout.LayoutParams(0, -2, 1.1f))
                 val minus = button("−") {}.apply { backgroundTintList = ColorStateList.valueOf(light) }
                 val quantity = EditText(activity).apply {
@@ -211,19 +217,27 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
                     val next = (quantity.text.toString().toDoubleOrNull() ?: 0.0) + 1.0
                     quantity.setText(qtyLabel(next))
                 }.apply { backgroundTintList = ColorStateList.valueOf(pale) }
-                row.addView(minus, LinearLayout.LayoutParams(dp(35), dp(42)))
-                row.addView(quantity, LinearLayout.LayoutParams(dp(50), dp(42)))
-                row.addView(plus, LinearLayout.LayoutParams(dp(35), dp(42)))
+                row.addView(minus, LinearLayout.LayoutParams(dp(if (flatList) 44 else 35), dp(48)))
+                row.addView(quantity, LinearLayout.LayoutParams(dp(50), dp(48)))
+                row.addView(plus, LinearLayout.LayoutParams(dp(if (flatList) 44 else 35), dp(48)))
+                if (flatList) {
+                    unitView.gravity = Gravity.CENTER
+                    unitView.minHeight = dp(48)
+                    row.addView(unitView, LinearLayout.LayoutParams(dp(64), dp(48)))
+                }
                 right.addView(row)
                 right.addView(View(activity).apply { setBackgroundColor(Color.rgb(230, 233, 237)) },
                     LinearLayout.LayoutParams(-1, dp(1)))
             }
+            if (flatList && matching.size > visible.size) right.addView(button("Show more items") {
+                visibleLimit += 60; rebuild()
+            })
             updateCount()
         }
         searchField.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                query = s?.toString().orEmpty()
+                query = s?.toString().orEmpty(); visibleLimit = 60
                 onStateChanged(selectedGroupId, query)
                 rebuild()
             }

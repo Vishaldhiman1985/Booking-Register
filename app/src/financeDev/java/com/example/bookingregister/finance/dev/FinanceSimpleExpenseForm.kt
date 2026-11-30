@@ -97,9 +97,11 @@ internal class FinanceSimpleExpenseForm(
     fun show(
         existing: FinanceDemoDraftBill?,
         initialSelection: Pair<SmartExpenseCategory, SmartExpenseType>?,
+        quickDepartment: String? = null,
         onSave: (FinanceDemoDraftPolicy.DraftInput, String) -> Unit
     ) {
         val previousType = initialSelection ?: existing?.expenseTypeCode?.let(catalog::findType)
+        val quick = existing == null && quickDepartment != null && previousType != null
         if (previousType?.first?.code == FinanceExpenseCategoryRules.STAFF_ONLY) {
             warn("Manage staff expenses in Manpower. Existing records are preserved.")
             return
@@ -110,7 +112,12 @@ internal class FinanceSimpleExpenseForm(
         val legacyVendor = existing?.vendorCode?.takeIf { code ->
             FinanceDemoDraftPolicy.vendors.any { it.code == code } && vendors.none { it.code == code }
         }?.let { code -> FinanceDemoDraftPolicy.vendors.firstOrNull { it.code == code } }
-        val vendorOptions = vendors + listOfNotNull(legacyVendor)
+        val compatibleVendors = if (!quick) vendors else vendors.filter { option ->
+            val target = requireNotNull(previousType)
+            FinanceV25VendorSelectionPolicy.permitted(target.first.code, target.second.code,
+                HotelPurchaseVendorStore(activity).typeCodes(option.code), vendorCategoryPrefs.allowed(option.code))
+        }
+        val vendorOptions = compatibleVendors + listOfNotNull(legacyVendor)
         // Only Random Purchase (immediate paid) or listed vendors are selectable for new entries.
         // Historical one-time payees are preserved; never silently rewrite old source records.
         val payeeCodes = listOf("__select__", "no_payee") + vendorOptions.map { it.code }
@@ -173,7 +180,7 @@ internal class FinanceSimpleExpenseForm(
             if (chosenCode != selected.second.code) {
                 chosenCode = selected.second.code
                 val dept = if (existing?.expenseTypeCode == selected.second.code &&
-                    existing.department in departmentOptions) existing.department else config.department
+                    existing.department in departmentOptions) existing.department else quickDepartment ?: config.department
                 department.setSelection(departmentOptions.indexOf(dept).coerceAtLeast(0))
             }
             val description = buildList {
@@ -190,6 +197,7 @@ internal class FinanceSimpleExpenseForm(
             val fallback = legacyCategories()
             val vendorChosen = registeredVendor() != null
             choices = if (selectedCategory == null) emptyList() else selectedCategory.types.filter { type ->
+                (!quick || type.code == previousType?.second?.code) &&
                 (visibility.typeVisible(selectedCategory, type) ||
                     (existing != null && selectedCategory.code == previousType?.first?.code &&
                         type.code == previousType?.second?.code)) &&
@@ -218,6 +226,7 @@ internal class FinanceSimpleExpenseForm(
             val fallback = legacyCategories()
             availableCategories = catalog.categories.filter { category ->
                 category.code != FinanceExpenseCategoryRules.STAFF_ONLY &&
+                    (!quick || category.code == previousType?.first?.code) &&
                     (visibility.categoryVisible(category) ||
                         (existing != null && category.code == previousType?.first?.code)) &&
                     (vendor.selectedItemPosition != 0) &&
@@ -233,7 +242,7 @@ internal class FinanceSimpleExpenseForm(
             categoryPicker.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
                 listOf("Select expense category") + availableCategories.map { it.name })
             categoryPicker.isEnabled = availableCategories.isNotEmpty()
-            val index = availableCategories.indexOfFirst { it.code == prefer }
+            val index = availableCategories.indexOfFirst { it.code == (if (quick) previousType?.first?.code else prefer) }
             categoryPicker.setSelection(if (index >= 0) index + 1 else 0)
             refreshTypes(previousType?.second?.code)
         }
@@ -249,17 +258,23 @@ internal class FinanceSimpleExpenseForm(
         }
 
         // Everyday entry is intentionally short and in a fixed order.
-        field(form, "1 · SUPPLIER / PURCHASE *", vendor)
-        field(form, "2 · EXPENSE CATEGORY *", categoryPicker)
-        field(form, "3 · EXPENSE TYPE *", typePicker)
-        field(form, "4 · TOTAL BILL AMOUNT (₹) *", amount)
-        field(form, "5 · PAYMENT STATUS *", payment)
+        if (quick) {
+            form.addView(text(previousType!!.second.name, 20f, true, ink))
+            form.addView(text(quickDepartment!!, 13f, true, accent))
+            field(form, "Purchased from *", vendor)
+        } else {
+            field(form, "1 · SUPPLIER / PURCHASE *", vendor)
+            field(form, "2 · EXPENSE CATEGORY *", categoryPicker)
+            field(form, "3 · EXPENSE TYPE *", typePicker)
+        }
+        field(form, if (quick) "Bill amount (₹) *" else "4 · TOTAL BILL AMOUNT (₹) *", amount)
+        field(form, if (quick) "Payment status *" else "5 · PAYMENT STATUS *", payment)
         val paidContainer = column()
         field(paidContainer, "AMOUNT PAID (₹) *", paid)
         form.addView(paidContainer)
         val randomPurchaseHint = notice("Random Purchase must be fully paid now. No vendor payable is created.")
         form.addView(randomPurchaseHint)
-        field(form, "6 · GST BILL RECEIVED? *", gst)
+        field(form, if (quick) "GST bill received? *" else "6 · GST BILL RECEIVED? *", gst)
         var wasRandom = vendor.selectedItemPosition == 1
         fun updatePaid() {
             val random = vendor.selectedItemPosition == 1
@@ -282,7 +297,7 @@ internal class FinanceSimpleExpenseForm(
         form.addView(gap(7))
 
         val advanced = column()
-        field(advanced, "DEPARTMENT (AUTO-SELECTED)", department)
+        if (!quick) field(advanced, "DEPARTMENT (AUTO-SELECTED)", department)
         field(advanced, "INVOICE DATE", date)
         field(advanced, "NOTES", notes)
         val settingsLinks = column()
@@ -333,7 +348,7 @@ internal class FinanceSimpleExpenseForm(
         } else null
         // Never silently change a historical GST declaration on edit.
         val dialog = AlertDialog.Builder(activity)
-            .setTitle(if (existing == null) "Add Expense" else "Edit Expense")
+            .setTitle(if (quick) "Other Expense" else if (existing == null) "Add Expense" else "Edit Expense")
             .setView(ScrollView(activity).apply { clipToPadding = false; addView(form) })
             .setNegativeButton("Cancel", null)
             .setPositiveButton(if (existing == null) "Save Expense" else "Save Changes", null)
@@ -390,7 +405,7 @@ internal class FinanceSimpleExpenseForm(
                         expenseCategoryCode = category.code,
                         expenseTypeCode = expenseType.code,
                         expenseTypeLabel = expenseType.name,
-                        department = departmentOptions[department.selectedItemPosition],
+                        department = quickDepartment ?: departmentOptions[department.selectedItemPosition],
                         notes = remarks
                     )
                     val editReason = reason?.text?.toString().orEmpty()

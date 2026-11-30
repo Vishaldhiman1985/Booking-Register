@@ -37,7 +37,8 @@ internal data class FinancePoAutoBillCandidate(
     val vendor: String,
     val invoiceRecordedDate: String,
     val period: String,
-    val amountPaise: Long
+    val amountPaise: Long,
+    val department: String = "Unassigned"
 )
 
 internal class FinancePoAutoBillSource(private val context: Context) {
@@ -69,7 +70,8 @@ internal class FinancePoAutoBillSource(private val context: Context) {
                 vendor = order.vendorName,
                 invoiceRecordedDate = date.toString(),
                 period = YearMonth.from(date).toString(),
-                amountPaise = FinancePoAutoBillPolicy.amountInPaise(actual)
+                amountPaise = FinancePoAutoBillPolicy.amountInPaise(actual),
+                department = order.department
             )
         }
     }

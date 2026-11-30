@@ -201,6 +201,17 @@ abstract class FinanceDemoDraftDao {
         insertEvent(event)
     }
 
+    /** A multi-purpose market bill is split by its exact subtotals, all or nothing. */
+    @Transaction
+    open suspend fun createBatchWithEvents(rows: List<FinanceDemoDraftBill>) {
+        require(rows.isNotEmpty() && rows.map { it.draftId }.distinct().size == rows.size)
+        rows.forEach { row ->
+            FinanceDemoDraftPolicy.validate(row)
+            insertRow(row)
+            insertEvent(FinanceDemoDraftPolicy.createdEvent(row))
+        }
+    }
+
     @Transaction
     open suspend fun replaceWithEvent(row: FinanceDemoDraftBill, event: FinanceDemoDraftEvent) {
         require(event.draftId == row.draftId && event.resultingRevision == row.revision) {

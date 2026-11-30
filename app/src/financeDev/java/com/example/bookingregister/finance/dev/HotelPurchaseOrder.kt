@@ -13,7 +13,8 @@ data class HotelPurchaseOrder(
     val vendorName: String,
     val createdAtMillis: Long,
     val lines: List<HotelPurchaseOrderLine>,
-    val status: String = "DRAFT"
+    val status: String = "DRAFT",
+    val department: String = "Unassigned"
 )
 
 object HotelPurchaseOrderPolicy {
