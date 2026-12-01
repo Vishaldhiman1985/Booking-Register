@@ -36,7 +36,7 @@ internal object HotelStockDepartmentPolicy {
 
 /** Stock-only owner overlay; does not modify a purchase, expense or approved quantity. */
 internal class HotelStockDepartmentSettings(context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_stock_department_owners_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_stock_department_owners_v1", Context.MODE_PRIVATE)
     fun owner(itemId: String, groupId: String?): String =
         prefs.getString(itemId, null)?.takeIf { it in HotelStockDepartmentPolicy.owners }
             ?: HotelStockDepartmentPolicy.department(groupId, itemId)

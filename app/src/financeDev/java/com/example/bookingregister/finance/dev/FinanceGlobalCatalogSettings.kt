@@ -126,7 +126,7 @@ internal object FinanceFuelStockPolicy {
 
 /** Only saves optional catalog classifications. No stock, receipt, or accounting writes. */
 internal class FinanceGlobalCatalogSettings(context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_global_catalog_settings_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_global_catalog_settings_v1", Context.MODE_PRIVATE)
 
     fun forType(typeCode: String): FinanceCatalogTypeConfig {
         val fallback = FinanceGlobalCatalogDefaults.forType(typeCode)

@@ -15,8 +15,8 @@ import java.util.UUID
  * Existing fixed-expense schema and its payments are unchanged.
  */
 internal class FinanceLeaseTaxStore(context: Context) :
-    SQLiteOpenHelper(context, "finance_dev_lease_tax_v19.db", null, 1) {
-    private val entryLock = FinancePeriodEntryLock(context.applicationContext)
+    SQLiteOpenHelper(context, FinanceStorage.name(context, "finance_dev_lease_tax_v19.db"), null, 1) {
+    private val entryLock = FinancePeriodEntryLock(FinanceStorage.context(context))
 
     data class Declaration(
         val ruleId: String, val property: String, val month: String,

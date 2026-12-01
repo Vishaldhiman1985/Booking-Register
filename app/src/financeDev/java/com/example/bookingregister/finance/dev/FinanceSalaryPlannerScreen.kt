@@ -759,7 +759,7 @@ internal class FinanceSalaryPlannerScreen(
             val idx=depts.indexOf(e.department)
             if(idx>=0)setSelection(idx)
         }
-        val property=entry(e.property,"Hotel / property")
+        val property=entry(FinanceStorage.property(activity)?.name ?: e.property,"Hotel / property").apply { if (FinanceStorage.property(activity)!=null) isEnabled=false }
         val joined=entry(e.joined,"YYYY-MM-DD")
         val salary=entry(BigDecimal.valueOf(e.monthlyPaise,2).toPlainString(),"Monthly salary ₹",true)
         val suggested=FinancePayrollStore(activity).use { store ->
@@ -848,7 +848,7 @@ internal class FinanceSalaryPlannerScreen(
         val designation=entry("","Designation, e.g. Chef")
         val depts=FinanceGlobalCatalogDefaults.departments
         val dept=picker(depts)
-        val property=entry("Demo Property 01","Hotel / property")
+        val property=entry(FinanceStorage.property(activity)?.name ?: "Demo Property 01","Hotel / property").apply { if (FinanceStorage.property(activity)!=null) isEnabled=false }
         val salary=entry("","Monthly salary ₹",true)
         val joined=entry(LocalDate.now().toString(),"YYYY-MM-DD")
         val rest=entry("4","Paid rest days per month",true)

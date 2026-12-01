@@ -7,7 +7,7 @@ import java.time.ZoneId
 
 /** One-time upgrade guard. Earlier completed POs are NOT back-posted into new vendor liabilities. */
 internal class FinancePoAutoBillActivationStore(private val context: Context) {
-    private val preferences = context.getSharedPreferences(
+    private val preferences = FinanceStorage.prefs(context, 
         "finance_dev_po_auto_bill_activation_v1", Context.MODE_PRIVATE)
 
     fun activate() {

@@ -65,7 +65,7 @@ internal class FinanceV22StockValuationScreen(private val activity: AppCompatAct
         val dialog = AlertDialog.Builder(activity)
             .setTitle("V22 | Cost & salary checks")
             .setView(scroll).setPositiveButton("Close",null).create()
-        val stockStore = HotelMonthlyStockStore(activity.applicationContext)
+        val stockStore = HotelMonthlyStockStore(FinanceStorage.context(activity))
         val snapshot = runCatching { stockStore.all().firstOrNull { it.month == month } }
             .getOrElse { root.addView(text("Stock unavailable: ${it.message}",12f,amber)); null }
         if (snapshot == null) {
@@ -86,7 +86,7 @@ internal class FinanceV22StockValuationScreen(private val activity: AppCompatAct
         val lateReceipts = stockStore.receiptsChangedAfterClose(month)
         root.addView(text("Approved stock: ${stock.approvedBy} | ${lines.size} items",15f))
         if (lateReceipts) root.addView(text("BLOCKED: goods receipts changed after closing. Reconcile stock before valuation.",12f,amber))
-        val evidenceStore = FinanceV22StockValuationStore(activity.applicationContext)
+        val evidenceStore = FinanceV22StockValuationStore(FinanceStorage.context(activity))
         val valued = mutableListOf<FinanceV22StockCostPolicy.Valued>()
         val missing = mutableListOf<String>()
         lines.forEach { line ->
@@ -163,13 +163,13 @@ internal class FinanceV22StockValuationScreen(private val activity: AppCompatAct
 
     private fun showPayroll(root: LinearLayout,month: String) {
         root.addView(text("PAYROLL | Issued run versus existing payable",15f))
-        val payroll = FinancePayrollStore(activity.applicationContext).use { store ->
+        val payroll = FinancePayrollStore(FinanceStorage.context(activity)).use { store ->
             store.issuedRuns().filter { it.period == month }.map {
                 FinanceV22PayrollAuditPolicy.Issued(it.id,it.amountPaise)
             }
         }
         // No synchronise() call here: avoid accidental changes to manual draft projections.
-        val payable = FinanceActivityStore(activity.applicationContext).use { store ->
+        val payable = FinanceActivityStore(FinanceStorage.context(activity)).use { store ->
             store.bills().filter { it.source == "PAYROLL" && it.period == month }.map {
                 FinanceV22PayrollAuditPolicy.Payable(it.id,it.amount,it.paid,it.due)
             }

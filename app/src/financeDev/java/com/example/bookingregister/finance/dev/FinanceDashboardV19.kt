@@ -121,7 +121,7 @@ internal class FinanceDashboardV19(
 
     private fun load(selection: FinancePeriodSelectionV19.Selection): FinanceDashboardTotals.Summary {
         // The same recorded bill/paid/unpaid definitions are used by Finance Statement.
-        val (bills, revenues) = FinanceActivityStore(activity.applicationContext).use { ledger ->
+        val (bills, revenues) = FinanceActivityStore(FinanceStorage.context(activity)).use { ledger ->
             ledger.synchronize(drafts)
             val localBills = ledger.bills().filter { !LocalDate.parse(it.date).isAfter(LocalDate.now()) }
                 .map { b ->
@@ -135,8 +135,8 @@ internal class FinanceDashboardV19(
             }
             localBills to localRevenue
         }
-        val rents = FinanceFixedExpenseStore(activity.applicationContext).use { it.bills() }
-        val taxRecords = FinanceLeaseTaxStore(activity.applicationContext).use { store ->
+        val rents = FinanceFixedExpenseStore(FinanceStorage.context(activity)).use { it.bills() }
+        val taxRecords = FinanceLeaseTaxStore(FinanceStorage.context(activity)).use { store ->
             store.issueForBills(rents)
             store.bills().map { FinanceDashboardTotals.LeaseTax(it.month, it.mode, it.remainingPaise) }
         }

@@ -80,7 +80,7 @@ internal class FinanceV21TaxEvidenceScreen(private val activity: AppCompatActivi
             val current = ++generation
             activity.lifecycleScope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    runCatching { FinanceV21TaxEvidenceStore(activity.applicationContext).use { it.entries(month.toString()) } }
+                    runCatching { FinanceV21TaxEvidenceStore(FinanceStorage.context(activity)).use { it.entries(month.toString()) } }
                 }
                 if (current != generation || !dialog.isShowing || activity.isFinishing) return@launch
                 result.fold(onSuccess = { entries ->
@@ -161,7 +161,7 @@ internal class FinanceV21TaxEvidenceScreen(private val activity: AppCompatActivi
                     save.isEnabled = false
                     activity.lifecycleScope.launch {
                         val outcome = withContext(Dispatchers.IO) {
-                            runCatching { FinanceV21TaxEvidenceStore(activity.applicationContext).use { it.add(input) } }
+                            runCatching { FinanceV21TaxEvidenceStore(FinanceStorage.context(activity)).use { it.add(input) } }
                         }
                         outcome.fold(onSuccess = {
                             dialog.dismiss(); afterSave()
@@ -190,7 +190,7 @@ internal class FinanceV21TaxEvidenceScreen(private val activity: AppCompatActivi
                     save.isEnabled = false
                     activity.lifecycleScope.launch {
                         val outcome = withContext(Dispatchers.IO) { runCatching {
-                            FinanceV21TaxEvidenceStore(activity.applicationContext).use {
+                            FinanceV21TaxEvidenceStore(FinanceStorage.context(activity)).use {
                                 it.settle(entry.id,paise,date.text.toString().trim(),method.text.toString(),reference.text.toString())
                             }
                         } }
@@ -214,7 +214,7 @@ internal class FinanceV21TaxEvidenceScreen(private val activity: AppCompatActivi
                 save.isEnabled = false
                 activity.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) { runCatching {
-                        FinanceV21TaxEvidenceStore(activity.applicationContext).use { it.cancel(entry.id,note.text.toString()) }
+                        FinanceV21TaxEvidenceStore(FinanceStorage.context(activity)).use { it.cancel(entry.id,note.text.toString()) }
                     } }
                     result.fold(onSuccess = { dialog.dismiss(); afterSave() },
                         onFailure = { save.isEnabled = true; notifyError(it) })
@@ -230,7 +230,7 @@ internal class FinanceV21TaxEvidenceScreen(private val activity: AppCompatActivi
             .setView(ScrollView(activity).apply { addView(body) }).setPositiveButton("Close",null).create()
         activity.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching {
-                FinanceV21TaxEvidenceStore(activity.applicationContext).use { it.settlements(entry.id) to it.history(entry.id) }
+                FinanceV21TaxEvidenceStore(FinanceStorage.context(activity)).use { it.settlements(entry.id) to it.history(entry.id) }
             } }
             result.fold(onSuccess = { (payments,events) ->
                 if (payments.isEmpty()) body.addView(label("No recorded settlements"))
@@ -258,7 +258,7 @@ internal class FinanceV21TaxEvidenceScreen(private val activity: AppCompatActivi
                 save.isEnabled = false
                 activity.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) { runCatching {
-                        FinanceV21TaxEvidenceStore(activity.applicationContext).use { it.voidSettlement(settlement.id,note.text.toString()) }
+                        FinanceV21TaxEvidenceStore(FinanceStorage.context(activity)).use { it.voidSettlement(settlement.id,note.text.toString()) }
                     } }
                     result.fold(onSuccess = { dialog.dismiss(); afterSave() },
                         onFailure = { save.isEnabled = true; notifyError(it) })

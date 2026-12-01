@@ -57,7 +57,7 @@ internal class UnifiedReportsDashboard(
     private val connected=snapshot.pms!=null
     private var grain=Grain.YEAR
     private var anchor=model.asOf
-    private var property:String?=null
+    private var property:String?=snapshot.initialProperty
     private var scrollY=0
     private var currentScroll:ScrollView?=null
     private var expandedBusiness=false

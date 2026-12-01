@@ -65,7 +65,7 @@ internal class FinanceV24ControlCenter(
     }
 
     internal fun load(month: String): FinanceV24Reconciliation.Report {
-        val (bills, payments, revenues) = FinanceActivityStore(activity.applicationContext).use { store ->
+        val (bills, payments, revenues) = FinanceActivityStore(FinanceStorage.context(activity)).use { store ->
             store.synchronize(drafts)
             Triple(store.bills().filter { !LocalDate.parse(it.date).isAfter(LocalDate.now()) }.map {
                 FinanceV24Reconciliation.Bill(it.id,it.period,it.vendorId,it.source,it.department,
@@ -76,19 +76,19 @@ internal class FinanceV24ControlCenter(
                 FinanceV24Reconciliation.Revenue(it.date,it.department,it.amountPaise)
             })
         }
-        val fixedBills = FinanceFixedExpenseStore(activity.applicationContext).use { it.bills() }
-        val taxes = FinanceLeaseTaxStore(activity.applicationContext).use { store ->
+        val fixedBills = FinanceFixedExpenseStore(FinanceStorage.context(activity)).use { it.bills() }
+        val taxes = FinanceLeaseTaxStore(FinanceStorage.context(activity)).use { store ->
             store.issueForBills(fixedBills)
             store.bills().map {
                 FinanceV24Reconciliation.LeaseTax(it.id,it.month,it.mode,it.taxPaise,it.paidPaise)
             }
         }
-        val payroll = FinancePayrollStore(activity.applicationContext).use { store ->
+        val payroll = FinancePayrollStore(FinanceStorage.context(activity)).use { store ->
             store.issuedRuns().map {
                 FinanceV24Reconciliation.PayrollRun(it.id,it.period,it.amountPaise)
             }
         }
-        val stock = HotelMonthlyStockStore(activity.applicationContext).let { store ->
+        val stock = HotelMonthlyStockStore(FinanceStorage.context(activity)).let { store ->
             store.all().firstOrNull { it.month == month }?.let { s ->
                 FinanceV24Reconciliation.StockState(month, true,
                     store.receiptsChangedAfterClose(month), s.closing.size, false)
@@ -105,7 +105,7 @@ internal class FinanceV24ControlCenter(
 
     /** Local human review evidence: a snapshot, not a ledger close or cryptographic proof. */
     private class Reviews(context: Context) {
-        private val prefs = context.getSharedPreferences("finance_dev_v24_review_snapshots", Context.MODE_PRIVATE)
+        private val prefs = FinanceStorage.prefs(context, "finance_dev_v24_review_snapshots", Context.MODE_PRIVATE)
         fun latest(month: String): String? {
             val list = JSONArray(prefs.getString("reviews", "[]") ?: "[]")
             for (i in list.length() - 1 downTo 0) {
@@ -242,7 +242,7 @@ internal class FinanceV24ControlCenter(
         controls.addView(gap(7))
         controls.addView(text("Final period close: NOT ENABLED until the source and statutory checks are complete.", 12f, true, amber))
         controls.addView(text("Review fingerprint: ${report.fingerprint.take(16)}...", 11f, false, muted))
-        val reviewsStore = Reviews(activity.applicationContext)
+        val reviewsStore = Reviews(FinanceStorage.context(activity))
         val prior = reviewsStore.latest(report.month)
         controls.addView(text(when {
             prior == null -> "No previous review snapshot for ${report.month}"
@@ -278,7 +278,7 @@ internal class FinanceV24ControlCenter(
         }
         controls.addView(save)
         controls.addView(gap(9))
-        val entryLock = FinancePeriodEntryLock(activity.applicationContext)
+        val entryLock = FinancePeriodEntryLock(FinanceStorage.context(activity))
         val locked = entryLock.isLocked(report.month)
         val pastPeriod = YearMonth.parse(report.month).isBefore(YearMonth.now())
         controls.addView(text(

@@ -18,14 +18,14 @@ import java.util.Locale
 
 /** Approved reporting design. Immutable inputs only; never calls a finance write or sync. */
 class ReportingScreen(private val activity:Activity,private val snapshot:Snapshot){
-    data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.",val recorded:RecordedLedger?=null,val pms:PmsReportSource?=null)
+    data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.",val recorded:RecordedLedger?=null,val pms:PmsReportSource?=null,val initialProperty:String?=null)
     private val engine=ReportEngine(snapshot.days.toList(),snapshot.expenses.toList())
     private val control=CostControl(snapshot.days.toList(),snapshot.expenses.toList())
     private val forest=FinanceUi.green;private val green=FinanceUi.green;private val red=FinanceUi.red
     private val ink=FinanceUi.ink;private val muted=FinanceUi.muted;private val border=FinanceUi.edge
     private val pale=FinanceUi.mint;private val white=Color.WHITE
     private var page=0;private var group:ControlGroup?=null;private var typeId:String?=null
-    private var property:String?=null;private var selectedMonth:YearMonth?=null;private var grain=Grain.MONTH
+    private var property:String?=snapshot.initialProperty;private var selectedMonth:YearMonth?=null;private var grain=Grain.MONTH
     private var rule=Rule()
     private var recordedCategory:String?=null;private var recordedAll=false
     private var repaint:(()->Unit)?=null
@@ -385,7 +385,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         })
         val ledger=snapshot.recorded
         if(ledger==null||!ledger.hasRows){add(body,label("No recorded bills available.",15f,true,muted));return}
-        val propertyOptions=snapshot.pms?.propertyNames ?: ledger.propertyNames
+        val propertyOptions=ledger.propertyNames + snapshot.pms?.propertyNames.orEmpty()
         if(propertyOptions.isNotEmpty())select(body,"Property",listOf(null to "All properties")+propertyOptions.toList(),property){
             property=it;typeId=null;recordedCategory=null;refresh()
         }

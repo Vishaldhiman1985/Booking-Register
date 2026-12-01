@@ -50,7 +50,7 @@ internal class FinanceV24AuditIntegrityScreen(
     /** Never imports live bookings. Uses the same V24 projection as the control centre. */
     private fun load(month: String): FinanceV24AuditPolicy.Report {
         YearMonth.parse(month)
-        val app = activity.applicationContext
+        val app = FinanceStorage.context(activity)
         val core = FinanceV24ControlCenter(activity, drafts).load(month)
         val (bills, revenues) = FinanceActivityStore(app).use { store ->
             store.bills().filter { it.period == month } to store.revenueRecords(month)
@@ -187,7 +187,7 @@ internal class FinanceV24AuditIntegrityScreen(
         }
         body.addView(View(activity).apply { minimumHeight = dp(11) })
         body.addView(label("Local source fingerprint: ${report.fingerprint}", 10f, muted))
-        val history = FinanceV24AuditReviewStore(activity.applicationContext)
+        val history = FinanceV24AuditReviewStore(FinanceStorage.context(activity))
         val latest = history.latest(report.month)
         val historyStatus = label(when {
             latest == null -> "No V24 review note recorded for this source snapshot"

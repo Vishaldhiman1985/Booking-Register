@@ -32,7 +32,7 @@ internal object HotelPurchaseInvoicePendingPolicy {
 }
 
 class HotelPurchaseSimpleClosureStore(context: Context) {
-    private val preferences = context.getSharedPreferences("finance_dev_purchase_simple_closure_v1", Context.MODE_PRIVATE)
+    private val preferences = FinanceStorage.prefs(context, "finance_dev_purchase_simple_closure_v1", Context.MODE_PRIVATE)
 
     fun get(orderId: String): HotelPurchaseSimpleClosure {
         val entries = JSONArray(preferences.getString("records", "[]") ?: "[]")

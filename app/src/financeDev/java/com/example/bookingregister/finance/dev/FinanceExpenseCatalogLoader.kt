@@ -48,7 +48,7 @@ internal class FinanceExpenseVisibility(
     context: Context,
     private val propertyId: String = FinanceDemoDraftPolicy.PROPERTY
 ) {
-    private val prefs = context.getSharedPreferences("finance_dev_expense_visibility_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_expense_visibility_v1", Context.MODE_PRIVATE)
     private fun scopeKey(name: String) = "property:${propertyId.length}:$propertyId:$name"
 
     fun categoryVisible(category: SmartExpenseCategory): Boolean =

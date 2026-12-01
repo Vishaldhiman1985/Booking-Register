@@ -11,7 +11,7 @@ import java.util.UUID
 
 /** V18 device-only employee payroll master and approved monthly salary snapshots. */
 internal class FinancePayrollStore(context: Context) : SQLiteOpenHelper(
-    context, "finance_dev_payroll_v18.db", null, 5
+    context, FinanceStorage.name(context, "finance_dev_payroll_v18.db"), null, 5
 ) {
     data class Employee(
         val id:String, val name:String, val department:String, val property:String,

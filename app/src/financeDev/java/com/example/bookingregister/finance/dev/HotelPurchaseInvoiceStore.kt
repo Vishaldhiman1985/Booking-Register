@@ -66,7 +66,7 @@ object HotelPurchaseInvoicePolicy {
 }
 
 class HotelPurchaseInvoiceStore(context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_po_invoice_evidence_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_po_invoice_evidence_v1", Context.MODE_PRIVATE)
 
     fun all(): List<HotelPurchaseInvoiceDocument> {
         val array = JSONArray(prefs.getString("documents", "[]") ?: "[]")

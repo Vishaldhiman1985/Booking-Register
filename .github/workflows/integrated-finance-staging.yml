@@ -2,7 +2,7 @@ name: Finance integration - staging verification
 
 on:
   push:
-    branches: [working-integrated-finance-1, working-integrated-finance-2, working-integrated-finance-3, working-integrated-finance-4]
+    branches: [working-integrated-finance-1, working-integrated-finance-2, working-integrated-finance-3, working-integrated-finance-4, working-integrated-finance-5]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/working-integrated-finance-1' || github.ref == 'refs/heads/working-integrated-finance-2' || github.ref == 'refs/heads/working-integrated-finance-3' || github.ref == 'refs/heads/working-integrated-finance-4'
+    if: github.ref == 'refs/heads/working-integrated-finance-1' || github.ref == 'refs/heads/working-integrated-finance-2' || github.ref == 'refs/heads/working-integrated-finance-3' || github.ref == 'refs/heads/working-integrated-finance-4' || github.ref == 'refs/heads/working-integrated-finance-5'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

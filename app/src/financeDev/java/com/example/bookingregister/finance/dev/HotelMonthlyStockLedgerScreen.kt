@@ -58,7 +58,7 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         val initial = requestedMonth?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
         // FINANCE_STOCK_LEDGER_DIRECT_V18: always open the actual current month.
         var period = initial ?: YearMonth.now()
-        runCatching { FinanceStockMonthEndReminderWorker.schedule(activity.applicationContext) }
+        runCatching { FinanceStockMonthEndReminderWorker.schedule(FinanceStorage.context(activity)) }
         val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar)
         val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
         var flushEdits: () -> Boolean = { true }
@@ -394,7 +394,7 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                             if (saveBeforeLeaving()) { dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(month) }
                         }
                         else -> {
-                            FinanceStockMonthEndReminderWorker.schedule(activity.applicationContext)
+                            FinanceStockMonthEndReminderWorker.schedule(FinanceStorage.context(activity))
                             if (Build.VERSION.SDK_INT >= 33 &&
                                 activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                                 AlertDialog.Builder(activity)

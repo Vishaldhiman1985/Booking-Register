@@ -46,7 +46,7 @@ internal class FinanceV25ExpensesScreen(
     private val edge = FinanceUi.edge
     private val smallDate = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
     private val monthText = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
-    private val prefs = activity.getSharedPreferences("finance_dev_v25_expense_period_ui", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(activity, "finance_dev_v25_expense_period_ui", Context.MODE_PRIVATE)
     private var activityFilter = "All"
     private var showAllActivity = false
 

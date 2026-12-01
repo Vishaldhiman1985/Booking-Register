@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 class HotelPurchaseOrderStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences(
+    private val prefs = FinanceStorage.prefs(context, 
         "finance_dev_purchase_orders_v1",
         Context.MODE_PRIVATE
     )

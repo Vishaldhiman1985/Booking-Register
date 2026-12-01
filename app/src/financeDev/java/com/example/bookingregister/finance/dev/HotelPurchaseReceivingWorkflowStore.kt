@@ -22,7 +22,7 @@ data class HotelPurchaseReceivingWorkflow(
 }
 
 class HotelPurchaseReceivingWorkflowStore(context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_po_workflow_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_po_workflow_v1", Context.MODE_PRIVATE)
     private val invoiceEvidence = HotelPurchaseInvoiceStore(context)
 
     fun all(): List<HotelPurchaseReceivingWorkflow> {

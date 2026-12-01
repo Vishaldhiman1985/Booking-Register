@@ -22,7 +22,7 @@ internal class FinancePeriodSelectionV19(private val activity: AppCompatActivity
             else month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
     }
 
-    private val preferences = activity.getSharedPreferences("finance_dev_period_selection_v19", Context.MODE_PRIVATE)
+    private val preferences = FinanceStorage.prefs(activity, "finance_dev_period_selection_v19", Context.MODE_PRIVATE)
     private val ink = Color.rgb(29, 43, 58)
     private val forest = Color.rgb(12, 111, 80)
     private val pale = Color.rgb(240, 246, 243)

@@ -10,8 +10,8 @@ import java.time.YearMonth
 import java.util.UUID
 
 /** Isolated on-device DEV ledger. Not a production journal, tax engine or bank payment. */
-internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(context, "finance_dev_fixed_expenses_v16.db", null, FinanceDatabaseCompatibility.FIXED_VERSION) {
-    private val entryLock = FinancePeriodEntryLock(context.applicationContext)
+internal class FinanceFixedExpenseStore(context: Context) : SQLiteOpenHelper(context, FinanceStorage.name(context, "finance_dev_fixed_expenses_v16.db"), null, FinanceDatabaseCompatibility.FIXED_VERSION) {
+    private val entryLock = FinancePeriodEntryLock(FinanceStorage.context(context))
     data class Rule(
         val id: String, val categoryCode: String, val category: String, val typeCode: String,
         val type: String, val vendorId: String, val vendor: String, val department: String,

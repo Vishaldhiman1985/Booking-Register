@@ -305,7 +305,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             }
         })
         root.addView(space(8))
-        root.addView(FinanceUi.action(activity, if (embedded && financeActivity?.financePropertyFilter != null) "▦  Monthly Stock · All Properties" else "▦  Monthly Stock") {
+        root.addView(FinanceUi.action(activity, "▦  Monthly Stock") {
             HotelMonthlyStockLedgerScreen(activity).show()
         })
         root.addView(space(20))

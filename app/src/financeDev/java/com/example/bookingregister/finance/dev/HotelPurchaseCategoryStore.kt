@@ -7,7 +7,7 @@ import java.util.UUID
 
 /** Keeps the factory catalog immutable; only user edits are persisted. */
 class HotelPurchaseCategoryStore(private val context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_purchase_categories_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_purchase_categories_v1", Context.MODE_PRIVATE)
 
     private fun customRaw(): JSONArray = JSONArray(prefs.getString("categories", "[]") ?: "[]")
     private fun overrides(): JSONObject = JSONObject(prefs.getString("overrides_v2", "{}") ?: "{}")

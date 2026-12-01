@@ -89,7 +89,7 @@ object HotelPurchaseGoodsReceiptPolicy {
 
 /** Finance DEV-only, append-only local storage. No changes to existing PO preferences. */
 class HotelPurchaseGoodsReceiptStore(private val context: Context) {
-    private val prefs = context.getSharedPreferences(
+    private val prefs = FinanceStorage.prefs(context, 
         "finance_dev_purchase_goods_receipts_v1",
         Context.MODE_PRIVATE
     )

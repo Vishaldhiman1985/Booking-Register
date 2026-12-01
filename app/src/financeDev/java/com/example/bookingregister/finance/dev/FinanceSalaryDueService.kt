@@ -17,7 +17,7 @@ internal object FinanceSalaryDueService {
     data class Result(val issued:Int, val duplicateFixed:Int, val reviewNeeded:Int)
 
     fun issueIfDue(context:Context, today:LocalDate=LocalDate.now()):Result {
-        val prefs=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
+        val prefs=FinanceStorage.prefs(context, PREFS,Context.MODE_PRIVATE)
         val first=prefs.getString(FIRST_MONTH,null) ?: YearMonth.from(today).toString().also {
             require(prefs.edit().putString(FIRST_MONTH,it).commit()) { "Unable to save salary activation month" }
         }

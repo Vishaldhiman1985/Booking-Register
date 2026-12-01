@@ -14,8 +14,8 @@ import java.util.UUID
  * Finance DEV screens; NOT a production journal, synchronized service or banking integration.
  * Existing V16 sources remain untouched. Their historical records are imported idempotently.
  */
-internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context, "finance_dev_activity_v17.db", null, FinanceDatabaseCompatibility.ACTIVITY_VERSION) {
-    private val contextForStore:Context = context.applicationContext
+internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context, FinanceStorage.name(context, "finance_dev_activity_v17.db"), null, FinanceDatabaseCompatibility.ACTIVITY_VERSION) {
+    private val contextForStore:Context = FinanceStorage.context(context)
     data class Bill(
         val id: String, val source: String, val title: String, val vendorId: String,
         val vendor: String, val department: String, val date: String, val dueDate: String,

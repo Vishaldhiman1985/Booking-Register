@@ -16,8 +16,8 @@ import java.util.UUID
  * Rent GST/RCM already appears in FinanceLeaseTaxStore and is EXCLUDED here.
  */
 internal class FinanceV21TaxEvidenceStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "finance_dev_v21_tax_evidence.db", null, 1) {
-    private val appContext = context.applicationContext
+    SQLiteOpenHelper(FinanceStorage.context(context), FinanceStorage.name(context, "finance_dev_v21_tax_evidence.db"), null, 1) {
+    private val appContext = FinanceStorage.context(context)
     private val policy = FinanceV21TaxEvidencePolicy
 
     data class Entry(

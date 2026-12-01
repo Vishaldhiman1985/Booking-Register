@@ -16,6 +16,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import androidx.work.WorkManager
+import androidx.work.workDataOf
+import kotlinx.coroutines.runBlocking
 import java.time.Duration
 import java.time.LocalDate
 import java.time.YearMonth
@@ -32,13 +34,20 @@ internal class FinanceStockMonthEndReminderWorker(
 ) : Worker(context, params) {
     override fun doWork(): Result {
         return try {
-        // The staging preview is deliberately single-owner and local. Do not read
-        // or display its stock reminder under a different signed-in account.
-        if (applicationContext.packageName != FinanceDevSafetyGate.EXPECTED_PACKAGE_NAME &&
-            !FinancePreviewAccess.canUse(applicationContext)) return Result.success()
+        val standalone = applicationContext.packageName == FinanceDevSafetyGate.EXPECTED_PACKAGE_NAME
+        // Old unscoped staging reminders must not access the demo stock or another owner.
+        val property = if (standalone) null else {
+            val hotel = FinancePreviewAccess.verifiedHotelId(applicationContext) ?: return Result.success()
+            if (hotel != inputData.getString("hotel")) return Result.success()
+            val id = inputData.getString("property") ?: return Result.success()
+            runBlocking { FinanceEntryPropertyDirectory.load(applicationContext,hotel) }
+                .firstOrNull { it.id == id } ?: return Result.success()
+        }
+        val storeContext = property?.let { FinanceStorage.forProperty(applicationContext,it) } ?: applicationContext
+        val notificationId = property?.let { FinanceWorkspaceNames.key(it.hotelId,it.id).hashCode() } ?: 19026
         val today = LocalDate.now()
         val thisMonth = YearMonth.from(today)
-        val stock = HotelMonthlyStockStore(applicationContext)
+        val stock = HotelMonthlyStockStore(storeContext)
         val first = stock.savedInitialMonths().firstOrNull()?.let(YearMonth::parse)
             ?: return Result.success()
         if (first > thisMonth) return Result.success()
@@ -60,23 +69,27 @@ internal class FinanceStockMonthEndReminderWorker(
         )
         val target = if (currentDue) thisMonth else previousMonth
         val activityIntent = Intent(applicationContext, FinanceDevSafetyActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or (if (standalone) Intent.FLAG_ACTIVITY_CLEAR_TOP else 0)
+            if (property != null) {
+                putExtra(FinanceStorage.PROPERTY_EXTRA,property.id)
+                putExtra(FinanceStorage.TAB_EXTRA,"Purchase")
+            }
         }
         val pendingIntent = PendingIntent.getActivity(
-            applicationContext, 912, activityIntent,
+            applicationContext, notificationId, activityIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val message = if (currentDue) "Count and approve the closing quantities for $target today." else
             "Stock closing for $target is overdue. Open Purchase > Monthly Stock to complete it."
         val notification = NotificationCompat.Builder(applicationContext, channelId)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(if (currentDue) "Monthly stock closing due" else "Stock closing overdue")
+            .setContentTitle((property?.name?.let { "$it · " } ?: "") + if (currentDue) "Monthly stock closing due" else "Stock closing overdue")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
-        notificationManager.notify(19026, notification)
+        notificationManager.notify(notificationId, notification)
         Result.success()
         } catch (_: Exception) { Result.retry() }
     }
@@ -84,15 +97,19 @@ internal class FinanceStockMonthEndReminderWorker(
     companion object {
         private const val WORK_NAME = "finance_dev_monthly_stock_closing_reminder"
         fun schedule(context: Context) {
+            val property = FinanceStorage.property(context)
+            if (context.packageName != FinanceDevSafetyGate.EXPECTED_PACKAGE_NAME) FinanceStorage.context(context)
+            val workName = property?.let { WORK_NAME + "_" + FinanceWorkspaceNames.key(it.hotelId,it.id) } ?: WORK_NAME
             val now = ZonedDateTime.now()
             var next = now.withHour(18).withMinute(0).withSecond(0).withNano(0)
             if (!next.isAfter(now)) next = next.plusDays(1)
             val delay = Duration.between(now, next).toMillis().coerceAtLeast(0)
             val request = PeriodicWorkRequestBuilder<FinanceStockMonthEndReminderWorker>(24, TimeUnit.HOURS)
                 .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+                .setInputData(workDataOf("hotel" to property?.hotelId,"property" to property?.id))
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                workName, ExistingPeriodicWorkPolicy.KEEP, request
             )
         }
     }

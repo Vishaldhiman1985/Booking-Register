@@ -7,7 +7,7 @@ import java.time.LocalDateTime
 
 /** One vendor ID and one master. Legacy purchasing category IDs remain intact. */
 class HotelPurchaseVendorStore(context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_purchase_vendors_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_purchase_vendors_v1", Context.MODE_PRIVATE)
 
     private fun vendorArray(): JSONArray = JSONArray(prefs.getString("vendors", "[]") ?: "[]")
     fun allIncludingArchived(): List<HotelPurchaseVendor> {

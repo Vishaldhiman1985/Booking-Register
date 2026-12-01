@@ -2,6 +2,7 @@ package com.example.bookingregister.finance.dev
 
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.widget.LinearLayout
 import com.bookingregister.reporting.RecordedBill
@@ -41,24 +42,58 @@ internal object FinanceReportingEntry {
         activity.packageName == FinanceDevSafetyGate.EXPECTED_PACKAGE_NAME || FinancePreviewAccess.canUse(activity)
 
     private suspend fun snapshot(activity:AppCompatActivity,drafts:List<FinanceDemoDraftBill>):ReportingScreen.Snapshot {
-        val loaded=read(activity,drafts)
         val hotel=FinancePreviewAccess.verifiedHotelId(activity)
         val pms=if(hotel==null)null else try {
             BookingRegisterReportSource.load(activity,hotel)
         } catch(cancelled:CancellationException) { throw cancelled }
           catch(_:Exception) { null }
-        return ReportingScreen.Snapshot(emptyList(),emptyList(),pms?.propertyNames.orEmpty(),
-            sourceVerified=false,unavailableReason=if(pms==null)loaded.second else
+        val loaded = if (hotel == null) read(activity,drafts) else try {
+            val properties=(FinanceStorage.known(activity,hotel) +
+                FinanceEntryPropertyDirectory.load(activity,hotel)).distinctByLastId()
+            val rows=properties.flatMap { property ->
+                val context=FinanceStorage.forProperty(activity,property)
+                if (!FinanceStorage.databasePath(context,"finance_dev_activity_v17.db").isFile) emptyList()
+                else {
+                    val result=read(context,emptyList(),property)
+                    requireNotNull(result.first) { result.second }.projectionRows()
+                }
+            }
+            RecordedLedger(rows,LocalDate.now(),properties.associate { it.id to it.name }) to
+                "Recorded bills, not verified consumption."
+        } catch(cancelled:CancellationException) { throw cancelled }
+          catch(_:Exception) { null to "Finance reporting records could not be read or verified." }
+        return ReportingScreen.Snapshot(emptyList(),emptyList(),loaded.first?.propertyNames.orEmpty()+pms?.propertyNames.orEmpty(),
+            sourceVerified=false,unavailableReason=if(pms==null || loaded.first==null)loaded.second else
                 "Booking Register revenue connected · Recorded bills, not verified consumption.",
-            recorded=loaded.first,pms=pms)
+            recorded=loaded.first,pms=pms,initialProperty=FinanceStorage.property(activity)?.id)
     }
+    private fun List<FinanceEntryProperty>.distinctByLastId() = associateBy { it.id }.values.toList()
+
     private data class SavedClassification(val categoryCode:String?,val category:String?,val typeCode:String?,val type:String?)
+
+    private fun manualClassifications(context:Context, scope:FinanceEntryProperty):Map<String,SavedClassification> {
+        val file=FinanceStorage.databasePath(context,FinanceDemoDraftDatabase.DATABASE_NAME)
+        if(!file.isFile)return emptyMap()
+        return SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("""SELECT draftId,expenseCategoryCode,category,expenseTypeCode,expenseTypeLabel,hotelId,propertyId
+                FROM finance_demo_draft_bills""",null).use { c ->
+                buildMap {
+                    while(c.moveToNext()) {
+                        require(c.getString(5)==scope.hotelId && c.getString(6)==scope.id) {
+                            "Draft property does not match its workspace"
+                        }
+                        put("manual:"+c.getString(0),SavedClassification(c.getString(1),c.getString(2),c.getString(3),c.getString(4)))
+                    }
+                }
+            }
+        }
+    }
 
     /** Fixed bills preserve the original rule identity even after a contract is revised.
      * Read that rule, not its title or today's contract. Never issue bills while reporting.
      */
-    private fun fixedClassifications(activity:AppCompatActivity):Map<String,SavedClassification> {
-        val file=activity.getDatabasePath("finance_dev_fixed_expenses_v16.db")
+    private fun fixedClassifications(activity:Context):Map<String,SavedClassification> {
+        val file=FinanceStorage.databasePath(activity,"finance_dev_fixed_expenses_v16.db")
         if(!file.isFile)return emptyMap()
         return SQLiteDatabase.openDatabase(file.absolutePath,null,SQLiteDatabase.OPEN_READONLY).use{db->
             db.rawQuery("""SELECT b.id,r.category_code,r.category,r.type_code,r.type
@@ -69,13 +104,15 @@ internal object FinanceReportingEntry {
         }
     }
 
-    private fun read(activity:AppCompatActivity,drafts:List<FinanceDemoDraftBill>):Pair<RecordedLedger?,String> {
-        val file=activity.getDatabasePath("finance_dev_activity_v17.db")
+    private fun read(activity:Context,drafts:List<FinanceDemoDraftBill>,scope:FinanceEntryProperty?=null):Pair<RecordedLedger?,String> {
+        val file=FinanceStorage.databasePath(activity,"finance_dev_activity_v17.db")
         if(!file.isFile)return null to "No Finance DEV payable register has been created yet."
         return try {
             // Existing DEV draft list; match stable IDs and the immutable catalog, never a bill title.
-            val manual=drafts.associateBy{"manual:"+it.draftId}
-            val attributed=FinanceExpensePropertyIndex.build(drafts,HotelPurchaseOrderStore(activity).all())
+            val manual=if(scope==null) drafts.associate { row -> "manual:"+row.draftId to
+                SavedClassification(row.expenseCategoryCode,row.category,row.expenseTypeCode,row.expenseTypeLabel) }
+            else manualClassifications(activity,scope)
+            val attributed=if(scope==null)FinanceExpensePropertyIndex.build(drafts,HotelPurchaseOrderStore(activity).all()) else emptyMap()
             val catalog=FinanceExpenseCatalogLoader.load(activity)
             val categoriesByCode=catalog.categories.associateBy{it.code}
             val fixed=fixedClassifications(activity)
@@ -100,7 +137,7 @@ internal object FinanceReportingEntry {
                             val id=c.getString(0)
                             val src=c.getString(1)
                             val saved=when(src){
-                                "MANUAL"->manual[id]?.let{SavedClassification(it.expenseCategoryCode,it.category,it.expenseTypeCode,it.expenseTypeLabel)}
+                                "MANUAL"->manual[id]
                                 "FIXED"->fixed[id]
                                 "PAYROLL"->SavedClassification("HC01",null,
                                     if(id.startsWith("payroll-company-exit:"))"HE0107" else "HE0101",null)
@@ -116,8 +153,13 @@ internal object FinanceReportingEntry {
                                 saved?.categoryCode?.let{categoriesByCode[it]?.name}?:saved?.category?.takeIf{it.isNotBlank()}
                                 else null
                             val type=match?.second?.name?:if(useSaved)saved?.type?.takeIf{it.isNotBlank()} else null
-                            add(RecordedBill(id,LocalDate.parse(c.getString(3)),YearMonth.parse(c.getString(4)),c.getLong(5),
-                                src,c.getString(2),match?.second?.code?:code,type,category,if(c.isNull(6))attributed[id] else c.getString(6)))
+                            val storedProperty=if(c.isNull(6))attributed[id] else c.getString(6)
+                            if(scope!=null) require(storedProperty==null || storedProperty==scope.id) {
+                                "Bill property does not match its workspace"
+                            }
+                            val reportId=if(scope==null) id else FinanceWorkspaceNames.key(scope.hotelId,scope.id)+":"+id
+                            add(RecordedBill(reportId,LocalDate.parse(c.getString(3)),YearMonth.parse(c.getString(4)),c.getLong(5),
+                                src,c.getString(2),match?.second?.code?:code,type,category,scope?.id ?: storedProperty))
                         }
                     }
                 }

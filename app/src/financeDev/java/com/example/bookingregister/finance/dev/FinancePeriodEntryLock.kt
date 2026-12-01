@@ -13,7 +13,7 @@ import java.time.YearMonth
  * Review snapshots and this setting are local preferences, not an audited journal.
  */
 internal class FinancePeriodEntryLock(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val prefs = FinanceStorage.prefs(FinanceStorage.context(context), 
         "finance_dev_provisional_entry_lock_v20", Context.MODE_PRIVATE
     )
 

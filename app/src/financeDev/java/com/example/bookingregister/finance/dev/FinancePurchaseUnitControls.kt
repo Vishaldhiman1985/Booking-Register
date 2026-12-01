@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** Stable per-item defaults; existing item/receipt/order databases and stock units are untouched. */
 internal class FinancePurchaseUnitPreferences(context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_purchase_unit_preferences_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_purchase_unit_preferences_v1", Context.MODE_PRIVATE)
     private val defaults by lazy {
         context.assets.open("finance_purchase_unit_defaults_v1.json").bufferedReader(Charsets.UTF_8).use {
             JSONObject(it.readText())

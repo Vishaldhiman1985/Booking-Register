@@ -332,7 +332,7 @@ abstract class FinanceDemoDraftDatabase : RoomDatabase() {
         }
 
         fun build(context: Context): FinanceDemoDraftDatabase =
-            Room.databaseBuilder(context, FinanceDemoDraftDatabase::class.java, DATABASE_NAME)
+            Room.databaseBuilder(context, FinanceDemoDraftDatabase::class.java, FinanceStorage.name(context, DATABASE_NAME))
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }

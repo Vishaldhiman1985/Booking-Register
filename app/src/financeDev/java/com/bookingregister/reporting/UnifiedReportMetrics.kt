@@ -99,7 +99,7 @@ internal class UnifiedReportMetrics(private val snapshot:ReportingScreen.Snapsho
         else snapshot.recorded?.asOf?:LocalDate.now()
     val first:LocalDate = if(verified) snapshot.days.minOfOrNull{it.date}?:asOf
         else listOfNotNull(snapshot.pms?.firstDate,snapshot.recorded?.firstMonth?.atDay(1)).minOrNull()?:asOf
-    val properties:Map<String,String> = if(verified) snapshot.propertyNames else snapshot.pms?.propertyNames ?: snapshot.recorded?.propertyNames.orEmpty()
+    val properties:Map<String,String> = if(verified) snapshot.propertyNames else snapshot.recorded?.propertyNames.orEmpty()+snapshot.pms?.propertyNames.orEmpty()
 
     private val connected=snapshot.pms!=null && !verified
     fun selectedRange(anchor:LocalDate,grain:Grain)=

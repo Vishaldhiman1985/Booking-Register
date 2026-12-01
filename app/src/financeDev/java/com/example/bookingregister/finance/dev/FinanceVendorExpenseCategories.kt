@@ -4,7 +4,7 @@ import android.content.Context
 
 /** Property-scoped choices about vendor classification; does not edit old bills or purchasing suppliers. */
 internal class FinanceVendorExpenseCategories(context: Context, private val propertyId: String) {
-    private val prefs = context.getSharedPreferences("finance_dev_vendor_expense_categories_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_vendor_expense_categories_v1", Context.MODE_PRIVATE)
     private fun key(vendorId: String) = "property:${propertyId.length}:$propertyId:vendor:${vendorId.length}:$vendorId"
 
     /** Null = not configured yet; empty is not a valid saved assignment. */

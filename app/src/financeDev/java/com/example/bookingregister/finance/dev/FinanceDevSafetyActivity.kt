@@ -55,6 +55,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
             return
         }
         if (currentTab == "Reports" && reportingScreen?.navigateBack() == true) return
+        if (currentTab == "Reports" && embeddedFinance && workspaceProperty == null) { super.onBackPressed(); return }
         if (currentTab == "Payments" || currentTab == "Reports") {
             currentTab = "Expenses"
             refresh()
@@ -108,7 +109,11 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
     private var paymentVendorIndex: Int? = null
     private var expenseFilter = "All"
     private var entryProperties: List<FinanceEntryProperty> = emptyList()
-    private var selectedPropertyId: String? = null
+    internal var workspaceProperty: FinanceEntryProperty? = null
+        private set
+    private val selectedPropertyId: String? get() = workspaceProperty?.id
+    private var workspaceInitialized = false
+    @Volatile private var workspaceActivated = false
     internal val embeddedFinance: Boolean get() = packageName != FinanceDevSafetyGate.EXPECTED_PACKAGE_NAME
     internal val financePropertyFilter: String? get() = selectedPropertyId
     internal fun financePropertyNames(): Map<String,String> = entryProperties.associate { it.id to it.name }
@@ -117,6 +122,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
     }
     internal fun requireCurrentProperty(property: FinanceEntryProperty) {
         require(FinancePreviewAccess.verifiedHotelId(this) == property.hotelId &&
+            workspaceProperty?.id == property.id && workspaceProperty?.hotelId == property.hotelId &&
             entryProperties.any { it.id == property.id && it.hotelId == property.hotelId }) {
             "Select an active property in this hotel"
         }
@@ -128,28 +134,37 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         if (!hasFinanceAccess()) { finish(); return }
         val selected = entryProperties.firstOrNull { it.id == selectedPropertyId }
         if (selected != null) { onChosen(selected); return }
-        if (entryProperties.isEmpty()) {
+        // No operational form can be opened in the consolidated report workspace.
+        pickPropertyFilter(currentTab, allowAll = false)
+    }
+
+    private fun pickPropertyFilter(targetTab: String = currentTab, allowAll: Boolean = true) {
+        val choices = entryProperties.toList()
+        if (choices.isEmpty()) {
             Toast.makeText(this, "No active properties available. Refresh Booking Register first.", Toast.LENGTH_LONG).show()
             refresh()
             return
         }
-        val choices = entryProperties.toList()
-        AlertDialog.Builder(this).setTitle("Select property")
-            .setItems(choices.map { it.name }.toTypedArray()) { _, index -> onChosen(choices[index]) }
-            .setNegativeButton("Cancel", null).show()
-    }
-
-    private fun pickPropertyFilter() {
-        val choices = entryProperties.toList()
-        if (choices.isEmpty()) { refresh(); return }
-        val labels = listOf("All Properties") + choices.map { it.name }
-        val checked = choices.indexOfFirst { it.id == selectedPropertyId } + 1
+        val labels = (if (allowAll) listOf("All Properties · Reports") else emptyList()) + choices.map { it.name }
+        val checked = choices.indexOfFirst { it.id == selectedPropertyId }.let { if (allowAll) it + 1 else it }
         AlertDialog.Builder(this).setTitle("Property")
             .setSingleChoiceItems(labels.toTypedArray(), checked) { dialog, index ->
-                selectedPropertyId = if (index == 0) null else choices[index - 1].id
                 dialog.dismiss()
-                refresh()
+                val next = if (allowAll && index == 0) null else choices[index - if (allowAll) 1 else 0]
+                if (next?.id == selectedPropertyId && workspaceInitialized) return@setSingleChoiceItems
+                openWorkspace(next, targetTab)
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun openWorkspace(property: FinanceEntryProperty?, targetTab: String) {
+        if (!hasFinanceAccess()) { finish(); return }
+        // Never mutate the storage scope of an existing activity or a pending dialog.
+        val next = Intent(this, FinanceDevSafetyActivity::class.java)
+            .putExtra(FinanceStorage.PROPERTY_EXTRA, property?.id)
+            .putExtra(FinanceStorage.ALL_EXTRA, property == null)
+            .putExtra(FinanceStorage.TAB_EXTRA, if (property == null) "Reports" else targetTab)
+        startActivity(next)
+        finish()
     }
 
     private val expenseFilters = listOf("All", "Not paid", "Partially paid", "Paid")
@@ -163,12 +178,12 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
     )
 
     private val localDatabaseDelegate = lazy {
-        FinanceDemoDraftDatabase.build(applicationContext)
+        FinanceDemoDraftDatabase.build(FinanceStorage.context(this))
     }
     private val localDatabase by localDatabaseDelegate
     private val expenseCatalog by lazy { FinanceExpenseCatalogLoader.load(applicationContext) }
     private val expenseSearch by lazy { FinanceExpenseSmartSearch(expenseCatalog) }
-    private val expenseVisibility by lazy { FinanceExpenseVisibility(applicationContext) }
+    private val expenseVisibility by lazy { FinanceExpenseVisibility(FinanceStorage.context(this)) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -181,14 +196,40 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         window.navigationBarColor = Color.TRANSPARENT
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = true
-        currentTab = savedInstanceState?.getString("finance_dev_tab")
+        currentTab = (savedInstanceState?.getString("finance_dev_tab") ?: intent.getStringExtra(FinanceStorage.TAB_EXTRA))
             ?.takeIf { it in tabs || it == "Payments" } ?: "Expenses"
         selectedVendorId = savedInstanceState?.getString("finance_v25_selected_vendor")
-        selectedPropertyId = savedInstanceState?.getString("finance_selected_property")
-        // Capture legacy completed invoices BEFORE any Step 2 accounting synchronization.
-        // This one-time baseline protects older/manual purchases from new auto-posting.
-        FinancePoAutoBillActivationStore(applicationContext).activate()
-        refresh()
+        if (!embeddedFinance) {
+            workspaceInitialized = true
+            refresh()
+            return
+        }
+        val explicitlyAll = savedInstanceState?.getBoolean("finance_workspace_all")
+            ?: intent.getBooleanExtra(FinanceStorage.ALL_EXTRA, false)
+        val requested = savedInstanceState?.getString("finance_selected_property")
+            ?: intent.getStringExtra(FinanceStorage.PROPERTY_EXTRA)
+        lifecycleScope.launch {
+            try {
+                val hotel = requireNotNull(FinancePreviewAccess.verifiedHotelId(this@FinanceDevSafetyActivity))
+                entryProperties = withContext(Dispatchers.IO) {
+                    FinanceEntryPropertyDirectory.load(applicationContext, hotel)
+                }
+                if (!hasFinanceAccess() || isFinishing || isDestroyed) return@launch
+                val chosen = if (explicitlyAll) null else {
+                    val id = requested ?: FinanceStorage.last(this@FinanceDevSafetyActivity, hotel)
+                    entryProperties.firstOrNull { it.id == id } ?: entryProperties.singleOrNull()
+                }
+                workspaceProperty = chosen
+                workspaceInitialized = true
+                if (chosen != null) FinanceStorage.register(this@FinanceDevSafetyActivity, chosen)
+                else { currentTab = "Reports"; selectedVendorId = null }
+                refresh()
+                if (chosen == null && !explicitlyAll && entryProperties.isNotEmpty()) {
+                    pickPropertyFilter("Expenses", allowAll = true)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { showDatabaseError(error) }
+        }
     }
 
     // Standalone Finance DEV retains its original Application isolation gate.
@@ -205,6 +246,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         outState.putString("finance_dev_tab", currentTab)
         outState.putString("finance_v25_selected_vendor", selectedVendorId)
         outState.putString("finance_selected_property", selectedPropertyId)
+        outState.putBoolean("finance_workspace_all", workspaceInitialized && embeddedFinance && workspaceProperty == null)
         super.onSaveInstanceState(outState)
     }
 
@@ -215,40 +257,51 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
 
     private var refreshGeneration = 0
     private fun refresh() {
+        if (!workspaceInitialized || !hasFinanceAccess()) return
         val request = ++refreshGeneration
         lifecycleScope.launch {
             try {
                 val snapshot = withContext(Dispatchers.IO) {
+                    val hotel = FinancePreviewAccess.verifiedHotelId(applicationContext)
+                    val properties = if (embeddedFinance) {
+                        requireNotNull(hotel) { "Finance owner access changed" }
+                        FinanceEntryPropertyDirectory.load(applicationContext, hotel)
+                    } else emptyList()
+                    if (embeddedFinance) {
+                        val property = workspaceProperty
+                        if (property == null) return@withContext ScreenSnapshot(emptyList(),0,0,0,properties)
+                        require(properties.any { it.id == property.id && it.hotelId == property.hotelId }) {
+                            "Property is no longer active. Reopen Finance."
+                        }
+                    }
+                    val storeContext = FinanceStorage.context(this@FinanceDevSafetyActivity)
+                    // Capture the legacy baseline independently in each workspace before issuing bills.
+                    if (!workspaceActivated) {
+                        FinancePoAutoBillActivationStore(storeContext).activate()
+                        workspaceActivated = true
+                    }
                     try {
-                        FinanceSalaryDueService.issueIfDue(applicationContext)
-                        FinanceSalaryDueService.reconcileIssuedAdvances(applicationContext)
+                        FinanceSalaryDueService.issueIfDue(storeContext)
+                        FinanceSalaryDueService.reconcileIssuedAdvances(storeContext)
                     } catch (salaryError:Exception) {
                         android.util.Log.e("FinanceSalaryDue", "Scheduled salary review needed", salaryError)
                     }
                     val dao = localDatabase.drafts()
-                    val hotel = FinancePreviewAccess.verifiedHotelId(applicationContext)
-                    if (embeddedFinance) requireNotNull(hotel) { "Finance owner access changed" }
-                    val properties = if (hotel == null) emptyList() else {
-                        try { FinanceEntryPropertyDirectory.load(applicationContext, hotel) }
-                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                        catch (_: Exception) { emptyList() }
-                    }
                     val active = if (hotel == null) dao.allActive(
                         FinanceDemoDraftPolicy.TENANT, FinanceDemoDraftPolicy.PROPERTY, FinanceDemoDraftPolicy.STATUS_ACTIVE
                     ) else dao.allForOwner(FinanceDemoDraftPolicy.TENANT, hotel, FinanceDemoDraftPolicy.STATUS_ACTIVE)
                     val discarded = if (hotel == null) dao.discardedCount(
                         FinanceDemoDraftPolicy.TENANT, FinanceDemoDraftPolicy.PROPERTY, FinanceDemoDraftPolicy.STATUS_DISCARDED
                     ) else dao.allForOwner(FinanceDemoDraftPolicy.TENANT, hotel, FinanceDemoDraftPolicy.STATUS_DISCARDED).size.toLong()
+                    if (embeddedFinance) require(active.all { it.propertyId == workspaceProperty?.id && it.hotelId == hotel }) {
+                        "Finance records do not match the selected property"
+                    }
                     ScreenSnapshot(active, active.size.toLong(), discarded,
                         active.fold(0L) { sum, row -> Math.addExact(sum, row.amountPaise) }, properties)
-
                 }
                 if (request != refreshGeneration || !hasFinanceAccess() || isFinishing || isDestroyed) return@launch
                 snapshot.drafts.forEach(FinanceDemoDraftPolicy::validate)
                 entryProperties = snapshot.properties
-                if (selectedPropertyId != null && entryProperties.none { it.id == selectedPropertyId }) {
-                    selectedPropertyId = null
-                }
                 showScreen(snapshot)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -352,7 +405,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(dp(34),dp(42)))
         val toolbar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         toolbar.addView(header)
-        if (embeddedFinance && currentTab in listOf("Expenses", "Purchase")) {
+        if (embeddedFinance && currentTab != "Reports") {
             val name = entryProperties.firstOrNull { it.id == selectedPropertyId }?.name
             val title = if (entryProperties.isEmpty()) "Properties unavailable · Retry" else (name ?: "All Properties") + "  ▾"
             toolbar.addView(FinanceUi.action(this, title) { pickPropertyFilter() }.apply {
@@ -389,9 +442,9 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                     refresh()
                 },
                 { eventId -> openExpenseCorrection(eventId, snapshot.drafts) },
-                propertyFilter = selectedPropertyId,
+                propertyFilter = null,
                 propertyNames = financePropertyNames(),
-                showProperties = embeddedFinance
+                showProperties = false
             ).render(content, snapshot.drafts, expenseFilter)
             "Payments" -> FinanceV25PaymentsDuesScreen(this) { refresh() }.render(
                 content, snapshot.drafts
@@ -476,7 +529,13 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER
                     maxLines = 1
                 })
-                setOnClickListener { if (currentTab != tab || paymentVendorIndex != null) { currentTab = tab; paymentVendorIndex = null; refresh() } }
+                setOnClickListener {
+                    if (embeddedFinance && workspaceProperty == null && tab != "Reports") {
+                        pickPropertyFilter(tab, allowAll = false)
+                    } else if (currentTab != tab || paymentVendorIndex != null) {
+                        currentTab = tab; paymentVendorIndex = null; refresh()
+                    }
+                }
             }
             addView(item, LinearLayout.LayoutParams(0, dp(54), 1f))
         }
@@ -1652,7 +1711,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    FinancePeriodEntryLock(applicationContext).requireDateOpen(row.invoiceDate)
+                    FinancePeriodEntryLock(FinanceStorage.context(this@FinanceDevSafetyActivity)).requireDateOpen(row.invoiceDate)
                     if (embeddedFinance) {
                         require(row.environment == FinanceDemoDraftPolicy.EMBEDDED_ENVIRONMENT)
                         require(FinanceEntryPropertyDirectory.load(applicationContext, row.hotelId).any { it.id == row.propertyId }) {
@@ -1682,7 +1741,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    FinancePeriodEntryLock(applicationContext).requireDateOpen(row.invoiceDate)
+                    FinancePeriodEntryLock(FinanceStorage.context(this@FinanceDevSafetyActivity)).requireDateOpen(row.invoiceDate)
                     localDatabase.drafts().replaceWithEvent(row, event)
                 }
                 try {

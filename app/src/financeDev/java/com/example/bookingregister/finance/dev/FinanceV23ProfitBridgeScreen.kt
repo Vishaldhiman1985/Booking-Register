@@ -47,7 +47,7 @@ internal class FinanceV23ProfitBridgeScreen(private val activity: AppCompatActiv
     /** Reads the V17 bill projection; does not issue invoices, payroll, inventory or payments. */
     private fun load(month: String): Snapshot {
         YearMonth.parse(month)
-        val context = activity.applicationContext
+        val context = FinanceStorage.context(activity)
         val (bills, revenues) = FinanceActivityStore(context).use { store ->
             // Only sync PO bills here: a full synchronize() without local drafts
             // could otherwise deactivate historical manual source rows.
@@ -185,8 +185,8 @@ internal class FinanceV23ProfitBridgeScreen(private val activity: AppCompatActiv
         root.addView(label("ALLOCATE SOURCES TO ROOMS / KITCHEN / SERVICES",14f))
         root.addView(label("Shared bills and stock consumption need explicit allocations. " +
             "Assignments are documented locally and do not post expenses.",11f,muted))
-        val store = FinanceV23CostCenterStore(activity.applicationContext)
-        val locked = FinancePeriodEntryLock(activity.applicationContext).isLocked(month)
+        val store = FinanceV23CostCenterStore(FinanceStorage.context(activity))
+        val locked = FinancePeriodEntryLock(FinanceStorage.context(activity)).isLocked(month)
         var currentDialog: AlertDialog? = null
         snapshot.sources.forEach { source ->
             val saved = store.get(month,source.key)

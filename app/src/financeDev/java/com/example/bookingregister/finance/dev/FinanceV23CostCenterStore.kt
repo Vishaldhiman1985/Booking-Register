@@ -8,8 +8,8 @@ import java.time.YearMonth
 
 /** User-reviewed local allocation evidence. Separate from posted bills, tax and inventory stores. */
 internal class FinanceV23CostCenterStore(context: Context) {
-    private val app = context.applicationContext
-    private val prefs = app.getSharedPreferences("finance_dev_v23_cost_centers_v1", Context.MODE_PRIVATE)
+    private val app = FinanceStorage.context(context)
+    private val prefs = FinanceStorage.prefs(app, "finance_dev_v23_cost_centers_v1", Context.MODE_PRIVATE)
     data class Stored(val month: String, val key: String, val amountPaise: Long,
                       val split: FinanceV23ProfitBridgePolicy.Split, val updatedAt: Long)
     private fun encode(row: Stored) = JSONObject().apply {

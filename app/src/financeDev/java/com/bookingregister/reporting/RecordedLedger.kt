@@ -15,6 +15,7 @@ data class RecordedPeriod(val start:LocalDate,val end:LocalDate,val amount:Long?
 data class RecordedType(val id:String,val label:String,val category:String)
 class RecordedLedger(bills:List<RecordedBill>, val asOf:LocalDate, val propertyNames:Map<String,String> = emptyMap()) {
     private val rows=bills.toList()
+    internal fun projectionRows()=rows.toList()
     init {
         require(rows.distinctBy{it.id}.size==rows.size) {"Duplicate payable ID"}
         require(rows.all{it.id.isNotBlank()&&it.paise>0})

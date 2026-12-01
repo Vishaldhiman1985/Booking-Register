@@ -7,7 +7,7 @@ import java.util.UUID
 
 /** One catalog for Create Order, Manage Items and Monthly Stock. Built-in lists are read-only defaults. */
 class HotelPurchaseCustomItemStore(private val context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_custom_purchase_items_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_custom_purchase_items_v1", Context.MODE_PRIVATE)
     private fun customRaw() = JSONArray(prefs.getString("items", "[]") ?: "[]")
     private fun overrides() = JSONObject(prefs.getString("overrides_v2", "{}") ?: "{}")
 
@@ -109,6 +109,13 @@ class HotelPurchaseCustomItemStore(private val context: Context) {
     }
 
     private fun hasHistory(id: String): Boolean {
+        val scope=FinanceStorage.property(context)
+        val contexts=if (scope==null) listOf(context) else
+            FinanceStorage.known(context,scope.hotelId).map { FinanceStorage.forProperty(context,it) }
+        return contexts.any { hasHistoryIn(it,id) }
+    }
+
+    private fun hasHistoryIn(context:Context,id:String):Boolean {
         // V15 direct receipts must protect historical item names and units too.
         if (FinanceExpenseStockLinkStore(context).hasDirectItemHistory(id)) return true
         if (HotelPurchaseOrderStore(context).all().any { order -> order.lines.any { it.itemId == id } }) return true
@@ -117,7 +124,7 @@ class HotelPurchaseCustomItemStore(private val context: Context) {
                 (month.opening + month.purchased + month.closing).any { it.itemId == id }
             }) return true
         // Opening stock may exist before any approved month.
-        val raw = context.getSharedPreferences("finance_dev_monthly_stock_v1", Context.MODE_PRIVATE)
+        val raw = FinanceStorage.prefs(context, "finance_dev_monthly_stock_v1", Context.MODE_PRIVATE)
             .getString("initialOpenings", "{}") ?: "{}"
         if (raw.contains("\"itemId\":\"$id\"")) return true
         return false

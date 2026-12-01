@@ -8,7 +8,7 @@ import java.time.YearMonth
 
 /** Separate Finance DEV-only COST EVIDENCE; never changes quantities, PO, invoices, payables or payroll. */
 internal class FinanceV22StockValuationStore(private val context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val prefs = FinanceStorage.prefs(FinanceStorage.context(context), 
         "finance_dev_v22_stock_cost_evidence_v1", Context.MODE_PRIVATE
     )
     data class Stored(val month: String, val itemId: String, val fingerprint: String,

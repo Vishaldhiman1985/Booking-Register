@@ -8,7 +8,7 @@ import java.time.YearMonth
 
 /** Finance DEV local human review receipts. Preferences are NOT tamper-proof or externally signed. */
 internal class FinanceV24AuditReviewStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val prefs = FinanceStorage.prefs(FinanceStorage.context(context), 
         "finance_dev_v24_audit_review_history_v1", Context.MODE_PRIVATE
     )
     data class Review(val month: String, val fingerprint: String, val reviewer: String,

@@ -102,7 +102,7 @@ internal object FinanceExpenseStockPolicy {
 
 /** Single-device Finance DEV stock linkage. No destructive migrations of any older store. */
 internal class FinanceExpenseStockLinkStore(private val context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_expense_stock_links_v15", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_expense_stock_links_v15", Context.MODE_PRIVATE)
     private val settings = FinanceGlobalCatalogSettings(context)
 
     private fun encode(link: FinanceExpenseStockLink) = JSONObject().apply {

@@ -133,7 +133,7 @@ object HotelMonthlyStockPolicy {
 
 /** Uses a new, Finance DEV-only preferences file. Existing PO and receipt stores are untouched. */
 class HotelMonthlyStockStore(private val context: Context) {
-    private val prefs = context.getSharedPreferences("finance_dev_monthly_stock_v1", Context.MODE_PRIVATE)
+    private val prefs = FinanceStorage.prefs(context, "finance_dev_monthly_stock_v1", Context.MODE_PRIVATE)
     private val receipts = HotelPurchaseGoodsReceiptStore(context)
     private val directReceipts = FinanceExpenseStockLinkStore(context)
 
