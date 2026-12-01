@@ -337,7 +337,8 @@ internal class FinanceExpenseStockScreen(private val activity: Activity) {
 
         val matchingOrders = HotelPurchaseOrderStore(activity).all().filter { order ->
             val delivery = closures.get(order.id)
-            order.vendorId == draft.vendorCode && order.status == "PLACED" &&
+            FinanceExpensePropertyIndex.canLink(draft, order) &&
+                order.vendorId == draft.vendorCode && order.status == "PLACED" &&
                 delivery.closed && delivery.finalAmount?.let { amount ->
                     runCatching { FinanceExpenseStockPolicy.poAmountInPaise(amount) }.getOrNull() == draft.amountPaise
                 } == true &&

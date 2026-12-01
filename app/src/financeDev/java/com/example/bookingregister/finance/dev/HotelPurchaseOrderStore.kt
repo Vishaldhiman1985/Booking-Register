@@ -24,6 +24,7 @@ class HotelPurchaseOrderStore(context: Context) {
                 vendorName = obj.getString("vendorName"),
                 createdAtMillis = obj.getLong("createdAtMillis"),
                 status = obj.optString("status", "DRAFT"),
+                propertyId = obj.optString("propertyId").takeIf { it.isNotBlank() && it != "null" },
                 lines = (0 until linesArray.length()).map { i ->
                     val line = linesArray.getJSONObject(i)
                     HotelPurchaseOrderLine(
@@ -85,6 +86,7 @@ class HotelPurchaseOrderStore(context: Context) {
                 put("vendorName", entry.vendorName)
                 put("createdAtMillis", entry.createdAtMillis)
                 put("status", entry.status)
+                entry.propertyId?.let { put("propertyId", it) }
                 put("lines", lines)
             })
         }

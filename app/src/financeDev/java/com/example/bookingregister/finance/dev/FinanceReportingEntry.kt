@@ -74,7 +74,8 @@ internal object FinanceReportingEntry {
         if(!file.isFile)return null to "No Finance DEV payable register has been created yet."
         return try {
             // Existing DEV draft list; match stable IDs and the immutable catalog, never a bill title.
-            val manual=drafts.filter{it.propertyId==FinanceDemoDraftPolicy.PROPERTY}.associateBy{"manual:"+it.draftId}
+            val manual=drafts.associateBy{"manual:"+it.draftId}
+            val attributed=FinanceExpensePropertyIndex.build(drafts,HotelPurchaseOrderStore(activity).all())
             val catalog=FinanceExpenseCatalogLoader.load(activity)
             val categoriesByCode=catalog.categories.associateBy{it.code}
             val fixed=fixedClassifications(activity)
@@ -116,7 +117,7 @@ internal object FinanceReportingEntry {
                                 else null
                             val type=match?.second?.name?:if(useSaved)saved?.type?.takeIf{it.isNotBlank()} else null
                             add(RecordedBill(id,LocalDate.parse(c.getString(3)),YearMonth.parse(c.getString(4)),c.getLong(5),
-                                src,c.getString(2),match?.second?.code?:code,type,category,if(c.isNull(6))null else c.getString(6)))
+                                src,c.getString(2),match?.second?.code?:code,type,category,if(c.isNull(6))attributed[id] else c.getString(6)))
                         }
                     }
                 }

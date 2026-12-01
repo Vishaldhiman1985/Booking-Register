@@ -104,6 +104,9 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
         content.addView(text(title, 23f, true))
         content.addView(gap(3))
         content.addView(text("${order.vendorName}   ·   ${orderStore.displayNumber(order.id)}", 13f, false, soft))
+        (activity as? FinanceDevSafetyActivity)?.takeIf { it.embeddedFinance }?.let {
+            content.addView(text(FinanceExpensePropertyIndex.label(order.propertyId, it.financePropertyNames()), 13f, true))
+        }
         content.addView(text(SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(order.createdAtMillis)), 12f, false, soft))
         content.addView(gap(14))
         content.addView(text(if (first) "Ordered items" else "Ordered items · remaining quantities", 16f, true))
@@ -472,6 +475,9 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
         }
         val body = col().apply { setPadding(dp(18), dp(12), dp(18), dp(12)) }
         body.addView(text(order.vendorName, 16f, true))
+        (activity as? FinanceDevSafetyActivity)?.takeIf { it.embeddedFinance }?.let {
+            body.addView(text(FinanceExpensePropertyIndex.label(order.propertyId, it.financePropertyNames()), 13f, true))
+        }
         body.addView(gap(6))
         val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(pending.closedAtMillis))
         body.addView(text("Goods reconciled on $date. Physical receipt dates stay unchanged.", 12f, false, soft))
@@ -531,6 +537,9 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
         val missing = HotelPurchaseGoodsReceiptPolicy.remaining(order, history)
         val content = col().apply { setPadding(dp(16), dp(14), dp(16), dp(20)) }
         content.addView(text("${order.vendorName}  ·  ${orderStore.displayNumber(order.id)}", 17f, true))
+        (activity as? FinanceDevSafetyActivity)?.takeIf { it.embeddedFinance }?.let {
+            content.addView(text(FinanceExpensePropertyIndex.label(order.propertyId, it.financePropertyNames()), 13f, true))
+        }
         content.addView(gap(5))
         content.addView(text("Delivered: ${history.size} deliveries · ${record.unavailable.count { it.value > 0.000001 }} unavailable item(s)", 12f, false, soft))
         content.addView(gap(13))

@@ -133,6 +133,15 @@ abstract class FinanceDemoDraftDao {
         ORDER BY invoiceDate DESC, draftId DESC""")
     abstract suspend fun allActive(tenantId: String, propertyId: String, activeStatus: String): List<FinanceDemoDraftBill>
 
+    /** Include all owner-scoped sources for synchronization, regardless of the visible filter. */
+    @Query("""SELECT * FROM finance_demo_draft_bills
+        WHERE tenantId=:tenantId AND status=:status AND
+        ((environment='FINANCE_DEV' AND hotelId='DEMO_HOTEL_ONLY' AND propertyId='DEMO_PROPERTY_ONLY')
+        OR (environment='FINANCE_STAGING' AND hotelId=:hotelId))
+        ORDER BY invoiceDate DESC, draftId DESC""")
+    abstract suspend fun allForOwner(tenantId: String, hotelId: String, status: String): List<FinanceDemoDraftBill>
+
+
     @Query(
         """SELECT * FROM finance_demo_draft_bills
            WHERE tenantId = :tenantId AND propertyId = :propertyId AND status = :activeStatus

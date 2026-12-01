@@ -38,6 +38,20 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     private var selectedCategoryId: String? = null
     private var query = ""
     private var editingOrder: HotelPurchaseOrder? = null
+    private var entryPropertyId: String? = null
+    private val financeActivity get() = activity as? FinanceDevSafetyActivity
+    private val embedded get() = financeActivity?.embeddedFinance == true
+    private fun propertyName(id: String?) = FinanceExpensePropertyIndex.label(id, financeActivity?.financePropertyNames().orEmpty())
+    private fun visibleOrders(): List<HotelPurchaseOrder> {
+        val property = financeActivity?.financePropertyFilter
+        return orders.all().filter { property == null || it.propertyId == property }
+    }
+    private fun chooseProperty(onChosen: (String?) -> Unit) {
+        val finance = financeActivity
+        if (finance == null || !embedded) onChosen(null)
+        else finance.chooseFinanceEntryProperty { property -> onChosen(property?.id) }
+    }
+
 
     private fun dp(n: Int) = (activity.resources.displayMetrics.density * n + 0.5f).toInt()
     private val green = FinanceUi.green
@@ -113,6 +127,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             })
             addView(text(order.vendorName, 15f, true))
             addView(text("$day · ${order.lines.size} items", 12f).apply { setTextColor(FinanceUi.muted) })
+            if (embedded) addView(text(propertyName(order.propertyId), 12f, true).apply { setTextColor(green) })
             addView(space(8))
             addView(text(status, 12f, true).apply {
                 setTextColor(accent)
@@ -150,15 +165,15 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     }
 
     private fun homeBuckets(): HomeBuckets {
-        val drafts = orders.all().filter(::isDraft)
-        val placed = orders.all().filter { it.status == "PLACED" && !isDelivered(it) && !isPendingInvoice(it) }
+        val drafts = visibleOrders().filter(::isDraft)
+        val placed = visibleOrders().filter { it.status == "PLACED" && !isDelivered(it) && !isPendingInvoice(it) }
         val shortages = placed.filter { order ->
             val history = receipts.forOrder(order.id)
             history.isNotEmpty() || closures.get(order.id).updates.isNotEmpty()
         }
         val awaitingDelivery = placed.filter { it !in shortages }
-        val pendingInvoice = orders.all().filter(::isPendingInvoice)
-        val delivered = orders.all().filter(::isDelivered)
+        val pendingInvoice = visibleOrders().filter(::isPendingInvoice)
+        val delivered = visibleOrders().filter(::isDelivered)
         return HomeBuckets(drafts, awaitingDelivery, shortages, pendingInvoice, delivered)
     }
 
@@ -276,18 +291,21 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             if (available.isEmpty()) {
                 Toast.makeText(activity, "Select a vendor configured in Finance Settings > Masters > Vendor Master", Toast.LENGTH_LONG).show()
             } else {
-                selectedQuantities.clear()
-                selectedUnits.clear()
-                selectedVendorId = available.first().id
-                selectedCategoryId = null
-                editingOrder = null
-                query = ""
-                page = "CREATE"
-                renderPage()
+                chooseProperty { property ->
+                    entryPropertyId = property
+                    selectedQuantities.clear()
+                    selectedUnits.clear()
+                    selectedVendorId = available.first().id
+                    selectedCategoryId = null
+                    editingOrder = null
+                    query = ""
+                    page = "CREATE"
+                    renderPage()
+                }
             }
         })
         root.addView(space(8))
-        root.addView(FinanceUi.action(activity, "▦  Monthly Stock") {
+        root.addView(FinanceUi.action(activity, if (embedded && financeActivity?.financePropertyFilter != null) "▦  Monthly Stock · All Properties" else "▦  Monthly Stock") {
             HotelMonthlyStockLedgerScreen(activity).show()
         })
         root.addView(space(20))
@@ -367,17 +385,22 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     }
 
     private fun drawDrafts(root: LinearLayout) {
-        val drafts = orders.all().filter(::isDraft)
+        val drafts = visibleOrders().filter(::isDraft)
         if (drafts.isEmpty()) emptyQueue(root, "No saved drafts.")
         drafts.forEach { order ->
             root.addView(orderCard(order,"Continue draft",FinanceUi.muted,FinanceUi.surface) {
-                editingOrder = order
-                selectedVendorId = order.vendorId
-                selectedQuantities.clear()
-                selectedUnits.clear()
-                order.lines.forEach { selectedQuantities[it.itemId] = it.quantity; selectedUnits[it.itemId] = it.unit }
-                page = "REVIEW"
-                renderPage()
+                fun openDraft(property: String?) {
+                    entryPropertyId = property
+                    editingOrder = order
+                    selectedVendorId = order.vendorId
+                    selectedQuantities.clear()
+                    selectedUnits.clear()
+                    order.lines.forEach { selectedQuantities[it.itemId] = it.quantity; selectedUnits[it.itemId] = it.unit }
+                    page = "REVIEW"
+                    renderPage()
+                }
+                if (embedded && order.propertyId == null) chooseProperty(::openDraft)
+                else openDraft(order.propertyId)
             })
             root.addView(space(8))
         }
@@ -408,6 +431,9 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         selectorRow.addView(spinner, LinearLayout.LayoutParams(0, dp(45), 1f))
 
         root.addView(selectorRow)
+        if (embedded) root.addView(text(propertyName(entryPropertyId), 13f, true).apply {
+            setTextColor(green); setPadding(dp(12), dp(2), dp(12), dp(5))
+        })
         // Unified item picker: exactly the same category rail, item search, +/- quantities,
         // and fixed review footer as direct received-stock entry.
         pendingFields.clear()
@@ -455,6 +481,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     private fun formatQty(n: Double): String = if (n % 1.0 == 0.0) n.toLong().toString() else n.toString()
     private fun drawReview(root: LinearLayout) {
         root.addView(FinanceUi.card(activity).apply {
+            if (embedded) addView(text("Property · " + propertyName(entryPropertyId), 13f, true).apply { setTextColor(green) })
             addView(text("Supplier",12f).apply { setTextColor(FinanceUi.muted) })
             addView(text(chosenVendor()?.name ?: editingOrder?.vendorName.orEmpty(), 17f, true))
             editingOrder?.let { addView(text(orders.displayNumber(it.id),13f,true).apply { setTextColor(green) }) }
@@ -522,10 +549,11 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
                 Toast.makeText(activity, "Placed orders cannot be edited. Use receiving to record deliveries.", Toast.LENGTH_LONG).show()
                 return
             }
+            if (embedded) financeActivity!!.requireCurrentPropertyId(requireNotNull(entryPropertyId) { "Select the order property" })
             val order = HotelPurchaseOrder(
                 id = existing?.id ?: UUID.randomUUID().toString(), vendorId = vendor.id,
                 vendorName = vendor.name, createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis(),
-                lines = lines, status = status
+                lines = lines, status = status, propertyId = entryPropertyId
             )
             orders.save(order)
             editingOrder = null
@@ -539,6 +567,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         val message = buildString {
             appendLine("PURCHASE ORDER")
             appendLine("Vendor: ${order.vendorName}")
+            if (order.propertyId != null) appendLine("Property: ${propertyName(order.propertyId)}")
             appendLine("Order No: ${orders.displayNumber(order.id)}")
             appendLine()
             order.lines.forEachIndexed { index, line -> appendLine("${index + 1}. ${line.itemName} - ${formatQty(line.quantity)} ${line.unit}") }
@@ -549,7 +578,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         activity.startActivity(Intent.createChooser(intent, "Share purchase order"))
     }
     private fun drawArchive(root: LinearLayout) {
-        val archived = orders.all().filter(::isArchived)
+        val archived = visibleOrders().filter(::isArchived)
         if (archived.isEmpty()) root.addView(text("No completed orders yet"))
         val invoiceStore = HotelPurchaseInvoiceStore(activity)
         archived.groupBy { it.vendorId }.forEach { (_, vendorOrders) ->

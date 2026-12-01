@@ -170,6 +170,32 @@ class FinanceDemoDraftDatabaseTest {
         }
     }
 
+    @Test
+    fun existingSchemaReadsAllPropertiesForOneOwnerAfterReopen() = runBlocking {
+        val name = databaseName("owner-properties")
+        val context = instrumentation.targetContext
+        context.deleteDatabase(name)
+        val input = FinanceDemoDraftPolicy.DraftInput("demo-laundry", "Laundry", "2026-12-01", 10000L,
+            FinanceDemoDraftPolicy.PaymentStatus.NOT_PAID, 0L)
+        val a = FinanceDemoDraftPolicy.create(input, "owner-a", 1000L, FinanceEntryProperty("owner","A","Property A"))
+        val b = FinanceDemoDraftPolicy.create(input, "owner-b", 1000L, FinanceEntryProperty("owner","B","Property B"))
+        val outsider = FinanceDemoDraftPolicy.create(input, "other", 1000L, FinanceEntryProperty("other-owner","C","Property C"))
+        val legacy = FinanceDemoDraftPolicy.create(input, "legacy", 1000L)
+        try {
+            open(name).use { db ->
+                listOf(a,b,outsider,legacy).forEach { db.drafts().createWithEvent(it, FinanceDemoDraftPolicy.createdEvent(it)) }
+            }
+            open(name).use { db ->
+                val dao = db.drafts()
+                val actual = dao.allForOwner(FinanceDemoDraftPolicy.TENANT,"owner",FinanceDemoDraftPolicy.STATUS_ACTIVE)
+                assertEquals(setOf(a.draftId,b.draftId,legacy.draftId), actual.map { it.draftId }.toSet())
+                assertEquals(setOf("A","B"),actual.mapNotNull(FinanceExpensePropertyIndex::draftProperty).toSet())
+                assertEquals(listOf(legacy.draftId),dao.allActive(FinanceDemoDraftPolicy.TENANT,
+                    FinanceDemoDraftPolicy.PROPERTY,FinanceDemoDraftPolicy.STATUS_ACTIVE).map { it.draftId })
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     private fun open(name: String): FinanceDemoDraftDatabase =
         Room.databaseBuilder(
             instrumentation.targetContext,

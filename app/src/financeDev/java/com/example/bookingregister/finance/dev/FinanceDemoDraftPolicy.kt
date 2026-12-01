@@ -8,6 +8,7 @@ import java.time.YearMonth
 /** Explicitly fictional data rules; this offline preview must never ingest real hotel data. */
 internal object FinanceDemoDraftPolicy {
     const val ENVIRONMENT = "FINANCE_DEV"
+    const val EMBEDDED_ENVIRONMENT = "FINANCE_STAGING"
     const val TENANT = "DEMO_TENANT_ONLY"
     const val HOTEL = "DEMO_HOTEL_ONLY"
     const val PROPERTY = "DEMO_PROPERTY_ONLY"
@@ -73,15 +74,15 @@ internal object FinanceDemoDraftPolicy {
     fun parseMoney(text: String): Long =
         Money.parseMajorUnits(CurrencyCode.INR, text.trim()).minorUnits
 
-    fun create(input: DraftInput, id: String, nowMillis: Long): FinanceDemoDraftBill {
+    fun create(input: DraftInput, id: String, nowMillis: Long, property: FinanceEntryProperty? = null): FinanceDemoDraftBill {
         require(id.isNotBlank() && nowMillis > 0L) { "Missing draft identity or timestamp" }
         val date = parseDate(input.invoiceDate)
         return FinanceDemoDraftBill(
             draftId = id,
-            environment = ENVIRONMENT,
+            environment = if (property == null) ENVIRONMENT else EMBEDDED_ENVIRONMENT,
             tenantId = TENANT,
-            hotelId = HOTEL,
-            propertyId = PROPERTY,
+            hotelId = property?.hotelId ?: HOTEL,
+            propertyId = property?.id ?: PROPERTY,
             vendorCode = input.vendorCode,
             category = input.category,
             invoiceDate = date.toString(),
@@ -172,7 +173,7 @@ internal object FinanceDemoDraftPolicy {
             eventId = "created-" + row.draftId,
             draftId = row.draftId,
             eventType = EVENT_CREATED,
-            reason = "Created fictional offline draft",
+            reason = if (row.environment == EMBEDDED_ENVIRONMENT) "Created local property expense" else "Created fictional offline draft",
             occurredAtMillis = row.createdAtMillis,
             resultingRevision = row.revision
         )
@@ -184,10 +185,11 @@ internal object FinanceDemoDraftPolicy {
         changeEvent(row, EVENT_DISCARDED, reason)
 
     fun validate(row: FinanceDemoDraftBill) {
-        require(
-            row.environment == ENVIRONMENT && row.tenantId == TENANT &&
-                row.hotelId == HOTEL && row.propertyId == PROPERTY
-        ) { "Not a synthetic Finance DEV record" }
+        val legacy = row.environment == ENVIRONMENT && row.hotelId == HOTEL && row.propertyId == PROPERTY
+        val embedded = row.environment == EMBEDDED_ENVIRONMENT &&
+            row.hotelId.isNotBlank() && row.hotelId != HOTEL &&
+            row.propertyId.isNotBlank() && row.propertyId != PROPERTY
+        require(row.tenantId == TENANT && (legacy || embedded)) { "Not a valid local Finance record" }
         require(row.currencyCode == CurrencyCode.INR.name) { "Unknown draft currency" }
         require(row.department == "Unassigned" || row.department in FinanceGlobalCatalogDefaults.departments) {
             "Unknown expense department"

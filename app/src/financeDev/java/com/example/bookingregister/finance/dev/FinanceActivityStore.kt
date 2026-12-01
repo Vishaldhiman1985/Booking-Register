@@ -266,6 +266,12 @@ internal class FinanceActivityStore(context: Context) : SQLiteOpenHelper(context
         c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getString(8),
         c.getLong(9),c.getLong(10),c.getLong(11),c.getInt(12)==1) }
     fun bill(id:String):Bill?=bills().firstOrNull { it.id==id }
+    /** Read only the newer invoice workflow's explicit assignments; retain its edit guards. */
+    fun explicitBillProperties():Map<String,String> = select(readableDatabase,
+        "SELECT id,property_id FROM finance_bills WHERE active=1 AND property_id IS NOT NULL") {
+        it.getString(0) to it.getString(1)
+    }.toMap()
+
     fun legacyBillEditable(id:String):Boolean = !FinanceDatabaseCompatibility.protectedBill(readableDatabase,id)
     fun legacyPaymentEditable(id:String):Boolean = !FinanceDatabaseCompatibility.protectedPayment(readableDatabase,id)
     /** Read-only historical advance projection over existing cash and allocation rows.

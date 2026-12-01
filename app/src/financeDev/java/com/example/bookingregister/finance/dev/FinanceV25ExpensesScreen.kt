@@ -29,7 +29,10 @@ internal class FinanceV25ExpensesScreen(
     private val onPendingStock: () -> Unit,
     private val onManualActions: (FinanceDemoDraftBill) -> Unit,
     private val onOpenVendorProfile: (String) -> Unit,
-    private val onLongPressExpense: (String) -> Unit
+    private val onLongPressExpense: (String) -> Unit,
+    private val propertyFilter: String? = null,
+    private val propertyNames: Map<String, String> = emptyMap(),
+    private val showProperties: Boolean = false
 ) {
     private val orderLabels = HotelPurchaseOrderLabels(activity)
     private val green = FinanceUi.green
@@ -151,7 +154,8 @@ internal class FinanceV25ExpensesScreen(
         val bills: List<FinanceActivityStore.Bill>, val events: List<FinanceActivityStore.Event>,
         val tax: List<FinanceLeaseTaxStore.TaxBill>, val availableVendor: Long,
         val availableStaff: Long, val vendorAdvances: List<FinanceActivityStore.Payment>,
-        val staffAdvances: List<FinanceActivityStore.Payment>, val pendingStock: Int
+        val staffAdvances: List<FinanceActivityStore.Payment>, val pendingStock: Int,
+        val billProperties: Map<String, String>
     )
     private fun snapshot(drafts: List<FinanceDemoDraftBill>, advanceAsOf: LocalDate): Snapshot = FinanceActivityStore(activity).use { ledger ->
         // Retain the original V17 idempotent synchronization, not a second accounting ledger.
@@ -188,9 +192,23 @@ internal class FinanceV25ExpensesScreen(
                 lease.bills()
             }
         }
-        Snapshot(bills, events, tax, total(vendors.map { it.available }),
-            total(staff.map { it.available }), vendors, staff,
-            FinanceExpenseStockLinkStore(activity).all().count { it.state == FinanceExpenseStockPolicy.PENDING })
+        val billProperties = if (showProperties) FinanceExpensePropertyIndex.build(
+            drafts, HotelPurchaseOrderStore(activity).all(), ledger.explicitBillProperties()
+        ) else emptyMap()
+        val pending = FinanceExpenseStockLinkStore(activity).all().count {
+            it.state == FinanceExpenseStockPolicy.PENDING &&
+                (propertyFilter == null || billProperties["manual:${it.draftId}"] == propertyFilter)
+        }
+        if (propertyFilter == null) Snapshot(bills, events, tax, total(vendors.map { it.available }),
+            total(staff.map { it.available }), vendors, staff, pending, billProperties)
+        else {
+            val assigned = bills.filter { billProperties[it.id] == propertyFilter }
+            val ids = assigned.map { it.id }.toSet()
+            // Cash payments can settle invoices across properties. Show the attributed bills and
+            // their existing settlement balances, not whole vendor cash movements or advances.
+            Snapshot(assigned, allEvents.filter { it.type == "BILL" && it.billId in ids },
+                emptyList(), 0L, 0L, emptyList(), emptyList(), pending, billProperties)
+        }
     }
 
     fun render(parent: LinearLayout, drafts: List<FinanceDemoDraftBill>, statusFilter: String) {
@@ -368,11 +386,20 @@ internal class FinanceV25ExpensesScreen(
         stats.addView(stat("Settled", settled, green, "✓", false) {}, LinearLayout.LayoutParams(0, -2, 1f))
         stats.addView(separator().apply { layoutParams = LinearLayout.LayoutParams(dp(1), dp(64)) })
         stats.addView(stat("Dues", due, red, "!", true) {
-            (activity as? FinanceDevSafetyActivity)?.openV25Payments()
+            if (propertyFilter != null) duesDetail(p, payeeBills, taxBills, vendorDue, payrollDue, taxDue)
+            else (activity as? FinanceDevSafetyActivity)?.openV25Payments()
                 ?: duesDetail(p, payeeBills, taxBills, vendorDue, payrollDue, taxDue)
         }, LinearLayout.LayoutParams(0, -2, 1.1f))
         card.addView(stats)
         card.addView(gap(12))
+        if (propertyFilter != null) {
+            card.addView(text("Assigned bills only · Unassigned costs, advances and taxes in All Properties", 11f, muted))
+            card.addView(gap(8))
+            card.addView(button("Pending Quantities · ${data.pendingStock}") { onPendingStock() })
+            parent.addView(card)
+            parent.addView(gap(21))
+            return
+        }
         card.addView(text("${rupees(vendorDue)} vendor  +  ${rupees(payrollDue)} salary  +  ${rupees(taxDue)} rent GST / RCM",
             11f, muted).apply { gravity = Gravity.CENTER; maxLines = 3 })
         card.addView(gap(14))
@@ -551,7 +578,7 @@ internal class FinanceV25ExpensesScreen(
         statusFilter: String, refresh: () -> Unit
     ) {
         val heading = row()
-        heading.addView(text("◷  Recent Activity", 19f, ink, true), LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(text(if (propertyFilter == null) "◷  Recent Activity" else "Expense bills", 19f, ink, true), LinearLayout.LayoutParams(0, -2, 1f))
         heading.addView(text(if (showAllActivity) "Show less  ›" else "View All  ›", 12f, green, true).apply {
             setPadding(dp(4), dp(8), dp(3), dp(8))
             setOnClickListener { showAllActivity = !showAllActivity; refresh() }
@@ -559,7 +586,7 @@ internal class FinanceV25ExpensesScreen(
         parent.addView(heading)
         parent.addView(gap(10))
         val filters = row()
-        val labels = listOf("All", "Bills", "Payments", "Advances", "Revenue")
+        val labels = if (propertyFilter == null) listOf("All", "Bills", "Payments", "Advances", "Revenue") else listOf("Bills")
         for ((index, label) in labels.withIndex()) {
             if (index > 0) filters.addView(View(activity), LinearLayout.LayoutParams(dp(6), 1))
             filters.addView(button(label, activityFilter == label) {
@@ -567,14 +594,14 @@ internal class FinanceV25ExpensesScreen(
             }.apply { setPadding(dp(13), dp(9), dp(13), dp(9)); isSingleLine = true },
                 LinearLayout.LayoutParams(-2, dp(40)))
         }
-        parent.addView(HorizontalScrollView(activity).apply {
+        if (propertyFilter == null) parent.addView(HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
             addView(filters)
         })
         parent.addView(gap(12))
         val bills = data.bills.associateBy { it.id }
         val events = data.events.filter(p::hasEvent).filter { e ->
-            val typeShown = when (activityFilter) {
+            val typeShown = when (if (propertyFilter == null) activityFilter else "Bills") {
                 "Bills" -> e.type == "BILL"
                 "Payments" -> e.type in listOf("PAYMENT", "ADJUSTMENT", "REVERSAL")
                 "Advances" -> e.type in listOf("ADVANCE", "ADJUSTMENT", "REVERSAL")
@@ -650,6 +677,10 @@ internal class FinanceV25ExpensesScreen(
                     val title = orderLabels.title(e.title, e.billId).removePrefix("Payment · ").removePrefix("Bill · ")
                     addView(text(title, 13f, ink, true).apply { maxLines = 2 })
                     addView(text("${e.vendor} · ${e.date}", 10f, muted).apply { maxLines = 2 })
+                    if (showProperties && e.type == "BILL") {
+                        addView(text(FinanceExpensePropertyIndex.label(e.billId?.let(data.billProperties::get), propertyNames),
+                            11f, green, true).apply { maxLines = 2 })
+                    }
                     addView(gap(4))
                     addView(text(badge, 10f, if (badge.startsWith("Paid") || badge == "Payment") green
                         else if (badge.startsWith("Unpaid")) red else tint, true))

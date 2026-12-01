@@ -97,6 +97,8 @@ internal class FinanceSimpleExpenseForm(
     fun show(
         existing: FinanceDemoDraftBill?,
         initialSelection: Pair<SmartExpenseCategory, SmartExpenseType>?,
+        entryProperty: FinanceEntryProperty? = null,
+        propertyLabel: String? = null,
         onSave: (FinanceDemoDraftPolicy.DraftInput, String) -> Unit
     ) {
         val previousType = initialSelection ?: existing?.expenseTypeCode?.let(catalog::findType)
@@ -104,7 +106,7 @@ internal class FinanceSimpleExpenseForm(
             warn("Manage staff expenses in Manpower. Existing records are preserved.")
             return
         }
-        val propertyId = existing?.propertyId ?: FinanceDemoDraftPolicy.PROPERTY
+        val propertyId = existing?.propertyId ?: entryProperty?.id ?: FinanceDemoDraftPolicy.PROPERTY
         val vendorCategoryPrefs = FinanceVendorExpenseCategories(activity, propertyId)
         val parsedNotes = FinanceGstBillNote.read(existing?.notes.orEmpty())
         val legacyVendor = existing?.vendorCode?.takeIf { code ->
@@ -249,6 +251,7 @@ internal class FinanceSimpleExpenseForm(
         }
 
         // Everyday entry is intentionally short and in a fixed order.
+        propertyLabel?.let { field(form, "PROPERTY", text(it, 16f, true, accent)) }
         field(form, "1 · SUPPLIER / PURCHASE *", vendor)
         field(form, "2 · EXPENSE CATEGORY *", categoryPicker)
         field(form, "3 · EXPENSE TYPE *", typePicker)

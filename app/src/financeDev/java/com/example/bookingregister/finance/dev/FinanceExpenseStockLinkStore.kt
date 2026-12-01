@@ -206,6 +206,7 @@ internal class FinanceExpenseStockLinkStore(private val context: Context) {
 
     /** PO receipt quantities already appear in stock. Linking never writes another goods receipt. */
     fun attachVerifiedOrder(draft: FinanceDemoDraftBill, order: HotelPurchaseOrder) {
+        require(FinanceExpensePropertyIndex.canLink(draft, order)) { "Expense and Purchase Order must belong to the same property" }
         require(FinanceActivityStore(context).use { it.bill(FinancePoAutoBillPolicy.billId(order.id)) } == null) {
             "This Purchase Order is already in Expenses and Vendor Ledger. Do not add it again."
         }
@@ -238,6 +239,7 @@ internal class FinanceExpenseStockLinkStore(private val context: Context) {
      * not certify the supplier invoice or create a second receipt/payment.
      */
     fun attachDeliveredOrderByManualMatch(draft: FinanceDemoDraftBill, order: HotelPurchaseOrder) {
+        require(FinanceExpensePropertyIndex.canLink(draft, order)) { "Expense and Purchase Order must belong to the same property" }
         require(FinanceActivityStore(context).use { it.bill(FinancePoAutoBillPolicy.billId(order.id)) } == null) {
             "This Purchase Order is already in Expenses and Vendor Ledger. Do not add it again."
         }

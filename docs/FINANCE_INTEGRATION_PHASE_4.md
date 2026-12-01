@@ -1,0 +1,12 @@
+# Finance integration 4 — Property selection for expenses and purchasing
+
+Base: integration 3 (ad982475ca38fc737290da54090f0957fd6ef207).
+
+- The staging Finance owner session reads active properties from the existing Booking Register managed-property DAO using the verified account hotel ID. No duplicate property master or additional login.
+- Expenses and Purchasing have a property selector. All Properties is consolidated viewing, not a write destination. A new direct expense/order must be assigned to an actual property, chosen before entry and visible on the entry/review screen.
+- Direct expenses retain property and hotel identity using their existing Room columns; the embedded record marker is distinct from standalone demo records. All active sources for the owner are loaded for synchronization, regardless of the screen filter.
+- Purchase drafts/orders retain property identity as optional backward-readable JSON metadata; existing, placed unassigned orders are never silently reassigned. PO invoices inherit the same property's source identity. Manual invoice/PO matching rejects a different assigned property.
+- Expense list filtering and Finance reporting use the same stable source-to-property projection. The existing explicit V3 invoice assignment takes precedence. No amount or payment is duplicated, no protected V3 invoice/payment mutation guard is weakened, and no database schema is changed.
+- All Properties retains every legacy bill. The selected-property expense view shows assigned invoices and their actual current settlement balances. Unallocated advances, rent tax and whole cash movements that may span properties remain in the consolidated view. Vendors and the underlying payment/stock workflows remain global; stock is not newly property-partitioned. Historical bills, payroll and recurring contracts lacking explicit attribution remain unassigned, not assumed to belong to the selected property.
+- Existing production application, sync, permissions and financial posting logic are unchanged. This is still staging-local Finance; no cloud sync or production publication. Standalone Finance stays in its isolated demo scope. Do not downgrade to integration 3 after creating property-scoped expenses; its legacy draft reader cannot read the new scope. Preserve backups without clearing data.
+- Test: two properties with one legacy bill and one PO invoice, reconciliation to consolidated total, property identity unchanged by edits, rejection of cross-property links, explicit newer-workflow attribution precedence.

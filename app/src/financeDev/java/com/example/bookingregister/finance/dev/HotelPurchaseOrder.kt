@@ -13,7 +13,8 @@ data class HotelPurchaseOrder(
     val vendorName: String,
     val createdAtMillis: Long,
     val lines: List<HotelPurchaseOrderLine>,
-    val status: String = "DRAFT"
+    val status: String = "DRAFT",
+    val propertyId: String? = null
 )
 
 object HotelPurchaseOrderPolicy {
@@ -24,10 +25,12 @@ object HotelPurchaseOrderPolicy {
         if (previous == null) return
         require(previous.id == next.id) { "Purchase order ID cannot change" }
         require(previous.status == "DRAFT") { "Placed orders cannot be edited" }
+        require(previous.propertyId == null || previous.propertyId == next.propertyId) { "Purchase order property cannot change" }
         require(next.createdAtMillis == previous.createdAtMillis) { "Creation date cannot change" }
     }
 
     fun validate(order: HotelPurchaseOrder) {
+        require(order.propertyId == null || (order.propertyId.isNotBlank() && order.propertyId != FinanceDemoDraftPolicy.PROPERTY)) { "Invalid purchase property" }
         require(order.id.isNotBlank()) {
             "Purchase order ID is required"
         }
