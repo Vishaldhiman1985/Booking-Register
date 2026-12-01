@@ -18,7 +18,7 @@ import java.util.Locale
 
 /** Approved reporting design. Immutable inputs only; never calls a finance write or sync. */
 class ReportingScreen(private val activity:Activity,private val snapshot:Snapshot){
-    data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.",val recorded:RecordedLedger?=null)
+    data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.",val recorded:RecordedLedger?=null,val pms:PmsReportSource?=null)
     private val engine=ReportEngine(snapshot.days.toList(),snapshot.expenses.toList())
     private val control=CostControl(snapshot.days.toList(),snapshot.expenses.toList())
     private val forest=FinanceUi.green;private val green=FinanceUi.green;private val red=FinanceUi.red
@@ -385,6 +385,10 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         })
         val ledger=snapshot.recorded
         if(ledger==null||!ledger.hasRows){add(body,label("No recorded bills available.",15f,true,muted));return}
+        val propertyOptions=snapshot.pms?.propertyNames ?: ledger.propertyNames
+        if(propertyOptions.isNotEmpty())select(body,"Property",listOf(null to "All properties")+propertyOptions.toList(),property){
+            property=it;typeId=null;recordedCategory=null;refresh()
+        }
         val current=YearMonth.from(ledger.asOf)
         val first=ledger.firstMonth?:current
         val months=generateSequence(current){it.minusMonths(1).takeIf{m->m>=first}}.take(120).toList()

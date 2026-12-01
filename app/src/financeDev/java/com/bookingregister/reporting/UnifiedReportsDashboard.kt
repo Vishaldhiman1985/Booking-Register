@@ -54,6 +54,7 @@ internal class UnifiedReportsDashboard(
     private val p=DashboardPalette
     private val model=UnifiedReportMetrics(snapshot)
     private val verified=snapshot.sample||snapshot.sourceVerified
+    private val connected=snapshot.pms!=null
     private var grain=Grain.YEAR
     private var anchor=model.asOf
     private var property:String?=null
@@ -170,25 +171,32 @@ internal class UnifiedReportsDashboard(
         val fullEnd=when(grain){Grain.YEAR->range.start.plusYears(1).minusDays(1);Grain.MONTH->YearMonth.from(range.start).atEndOfMonth();Grain.WEEK->range.start.plusDays(6);Grain.LIFETIME->range.end}
         if(range.end<fullEnd)add(base,text("Through "+range.end.format(DateTimeFormatter.ofPattern("d MMM yyyy",Locale.ENGLISH)),11f,false,p.muted),4)
         if(snapshot.sample)add(base,text("SAMPLE DATA · Not hotel records",11f,true,p.deep))
-        else if(!verified)add(base,text(if(snapshot.recorded==null)"Reporting data unavailable" else "Recorded bills · Sales & room nights not connected",11f,true,p.darkAmber))
+        else if(connected){
+            add(base,text("Booking Register · Local records · Bills, not verified consumption",11f,true,p.darkAmber),4)
+            if(total.incompletePropertyCosts)add(base,text("Unassigned bills included only in All Properties",11f,true,p.darkAmber),4)
+            if(total.revenue==null)add(base,text("Complete revenue data unavailable",11f,true,p.darkAmber),4)
+        }else if(!verified)add(base,text(if(snapshot.recorded==null)"Reporting data unavailable" else "Recorded bills · Sales & room nights not connected",11f,true,p.darkAmber))
         if(verified && total.revenue==null)add(base,text("Complete reporting data unavailable for this period",11f,true,p.darkAmber))
         add(base,heading("Overall Business Health"),6)
-        add(base,hero("Profit / Loss",money(total.profit),"Profit margin  "+pct(total.margin),total.profit?.let{it<0}==true))
+        val balance=if(connected&&!verified)total.billBalance else total.profit
+        add(base,hero(if(connected&&!verified)"Revenue less recorded bills" else "Profit / Loss",money(balance),
+            if(connected&&!verified)"Issued sales · Not final profit" else "Profit margin  "+pct(total.margin),balance?.let{it<0}==true))
         tiles(base,listOf(Triple("Total revenue",money(total.revenue),p.deep),Triple(if(verified)"Total expenses" else "Recorded bills",money(total.expenses),p.darkAmber),
             Triple("Room nights sold",count(total.roomNights),p.blue2),Triple("Occupancy",pct(total.occupancy),p.blue2)))
         fun series(fn:(DashboardTotals)->Long?)=trend.map{fn(it.second)?.div(100.0)}
-        fun cumulative(values:List<Double?>):List<Double?>{
-            var sum=0.0;var known=true
-            return values.map{v->if(v==null){if(verified)known=false;null}else if(!known)null else {sum+=v;sum}}
+        fun cumulative(values:List<Double?>,strict:Boolean=verified):List<Double?>{
+            var sum=0.0;var known=true;var started=false
+            return values.map{v->if(v==null){if(strict&&started)known=false;null}else if(!known)null else {started=true;sum+=v;sum}}
         }
-        chart(base,if(verified)"Overall business performance" else "Recorded bill trend",labels,listOf(
-            DashboardSeries("Revenue",p.teal,cumulative(series{it.revenue})),
-            DashboardSeries("Expenses",p.amber,cumulative(series{it.expenses})),
-            DashboardSeries("Profit / loss",p.contribution,cumulative(series{it.profit}),negativeColor=p.loss)
+        chart(base,if(verified||connected)"Overall business performance" else "Recorded bill trend",labels,listOf(
+            DashboardSeries("Revenue",p.teal,cumulative(series{it.revenue},strict=verified||connected)),
+            DashboardSeries(if(verified)"Expenses" else "Bills",p.amber,cumulative(series{it.expenses})),
+            DashboardSeries(if(connected&&!verified)"Revenue less bills" else "Profit / loss",p.contribution,
+                cumulative(series{if(connected&&!verified)it.billBalance else it.profit},strict=verified||connected),negativeColor=p.loss)
         ),bars=false)
         distributions(base,"Revenue distribution",total.revenue,total.revenueSplit,"Expense distribution",total.expenses,total.expenseSplit)
-        efficiency(base,"Expenses per ₹100 revenue",months,monthly.map{it.second.businessPer100},false)
-        efficiency(base,"Expenses per room night sold",months,monthly.map{it.second.businessPerNight},false)
+        efficiency(base,if(connected&&!verified)"Bills per ₹100 revenue" else "Expenses per ₹100 revenue",months,monthly.map{it.second.businessPer100},false)
+        efficiency(base,if(connected&&!verified)"Bills per room night sold" else "Expenses per room night sold",months,monthly.map{it.second.businessPerNight},false)
         add(base,button(if(expandedBusiness)"Hide detailed business analysis" else "Detailed business analysis  ›"){
             expandedBusiness=!expandedBusiness;refresh(true)
         })
@@ -196,34 +204,44 @@ internal class UnifiedReportsDashboard(
             add(base,card().apply{
                 addView(text("Revenue breakdown",15f,true));breakdown(this,total.revenueSplit,total.revenue)
                 addView(text("Expense breakdown",15f,true));breakdown(this,total.expenseSplit,total.expenses)
+                if(connected&&total.settlement.isNotEmpty()){
+                    addView(text("Booking Register · OTA & tax facts",15f,true))
+                    breakdown(this,total.settlement,null)
+                    addView(text("Separate from Finance bills",11f,false,p.muted))
+                }
                 addView(button("Cost efficiency  ›"){scrollY=scroll.scrollY;investigate(property,YearMonth.from(range.end),grain,false)})
             })
         }
         add(base,heading("Overall Kitchen Health"),6)
-        add(base,hero("Kitchen operating contribution",money(total.contribution),"Contribution margin  "+pct(total.kitchenMargin),total.contribution?.let{it<0}==true))
+        val kitchenBalance=if(connected&&!verified)total.kitchenBillBalance else total.contribution
+        add(base,hero(if(connected&&!verified)"Food sales less kitchen bills" else "Kitchen operating contribution",money(kitchenBalance),
+            if(connected&&!verified)"Issued food bills · Not verified profit" else "Contribution margin  "+pct(total.kitchenMargin),kitchenBalance?.let{it<0}==true))
         tiles(base,listOf(Triple("Food sales",money(total.foodSales),p.deep),Triple(if(verified)"Kitchen expenses" else "Identified kitchen bills",money(total.kitchenCosts),p.darkAmber),
             Triple("Food sales / room night",rupees(total.foodPerNight),p.blue2),Triple("Cost / ₹100 food sales",rupees(total.kitchenPer100),p.darkAmber)))
-        chart(base,"Food sales vs kitchen expenses",labels,listOf(DashboardSeries("Food sales",p.teal,series{it.foodSales}),DashboardSeries("Expenses",p.amber,series{it.kitchenCosts})),bars=true)
-        chart(base,"Kitchen operating contribution",labels,listOf(DashboardSeries("Contribution",p.contribution,series{it.contribution},negativeColor=p.loss)),bars=true)
+        chart(base,if(connected&&!verified)"Food sales vs kitchen bills" else "Food sales vs kitchen expenses",labels,listOf(DashboardSeries("Food sales",p.teal,series{it.foodSales}),DashboardSeries("Expenses",p.amber,series{it.kitchenCosts})),bars=true)
+        chart(base,if(connected&&!verified)"Food sales less kitchen bills" else "Kitchen operating contribution",labels,listOf(
+            DashboardSeries(if(connected&&!verified)"Sales less bills" else "Contribution",p.contribution,
+                series{if(connected&&!verified)it.kitchenBillBalance else it.contribution},negativeColor=p.loss)),bars=true)
         chart(base,"Cumulative kitchen performance",labels,listOf(
-            DashboardSeries("Food sales",p.teal,cumulative(series{it.foodSales})),
+            DashboardSeries("Food sales",p.teal,cumulative(series{it.foodSales},strict=verified||connected)),
             DashboardSeries("Expenses",p.amber,cumulative(series{it.kitchenCosts})),
-            DashboardSeries("Contribution",p.contribution,cumulative(series{it.contribution}),negativeColor=p.loss)
+            DashboardSeries(if(connected&&!verified)"Sales less bills" else "Contribution",p.contribution,
+                cumulative(series{if(connected&&!verified)it.kitchenBillBalance else it.contribution},strict=verified||connected),negativeColor=p.loss)
         ),bars=false)
         distributions(base,"Food sales",total.foodSales,total.foodSales?.let{mapOf("Food sales" to it)}?:emptyMap(),"Kitchen expenses",total.kitchenCosts,total.kitchenSplit)
         add(base,card().apply{
             addView(text("Where every ₹100 of food sales goes",15f,true))
-            if(total.foodSales!=null&&total.foodSales>0&&total.kitchenCosts!=null){
+            if(total.foodSales!=null&&total.foodSales>0&&total.kitchenCosts!=null&&kitchenBalance!=null){
                 val ordered=segments(total.kitchenSplit)
-                val c=total.contribution?:0
-                val parts=ordered+if(c>0)listOf(DashboardSegment("Contribution",c,p.contribution))else emptyList()
+                val c=kitchenBalance
+                val parts=ordered+if(c>0)listOf(DashboardSegment(if(connected&&!verified)"Sales less bills" else "Contribution",c,p.contribution))else emptyList()
                 if(c>=0)addView(DashboardDistribution(activity,parts,true),LinearLayout.LayoutParams(-1,dp(30)))
                 else addView(text("Costs exceed ₹100 of food sales",12f,true,p.loss))
                 parts.forEach{seg->addView(text(seg.label+"  "+rupees(seg.amount.toDouble()/total.foodSales*100),12f,false,seg.color))}
-                if(c<0)addView(text("Operating loss  "+rupees(abs(c.toDouble())/total.foodSales*100)+" per ₹100",13f,true,p.loss))
+                if(c<0)addView(text((if(connected&&!verified)"Bills above sales  " else "Operating loss  ")+rupees(abs(c.toDouble())/total.foodSales*100)+" per ₹100",13f,true,p.loss))
             }else addView(text("—",22f,true,p.muted))
         })
-        efficiency(base,"Kitchen expenses per ₹100 food sales",months,monthly.map{it.second.kitchenPer100},false)
+        efficiency(base,if(connected&&!verified)"Kitchen bills per ₹100 food sales" else "Kitchen expenses per ₹100 food sales",months,monthly.map{it.second.kitchenPer100},false)
         efficiency(base,"Food sales per room night sold",months,monthly.map{it.second.foodPerNight},true)
         add(base,button("Investigate kitchen expenses  ›"){
             scrollY=scroll.scrollY;investigate(property,YearMonth.from(range.end),grain,true)
@@ -259,7 +277,7 @@ internal class UnifiedReportsDashboard(
             val last=values.getOrNull(index)
             addView(text(if(index>=0)rupees(last)+"  · "+labels[index] else "—",23f,true,colors.getOrNull(index)?:p.muted))
             addView(DashboardPlot(activity,labels,listOf(DashboardSeries(title,p.teal,values,pointColors=colors)),true,true),LinearLayout.LayoutParams(-1,dp(152)))
-            legend(this,listOf("Improved / stable" to p.teal,"Worse" to p.excess,"No comparison" to p.blue))
+            legend(this,if(connected&&!verified&&!higherBetter)listOf("Lower / stable" to p.teal,"Higher" to p.excess,"No comparison" to p.blue) else listOf("Improved / stable" to p.teal,"Worse" to p.excess,"No comparison" to p.blue))
         })
     }
     private fun segments(values:Map<String,Long>):List<DashboardSegment>{

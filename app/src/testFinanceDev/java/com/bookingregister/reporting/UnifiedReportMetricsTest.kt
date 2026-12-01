@@ -101,6 +101,35 @@ class UnifiedReportMetricsTest {
         assertEquals(ControlGroup.KITCHEN,ledger.group(bills[3]))
         assertEquals(8000000L,total.kitchenCosts!!)
     }
+    @Test fun pmsRevenueAndRecordedBillsUseDifferentEvidenceWithoutReposting(){
+        val source=object:PmsReportSource {
+            override val propertyNames=mapOf("P" to "One","Q" to "Two")
+            override val firstDate=may.atDay(1)
+            override fun period(start:LocalDate,endInclusive:LocalDate,propertyId:String?) =
+                PmsPeriodFacts(8000000,12000000,0,320,400,mapOf("OTA commission" to 30000L))
+        }
+        val ledger=RecordedLedger(listOf(
+            RecordedBill("k",may.atDay(2),may,4500000,"PO","Kitchen",propertyId="P"),
+            RecordedBill("unassigned",may.atDay(2),may,500000,"MANUAL","Housekeeping")
+        ),may.atEndOfMonth())
+        val model=UnifiedReportMetrics(ReportingScreen.Snapshot(emptyList(),emptyList(),emptyMap(),recorded=ledger,pms=source))
+        val all=model.totals(range(may),null)
+        assertEquals(20000000L,all.revenue!!)
+        assertEquals(5000000L,all.expenses!!)
+        assertEquals(25.0,all.businessPer100!!,0.000001)
+        assertEquals(156.25,all.businessPerNight!!,0.000001)
+        assertEquals(37.5,all.kitchenPer100!!,0.000001)
+        assertEquals(375.0,all.foodPerNight!!,0.000001)
+        assertEquals(15000000L,all.billBalance!!)
+        assertNull(all.profit);assertNull(all.contribution)
+        assertEquals(30000L,all.settlement.getValue("OTA commission"))
+        val one=model.totals(range(may),"P")
+        assertEquals(4500000L,one.expenses!!)
+        assertTrue(one.incompletePropertyCosts)
+        assertNull(one.businessPer100);assertNull(one.billBalance)
+        assertEquals(375.0,one.foodPerNight!!,0.000001)
+        assertNull(model.totals(range(may),"Q").expenses)
+    }
     @Test fun fiscalAndWeeklyNavigation(){
         val march=LocalDate.of(2025,3,31)
         val april=LocalDate.of(2025,4,1)

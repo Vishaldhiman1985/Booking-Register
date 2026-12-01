@@ -123,6 +123,12 @@ object FinancePreviewAccess {
         return true
     }
 
+    /** Read-only PMS reporting uses the same owner scope as the preview entry. */
+    fun verifiedHotelId(context: Context): String? {
+        val scope = session ?: return null
+        return scope.hotelId.takeIf { canUse(context) && session == scope }
+    }
+
     /** Reopening from a killed process or a different account requires a verified dashboard entry. */
     fun canUse(context: Context): Boolean {
         if (!isStaging(context)) return false

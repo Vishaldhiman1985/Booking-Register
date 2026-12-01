@@ -10,17 +10,22 @@ internal data class DashboardTotals(
     val revenue: Long? = null, val expenses: Long? = null, val roomNights: Long? = null,
     val availableNights: Long? = null, val foodSales: Long? = null, val kitchenCosts: Long? = null,
     val revenueSplit: Map<String, Long> = emptyMap(), val expenseSplit: Map<String, Long> = emptyMap(),
-    val kitchenSplit: Map<String, Long> = emptyMap()
+    val kitchenSplit: Map<String, Long> = emptyMap(),
+    val recordedBasis: Boolean = false, val incompletePropertyCosts: Boolean = false,
+    val settlement: Map<String, Long> = emptyMap()
 ) {
-    val profit get() = subtract(revenue, expenses)
-    val contribution get() = subtract(foodSales, kitchenCosts)
+    // A payable register cannot establish incurred expenses or consumption profit.
+    val billBalance get() = if(incompletePropertyCosts)null else subtract(revenue, expenses)
+    val kitchenBillBalance get() = if(incompletePropertyCosts)null else subtract(foodSales, kitchenCosts)
+    val profit get() = if(recordedBasis) null else billBalance
+    val contribution get() = if(recordedBasis) null else kitchenBillBalance
     val margin get() = ratio(profit, revenue, 100.0)
     val kitchenMargin get() = ratio(contribution, foodSales, 100.0)
     val occupancy get() = ratio(roomNights, availableNights, 100.0)
     // The four management indicators, expressed in rupees (not paise).
-    val businessPer100 get() = ratio(expenses, revenue, 100.0)
-    val businessPerNight get() = ratio(expenses, roomNights, 0.01)
-    val kitchenPer100 get() = ratio(kitchenCosts, foodSales, 100.0)
+    val businessPer100 get() = if(incompletePropertyCosts)null else ratio(expenses, revenue, 100.0)
+    val businessPerNight get() = if(incompletePropertyCosts)null else ratio(expenses, roomNights, 0.01)
+    val kitchenPer100 get() = if(incompletePropertyCosts)null else ratio(kitchenCosts, foodSales, 100.0)
     val foodPerNight get() = ratio(foodSales, roomNights, 0.01)
     private fun subtract(a:Long?,b:Long?) = if(a!=null && b!=null) Math.subtractExact(a,b) else null
     private fun ratio(a:Long?,b:Long?,scale:Double) =
@@ -59,20 +64,27 @@ internal class UnifiedReportMetrics(private val snapshot:ReportingScreen.Snapsho
     val asOf:LocalDate = if(verified) snapshot.days.maxOfOrNull{it.date}?.let{minOf(it,LocalDate.now())}?:LocalDate.now()
         else snapshot.recorded?.asOf?:LocalDate.now()
     val first:LocalDate = if(verified) snapshot.days.minOfOrNull{it.date}?:asOf
-        else snapshot.recorded?.firstMonth?.atDay(1)?:asOf
-    val properties:Map<String,String> = if(verified) snapshot.propertyNames else snapshot.recorded?.propertyNames.orEmpty()
+        else listOfNotNull(snapshot.pms?.firstDate,snapshot.recorded?.firstMonth?.atDay(1)).minOrNull()?:asOf
+    val properties:Map<String,String> = if(verified) snapshot.propertyNames else snapshot.pms?.propertyNames ?: snapshot.recorded?.propertyNames.orEmpty()
 
     fun totals(range:DashboardRange,property:String?,byBillDate:Boolean=false):DashboardTotals {
         if(!verified) {
-            // The payable projection intentionally cannot supply profit or efficiency.
             if(property!=null && property !in properties)return DashboardTotals()
-            val ledger=snapshot.recorded?:return DashboardTotals()
-            val rows=ledger.dashboardRows(range.start,range.end,byBillDate,property)
-            val kitchen=rows.filter(ledger::dashboardKitchen)
-            return DashboardTotals(expenses=rows.takeIf{it.isNotEmpty()}?.map{it.paise}?.checkedSum(),
+            val pms=snapshot.pms?.period(range.start,range.end,property)
+            val ledger=snapshot.recorded
+            val allRows=ledger?.dashboardRows(range.start,range.end,byBillDate).orEmpty()
+            val rows=if(property==null)allRows else allRows.filter{it.propertyId==property}
+            // No name-based matching or implicit allocation of legacy Finance bills.
+            val unassigned= snapshot.pms!=null && property!=null && allRows.any{it.propertyId==null || !properties.containsKey(it.propertyId)}
+            val kitchen=if(ledger==null)emptyList() else rows.filter(ledger::dashboardKitchen)
+            return DashboardTotals(revenue=pms?.totalRevenue,roomNights=pms?.occupied,
+                availableNights=pms?.available,foodSales=pms?.foodSales,
+                expenses=rows.takeIf{it.isNotEmpty()}?.map{it.paise}?.checkedSum(),
                 kitchenCosts=kitchen.takeIf{it.isNotEmpty()}?.map{it.paise}?.checkedSum(),
-                expenseSplit=rows.groupBy(ledger::expenseCategory).mapValues{it.value.map{b->b.paise}.checkedSum()},
-                kitchenSplit=kitchen.groupBy{it.typeLabel ?: ledger.type(it)?.label ?: "Other kitchen bills"}.mapValues{it.value.map{b->b.paise}.checkedSum()})
+                revenueSplit=pms?.revenueSplit.orEmpty(),
+                expenseSplit=if(ledger==null)emptyMap() else rows.groupBy(ledger::expenseCategory).mapValues{it.value.map{b->b.paise}.checkedSum()},
+                kitchenSplit=if(ledger==null)emptyMap() else kitchen.groupBy{it.typeLabel ?: ledger.type(it)?.label ?: "Other kitchen bills"}.mapValues{it.value.map{b->b.paise}.checkedSum()},
+                recordedBasis=true,incompletePropertyCosts=unassigned,settlement=pms?.settlement.orEmpty())
         }
         val ids=property?.let{setOf(it)}?:properties.keys
         if(ids.isEmpty() || !properties.keys.containsAll(ids))return DashboardTotals()

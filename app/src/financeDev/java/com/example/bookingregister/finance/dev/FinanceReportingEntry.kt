@@ -7,23 +7,22 @@ import android.widget.LinearLayout
 import com.bookingregister.reporting.RecordedBill
 import com.bookingregister.reporting.RecordedLedger
 import com.bookingregister.reporting.ReportingScreen
+import com.example.bookingregister.finance.integration.FinancePreviewAccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 
-/** Offline Finance DEV only. No ledger synchronization, migrations, posting or PMS access. */
+/** Read-only Finance reports; the staging owner session can additionally read PMS facts. */
 internal object FinanceReportingEntry {
     fun show(activity: AppCompatActivity, drafts:List<FinanceDemoDraftBill>) {
         val draftSnapshot=drafts.toList()
         activity.lifecycleScope.launch {
-            val loaded=withContext(Dispatchers.IO) { read(activity,draftSnapshot) }
-            if(activity.isFinishing||activity.isDestroyed)return@launch
-            ReportingScreen(activity,ReportingScreen.Snapshot(
-                days=emptyList(),expenses=emptyList(),propertyNames=emptyMap(),
-                sourceVerified=false,unavailableReason=loaded.second,recorded=loaded.first
-            )).show()
+            val loaded=withContext(Dispatchers.IO) { snapshot(activity,draftSnapshot) }
+            if(activity.isFinishing||activity.isDestroyed||!allowed(activity))return@launch
+            ReportingScreen(activity,loaded).show()
         }
     }
     fun render(activity:AppCompatActivity, host:LinearLayout, drafts:List<FinanceDemoDraftBill>, onReady:(ReportingScreen)->Unit) {
@@ -33,13 +32,25 @@ internal object FinanceReportingEntry {
         })
         val draftSnapshot=drafts.toList()
         activity.lifecycleScope.launch {
-            val loaded=withContext(Dispatchers.IO) { read(activity,draftSnapshot) }
-            if(activity.isFinishing||activity.isDestroyed||!host.isAttachedToWindow)return@launch
-            ReportingScreen(activity,ReportingScreen.Snapshot(
-                days=emptyList(),expenses=emptyList(),propertyNames=emptyMap(),
-                sourceVerified=false,unavailableReason=loaded.second,recorded=loaded.first
-            )).also { it.renderInto(host); onReady(it) }
+            val loaded=withContext(Dispatchers.IO) { snapshot(activity,draftSnapshot) }
+            if(activity.isFinishing||activity.isDestroyed||!host.isAttachedToWindow||!allowed(activity))return@launch
+            ReportingScreen(activity,loaded).also { it.renderInto(host); onReady(it) }
         }
+    }
+    private fun allowed(activity:AppCompatActivity) =
+        activity.packageName == FinanceDevSafetyGate.EXPECTED_PACKAGE_NAME || FinancePreviewAccess.canUse(activity)
+
+    private suspend fun snapshot(activity:AppCompatActivity,drafts:List<FinanceDemoDraftBill>):ReportingScreen.Snapshot {
+        val loaded=read(activity,drafts)
+        val hotel=FinancePreviewAccess.verifiedHotelId(activity)
+        val pms=if(hotel==null)null else try {
+            BookingRegisterReportSource.load(activity,hotel)
+        } catch(cancelled:CancellationException) { throw cancelled }
+          catch(_:Exception) { null }
+        return ReportingScreen.Snapshot(emptyList(),emptyList(),pms?.propertyNames.orEmpty(),
+            sourceVerified=false,unavailableReason=if(pms==null)loaded.second else
+                "Booking Register revenue connected · Recorded bills, not verified consumption.",
+            recorded=loaded.first,pms=pms)
     }
     private data class SavedClassification(val categoryCode:String?,val category:String?,val typeCode:String?,val type:String?)
 
