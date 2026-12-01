@@ -60,7 +60,18 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         var period = initial ?: YearMonth.now()
         runCatching { FinanceStockMonthEndReminderWorker.schedule(activity.applicationContext) }
         val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar)
+        val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        var flushEdits: () -> Boolean = { true }
+        val saveTask = Runnable { flushEdits() }
+        fun saveBeforeLeaving(): Boolean {
+            saveHandler.removeCallbacks(saveTask)
+            return flushEdits()
+        }
+        fun closeDialog() {
+            if (saveBeforeLeaving()) dialog.dismiss()
+        }
         val root = col().apply {
+            isFocusableInTouchMode = true
             setPadding(dp(12), dp(8), dp(12), dp(8))
             setBackgroundColor(Color.WHITE)
         }
@@ -68,7 +79,7 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         header.addView(text("‹", 30f, true).apply {
             gravity = Gravity.CENTER
             contentDescription = "Back to inventory"
-            setOnClickListener { dialog.dismiss() }
+            setOnClickListener { closeDialog() }
         }, LinearLayout.LayoutParams(dp(43), dp(53)))
         val titles = col().apply {
             addView(text("Monthly Stock", 22f, true))
@@ -116,21 +127,22 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         headerCell("Item", 2.3f, Gravity.START)
         headerCell("Open", 1f, Gravity.CENTER)
         headerCell("Received", 1f, Gravity.CENTER)
-        headerCell("Close", 1f, Gravity.CENTER)
+        headerCell("Close", 1.15f, Gravity.CENTER)
         headerCell("Used", 1f, Gravity.CENTER)
         root.addView(tableHead)
         val scroll = ScrollView(activity).apply { isFillViewport = true }
         val content = col()
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val note = text("Tap item name to change department; tap Close to enter count. Used = Opening + Received − Closing.",
+        val note = text("Type in Close. Blank = not counted; 0 = none left. Drafts auto-save. Tap item name to change department.",
             11f, color = muted).apply { setPadding(dp(5), dp(12), dp(5), dp(4)) }
         root.addView(note)
         fun information(value: String) {
             content.addView(text(value, 13f, color = muted).apply { setPadding(dp(8), dp(13), dp(8), dp(13)) })
         }
+        val countFields = mutableListOf<EditText>()
         fun tableRow(name: String, unit: String, opening: Double?, received: Double?, closing: Double?,
-                     onOwner: (() -> Unit)? = null, onCount: (() -> Unit)? = null, draft: Boolean = false) {
+                     onOwner: (() -> Unit)? = null, onCountChanged: ((String) -> Unit)? = null, draft: Boolean = false) {
             val result = if (!draft && opening != null && received != null && closing != null) opening + received - closing else null
             val r = row().apply { setPadding(dp(7), dp(11), dp(7), dp(11)) }
             val names = col().apply {
@@ -149,21 +161,56 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             }
             figure(opening?.let(::number) ?: "—", 1f)
             figure(received?.let(::number) ?: "—", 1f)
-            if (onCount != null) {
-                r.addView(text(closing?.let(::number) ?: "Enter", 12f, true, green).apply {
+            if (onCountChanged != null) {
+                val field = EditText(activity).apply {
+                    id = View.generateViewId()
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    setSingleLine(true)
+                    textSize = 13f
                     gravity = Gravity.CENTER
-                    background = FinanceUi.shape(activity, FinanceUi.mint, FinanceUi.mint, 6)
-                    contentDescription = "Enter closing stock for $name in $unit"
-                    setOnClickListener { onCount() }
-                }, LinearLayout.LayoutParams(0, dp(48), 1f))
-            } else figure(closing?.let(::number) ?: "—", 1f)
+                    setTextColor(green)
+                    setHintTextColor(muted)
+                    setPadding(dp(3), 0, dp(3), 0)
+                    minWidth = 0
+                    minimumWidth = 0
+                    background = FinanceUi.shape(activity, FinanceUi.mint, FinanceUi.edge, 6)
+                    hint = "—"
+                    contentDescription = "Closing stock for $name in $unit"
+                    closing?.let { setText(java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString()) }
+                    setSelectAllOnFocus(true)
+                    imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                        override fun afterTextChanged(s: Editable?) {
+                            val raw = s?.toString()?.trim().orEmpty()
+                            val value = raw.toDoubleOrNull()
+                            error = if (raw.isNotBlank() && (value == null || !value.isFinite() || value < 0))
+                                "Enter a valid quantity" else null
+                            onCountChanged(raw)
+                        }
+                    })
+                    setOnFocusChangeListener { _, focused ->
+                        if (!focused) saveBeforeLeaving()
+                    }
+                }
+                countFields.lastOrNull()?.let {
+                    it.nextFocusForwardId = field.id
+                    it.nextFocusDownId = field.id
+                }
+                countFields.add(field)
+                r.addView(field, LinearLayout.LayoutParams(0, dp(48), 1.15f))
+            } else figure(closing?.let(::number) ?: "—", 1.15f)
             figure(result?.let(::number) ?: "—", 1f, result != null && result >= 0)
             content.addView(r)
             separator(content)
             if (result != null && result < -0.000001) information("Review $name: closing exceeds recorded available stock")
         }
         fun refresh() {
+            if (!saveBeforeLeaving()) return
             val key = period.toString()
+            countFields.clear()
+            flushEdits = { true }
             monthText.text = period.format(format) + "  ▾"
             content.removeAllViews()
             val closed = stock.all().firstOrNull { it.month == key }
@@ -208,8 +255,10 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                 if (due) {
                     val pending = stock.pendingCount(key)
                     if (pending > 0) firstMonthArea.addView(text("$pending expenses need stock quantities. Count now; complete Stock Pending in Expenses before final approval.", 12f, true, FinanceUi.amber))
-                    firstMonthArea.addView(FinanceUi.action(activity, "Enter closing stock · ${period.format(format)}", true) {
-                        dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(key)
+                    firstMonthArea.addView(FinanceUi.action(activity, "Review & close · ${period.format(format)}", true) {
+                        if (saveBeforeLeaving()) {
+                            dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(key)
+                        }
                     })
                 } else firstMonthArea.addView(text("Closing opens on ${period.atEndOfMonth().format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))}.", 12f, color = muted))
             } else if (closed != null) {
@@ -225,8 +274,26 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             val begins = policy.merge(opening).associateBy(policy::key)
             val receipts = policy.merge(purchased).associateBy(policy::key)
             val ends = policy.merge(closing).associateBy(policy::key)
-            val drafts = policy.merge(draftCounts).associateBy(policy::key)
+            val drafts = policy.merge(draftCounts).associateBy(policy::key).toMutableMap()
             val required = policy.requiredCounts(opening, purchased).associateBy(policy::key)
+            var dirty = false
+            if (canCount) {
+                flushEdits = {
+                    if (!dirty) true
+                    else try {
+                        stock.saveClosingDraft(key, opening, purchased, drafts.values.toList())
+                        dirty = false
+                        status.text = "${drafts.size} draft counts saved · Month open"
+                        status.setTextColor(muted)
+                        true
+                    } catch (error: Exception) {
+                        status.text = "Draft not saved · retry before leaving"
+                        status.setTextColor(FinanceUi.red)
+                        toast(error.message ?: "Stock count could not be saved")
+                        false
+                    }
+                }
+            }
             val ids = (begins.keys + receipts.keys + ends.keys).distinct()
             val catalog = HotelPurchaseCustomItemStore(activity).catalogItems(includeArchived = true).associateBy { it.id }
             val query = search.text.toString().trim()
@@ -268,43 +335,20 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                                 } catch (error: Exception) { toast(error.message ?: "Department not saved") }
                             }.show()
                     }) else null
-                    val countAction: (() -> Unit)? = if (canCount && id in required) ({
-                        val countItem = required.getValue(id)
-                        val field = EditText(activity).apply {
-                            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-                            setSingleLine(true)
-                            hint = "Enter remaining ${countItem.unit}; 0 if empty"
-                            drafts[id]?.let { setText(java.math.BigDecimal.valueOf(policy.quantityIn(it, countItem.unit)).stripTrailingZeros().toPlainString()) }
-                            setSelectAllOnFocus(true)
+                    val countAction: ((String) -> Unit)? = if (canCount && id in required) ({ raw ->
+                        val value = raw.toDoubleOrNull()
+                        // Blank and incomplete/invalid numeric input never represent zero.
+                        // Replace only this stock line; keep counts from every department/filter.
+                        if (value != null && value.isFinite() && value >= 0) {
+                            drafts[id] = item.copy(quantity = value)
+                        } else {
+                            drafts.remove(id)
                         }
-                        val body = col().apply {
-                            setPadding(dp(18), dp(8), dp(18), dp(8))
-                            addView(text("Available: ${number(countItem.quantity)} ${countItem.unit}. Enter the actual remaining stock.", 13f))
-                            addView(field)
-                        }
-                        AlertDialog.Builder(activity).setTitle("Closing stock · ${item.name}")
-                            .setView(body).setNegativeButton("Cancel", null)
-                            .setNeutralButton("Clear count", null)
-                            .setPositiveButton("Save count", null)
-                            .create().apply {
-                                setOnShowListener {
-                                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                                        try {
-                                            val value = field.text.toString().trim().toDoubleOrNull()
-                                            require(value != null && value.isFinite() && value >= 0) { "Enter a valid quantity, including 0" }
-                                            stock.saveClosingDraft(key, opening, purchased, drafts.filterKeys { it != id }.values.toList() + countItem.copy(quantity = value))
-                                            dismiss(); refresh()
-                                        } catch (error: Exception) { field.error = error.message ?: "Count not saved" }
-                                    }
-                                    getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                                        try {
-                                            stock.saveClosingDraft(key, opening, purchased, drafts.filterKeys { it != id }.values.toList())
-                                            dismiss(); refresh()
-                                        } catch (error: Exception) { toast(error.message ?: "Count not cleared") }
-                                    }
-                                }
-                                show()
-                            }
+                        dirty = true
+                        status.text = "Saving draft counts…"
+                        status.setTextColor(muted)
+                        saveHandler.removeCallbacks(saveTask)
+                        saveHandler.postDelayed(saveTask, 300)
                     }) else null
                     tableRow(item.name, item.unit, if (savedOpening == null) null else begins[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
                         receipts[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
@@ -312,11 +356,13 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                         draft = closed == null)
                 }
             }
+            countFields.lastOrNull()?.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             if (closed != null) information("Approved closing automatically carries forward to ${period.plusMonths(1).format(format)}.")
         }
         // Restrict date navigation to the declared initial month through today.
         fun changePeriod(target: YearMonth) {
             val first = stock.savedInitialMonths().firstOrNull()?.let(YearMonth::parse)
+            if (!saveBeforeLeaving()) return
             when {
                 target > YearMonth.now() -> toast("Cannot view a future stock month")
                 first != null && target < first -> toast("Stock started in ${first.format(format)}")
@@ -341,8 +387,12 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                 menu.add("Enable closing notifications")
                 setOnMenuItemClickListener { item ->
                     when (item.title.toString()) {
-                        "Opening stock" -> { dialog.dismiss(); HotelMonthlyStockScreen(activity).editOpening(month) }
-                        "Closing stock" -> { dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(month) }
+                        "Opening stock" -> {
+                            if (saveBeforeLeaving()) { dialog.dismiss(); HotelMonthlyStockScreen(activity).editOpening(month) }
+                        }
+                        "Closing stock" -> {
+                            if (saveBeforeLeaving()) { dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(month) }
+                        }
                         else -> {
                             FinanceStockMonthEndReminderWorker.schedule(activity.applicationContext)
                             if (Build.VERSION.SDK_INT >= 33 &&
@@ -376,7 +426,17 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             }
             override fun afterTextChanged(s: Editable?) {}
         })
+        dialog.setOnKeyListener { _, keyCode, event ->
+            keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+                event.action == android.view.KeyEvent.ACTION_UP && !saveBeforeLeaving()
+        }
+        dialog.setOnDismissListener {
+            search.removeCallbacks(refreshTask)
+            saveBeforeLeaving()
+        }
+        root.requestFocus()
         refresh()
         HotelStockWindow.show(dialog, root)
+        root.requestFocus()
     }
 }
