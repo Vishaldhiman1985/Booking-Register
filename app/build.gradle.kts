@@ -10,6 +10,13 @@ android {
     namespace = "com.example.bookingregister"
     compileSdk = 36
 
+    // Keep standalone Finance DEV instrumentation independent of Booking Register.
+    testBuildType = if (providers.gradleProperty("financeDevAndroidTest").isPresent) {
+        "financeDev"
+    } else {
+        "debug"
+    }
+
     defaultConfig {
         applicationId = "com.bookingregister.app"
         minSdk = 26
@@ -39,7 +46,21 @@ android {
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-staging"
         }
+        create("financeDev") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".finance.dev"
+            versionNameSuffix = "-finance-dev"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("debug")
+        }
     }
+
+    // Embed the same Finance screens and resources only in the isolated staging APK.
+    // Do not merge Finance DEV's standalone launcher/Application/INTERNET manifest.
+    sourceSets["staging"].java.srcDir("src/financeDev/java")
+    sourceSets["staging"].res.srcDir("src/financeDev/res")
+    sourceSets["staging"].assets.srcDir("src/financeDev/assets")
+    sourceSets["testStaging"].java.srcDir("src/testFinanceDev/java")
 
     sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
     testOptions {
@@ -53,6 +74,9 @@ android {
 }
 
 dependencies {
+    add("financeDevImplementation", project(":finance-domain"))
+    add("stagingImplementation", project(":finance-domain"))
+
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")

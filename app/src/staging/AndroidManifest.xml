@@ -1,7 +1,14 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:label="Booking Register Staging"
-        tools:replace="android:label" />
+        tools:replace="android:label">
+        <!-- Internal-only entry; retain Booking Register's existing login launcher. -->
+        <activity
+            android:name="com.example.bookingregister.finance.dev.FinanceDevSafetyActivity"
+            android:exported="false" />
+    </application>
 </manifest>

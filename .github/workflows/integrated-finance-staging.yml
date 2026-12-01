@@ -1,0 +1,51 @@
+name: Finance integration - staging verification
+
+on:
+  push:
+    branches: [working-integrated-finance-1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/working-integrated-finance-1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK 36
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Run Booking Register and Finance tests
+        run: |
+          bash gradlew --no-daemon -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false \
+            :app:testDebugUnitTest :app:testStagingUnitTest :app:testFinanceDevUnitTest :finance-domain:test
+      - name: Build isolated integration and standalone Finance APKs
+        run: |
+          bash gradlew --no-daemon :app:assembleStaging :app:assembleFinanceDev :app:compileReleaseKotlin
+      - name: Verify the staging APK package and launcher
+        run: |
+          apk=app/build/outputs/apk/staging/app-staging.apk
+          test -f "$apk"
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          "$aapt" dump badging "$apk" > staging-badging.txt
+          grep -F "package: name='com.bookingregister.app.staging'" staging-badging.txt
+          grep -F "launchable-activity: name='com.example.bookingregister.ui.login.LoginActivity'" staging-badging.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: booking-register-finance-integration-staging
+          path: app/build/outputs/apk/staging/app-staging.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: finance-integration-test-results
+          path: |
+            app/build/test-results/
+            finance-domain/build/test-results/
+          if-no-files-found: ignore

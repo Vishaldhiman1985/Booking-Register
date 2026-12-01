@@ -33,6 +33,7 @@ import com.example.bookingregister.booking.domain.BookingRoomPlanChartPolicy
 import com.example.bookingregister.booking.domain.BookingRoomNightAssignment
 import com.example.bookingregister.account.domain.AccountPermission
 import com.example.bookingregister.account.domain.BackendAccessManager
+import com.example.bookingregister.finance.integration.FinancePreviewAccess
 import com.example.bookingregister.data.AppDatabase
 import com.example.bookingregister.data.repository.BookingRepository
 import com.example.bookingregister.data.repository.BookingRoomPlanReadResolver
@@ -217,6 +218,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                 )
             })
         }
+        FinancePreviewAccess.bindButton(this, hotelRemoteId)
         observeLocalData()
         repository.startRealtimeSync()
         foodBillingRepository.startRealtimeSync()
@@ -270,6 +272,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                         finish()
                     } else {
                         currentPermissions = access.permissions
+                        FinancePreviewAccess.showForVerifiedOwner(this@BookingChartActivity, hotelRemoteId, access)
                     }
                 }
         }

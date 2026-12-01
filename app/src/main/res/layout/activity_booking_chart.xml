@@ -92,6 +92,27 @@
                 app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFinance"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
+                android:fontFamily="sans-serif"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:text="Finance"
+                android:textAllCaps="false"
+                android:textColor="#16847A"
+                android:textSize="14sp"
+                android:visibility="gone"
+                app:backgroundTint="#DDF1EE"
+                app:cornerRadius="8dp"
+                app:strokeColor="#B9E1DB"
+                app:strokeWidth="1dp" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnOccupancySummary"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
