@@ -19,9 +19,8 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.navigation.NavigationBarView
 
 /**
- * First native PMS navigation checkpoint. Existing booking content stays mounted
+ * Native PMS navigation. Existing booking content stays mounted
  * and its original repository, observers, listeners and calculations remain untouched.
- * No Finance engine, database, permission, or cloud changes in this phase.
  */
 internal class PmsFooterNavigation(
     private val activity: AppCompatActivity,
@@ -30,7 +29,8 @@ internal class PmsFooterNavigation(
     private val openRevenue: () -> Unit,
     private val openOccupancy: () -> Unit,
     private val openBalance: () -> Unit,
-    private val openMore: () -> Unit
+    private val openMore: () -> Unit,
+    private val openFinance: () -> View
 ) {
     companion object {
         private const val STAGING_PACKAGE = "com.bookingregister.app.staging"
@@ -41,14 +41,15 @@ internal class PmsFooterNavigation(
             openRevenue: () -> Unit,
             openOccupancy: () -> Unit,
             openBalance: () -> Unit,
-            openMore: () -> Unit
+            openMore: () -> Unit,
+            openFinance: () -> View
         ) {
             if (!isEnabled(activity.packageName)) return
             PmsFooterNavigation(
                 activity,
                 activity.findViewById(R.id.pmsNavigationRoot),
                 activity.findViewById(R.id.pmsContentFrame),
-                openRevenue, openOccupancy, openBalance, openMore
+                openRevenue, openOccupancy, openBalance, openMore, openFinance
             ).install()
         }
     }
@@ -95,7 +96,7 @@ internal class PmsFooterNavigation(
         footer.setOnItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.pms_nav_bookings -> { showBookings(); true }
-                R.id.pms_nav_finance -> { showPage(financePage()); true }
+                R.id.pms_nav_finance -> { showPage(openFinance()); true }
                 R.id.pms_nav_reports -> { showPage(reportsPage()); true }
                 // More launches the existing menu. Do not replace or change the current tab.
                 R.id.pms_nav_more -> { openMore(); false }
@@ -118,29 +119,6 @@ internal class PmsFooterNavigation(
         overlay.addView(page, FrameLayout.LayoutParams(-1, -1))
         overlay.visibility = View.VISIBLE
         back.isEnabled = true
-    }
-
-    private fun financePage(): View {
-        val page = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(24), dp(24), dp(24), dp(24))
-        }
-        page.addView(TextView(activity).apply {
-            text = "Finance"
-            textSize = 25f
-            setTextColor(ink)
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        })
-        page.addView(TextView(activity).apply {
-            text = "Coming in the next development phase"
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(muted)
-            setPadding(0, dp(10), 0, 0)
-        })
-        return page
     }
 
     private fun reportsPage(): View = ScrollView(activity).apply {

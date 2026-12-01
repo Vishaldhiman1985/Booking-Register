@@ -48,7 +48,7 @@ class PmsFooterNavigationTest {
             var balance = 0
             var more = 0
             val host = PmsFooterNavigation(activity, root, frame,
-                { revenue++ }, { occupancy++ }, { balance++ }, { more++ })
+                { revenue++ }, { occupancy++ }, { balance++ }, { more++ }, { TextView(activity).apply { text = "Native Finance" } })
             host.install()
             assertEquals(listOf("Bookings","Finance","Reports","More"),
                 (0 until host.footer.menu.size()).map { host.footer.menu.getItem(it).title.toString() })
@@ -58,6 +58,7 @@ class PmsFooterNavigationTest {
             assertSame(frame, chart.parent)
             assertSame(chart, frame.getChildAt(0))
             assertEquals(R.id.pms_nav_finance, host.footer.selectedItemId)
+            assertEquals("Native Finance", (frame.getChildAt(1) as FrameLayout).getChildAt(0).let { (it as TextView).text.toString() })
 
             host.footer.selectedItemId = R.id.pms_nav_reports
             fun descendants(v: View): List<View> =

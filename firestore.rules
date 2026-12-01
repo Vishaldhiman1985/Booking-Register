@@ -1,3 +1,11 @@
+// Native PMS Finance namespace (staging candidate).
+// hotels/{hotelId}/financeProperties/{propertyKey}/vendors/{vendorId}
+// propertyKey is Booking Register's managed property document ID, or reserved
+// __MAIN_PROPERTY__ for the original single-property hotel.
+// Immutable fields: hotelRemoteId, propertyKey, name (1..120), createdByUid,
+// createdAt (server timestamp), revision (integer 1). Vendor directory only;
+// later financial document types will require their own explicit rules.
+// No generic writable document collections or change to booking paths.
 rules_version = '2';
 
 service cloud.firestore {
@@ -105,6 +113,43 @@ service cloud.firestore {
         allow read: if canReadHotel(hotelId);
         allow create, update: if canManageHotel(hotelId) && scopedToHotel(hotelId);
         allow delete: if canManageHotel(hotelId);
+      }
+
+      // Property-specific Finance namespace. No parent document must be created:
+      // the existing authoritative hotel and managed property are the parents.
+      function financePropertyExists(propertyKey) {
+        let propertyPath = /databases/$(database)/documents/hotels/$(hotelId)/managedProperties/$(propertyKey);
+        return exists(/databases/$(database)/documents/hotels/$(hotelId))
+          && (propertyKey == '__MAIN_PROPERTY__'
+            || (exists(propertyPath)
+              && get(propertyPath).data.hotelRemoteId == hotelId
+              && get(propertyPath).data.get('isDeleted', false) == false));
+      }
+
+      function validFinanceVendor(data, propertyKey, vendorId) {
+        return data.keys().hasAll(['hotelRemoteId', 'propertyKey', 'name',
+            'createdByUid', 'createdAt', 'revision'])
+          && data.keys().hasOnly(['hotelRemoteId', 'propertyKey', 'name',
+            'createdByUid', 'createdAt', 'revision'])
+          && data.hotelRemoteId is string && data.hotelRemoteId.size() > 0
+          && data.hotelRemoteId.size() <= 128 && data.hotelRemoteId == hotelId
+          && data.propertyKey is string && data.propertyKey.size() > 0
+          && data.propertyKey.size() <= 128 && data.propertyKey == propertyKey
+          && vendorId.matches('^[a-f0-9-]{36}$')
+          && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+          && data.name.matches('.*[^ ].*')
+          && data.createdByUid is string && data.createdByUid.size() <= 128
+          && data.createdByUid == request.auth.uid
+          && data.createdAt is timestamp && data.createdAt == request.time
+          && data.revision is int && data.revision == 1;
+      }
+
+      match /financeProperties/{propertyKey}/vendors/{vendorId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+          && validFinanceVendor(request.resource.data, propertyKey, vendorId);
+        // Immutable until the full vendor master/ledger audit policy is implemented.
+        allow update, delete: if false;
       }
 
       match /roomCategories/{categoryId} {

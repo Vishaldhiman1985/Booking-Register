@@ -6,7 +6,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { Timestamp, deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
+import { Timestamp, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, test } from "vitest";
 
 const PROJECT_ID = "demo-booking-register";
@@ -56,6 +56,56 @@ describe("firestore.rules", () => {
 
   beforeEach(async () => env.clearFirestore());
   afterAll(async () => env.cleanup());
+
+  test("native Finance vendors sync within a property and deny cross-account and staff access", async () => {
+    await seedHotel("hotel-a", "owner-a", { role: "OWNER" });
+    await seedHotel("hotel-a", "manager-a", { role: "MANAGER" });
+    await seedHotel("hotel-a", "staff-a");
+    await seedHotel("hotel-b", "owner-b", { role: "OWNER" });
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      for (const id of ["property-a", "property-b"]) {
+        await setDoc(doc(db, "hotels", "hotel-a", "managedProperties", id), {
+          hotelRemoteId: "hotel-a", propertyName: id, isDeleted: false,
+        });
+      }
+    });
+    const id = "01234567-89ab-4cde-8f01-23456789abcd";
+    const owner = env.authenticatedContext("owner-a").firestore();
+    const manager = env.authenticatedContext("manager-a").firestore();
+    const vendor = (db: typeof owner, property: string) =>
+      doc(db, "hotels", "hotel-a", "financeProperties", property, "vendors", id);
+    const payload = {
+      hotelRemoteId: "hotel-a", propertyKey: "property-a", name: "Metro",
+      createdByUid: "owner-a", createdAt: serverTimestamp(), revision: 1,
+    };
+    await assertSucceeds(setDoc(vendor(owner, "property-a"), payload));
+    const sameProperty = await assertSucceeds(getDoc(vendor(manager, "property-a")));
+    if (sameProperty.get("name") !== "Metro") throw new Error("Vendor did not sync");
+    const other = await assertSucceeds(getDocs(collection(manager, "hotels", "hotel-a", "financeProperties", "property-b", "vendors")));
+    if (!other.empty) throw new Error("Vendor leaked into another property");
+    await assertFails(getDoc(vendor(env.authenticatedContext("staff-a").firestore(), "property-a")));
+    await assertFails(getDoc(vendor(env.authenticatedContext("owner-b").firestore(), "property-a")));
+    await assertFails(getDoc(vendor(env.unauthenticatedContext().firestore(), "property-a")));
+    await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(), "hotels", "hotel-a", "financeProperties", "property-a", "vendors")));
+    await assertFails(setDoc(vendor(owner, "property-b"), payload));
+    await assertFails(setDoc(vendor(owner, "missing"), { ...payload, propertyKey: "missing" }));
+    const second = doc(owner, "hotels", "hotel-a", "financeProperties", "property-b", "vendors", id);
+    const validSecond = { ...payload, propertyKey: "property-b" };
+    await assertFails(setDoc(second, { ...validSecond, createdByUid: "manager-a" }));
+    await assertFails(setDoc(second, { ...validSecond, name: "x".repeat(121) }));
+    await assertFails(setDoc(second, { ...validSecond, name: 1 }));
+    await assertFails(setDoc(second, { ...validSecond, revision: -1 }));
+    await assertFails(setDoc(second, { ...validSecond, createdAt: Timestamp.fromMillis(1) }));
+    await assertFails(setDoc(second, { ...validSecond, role: "OWNER" }));
+    await assertFails(setDoc(second, { hotelRemoteId: "hotel-a" }));
+    await assertSucceeds(setDoc(second, validSecond));
+    await assertFails(updateDoc(vendor(owner, "property-a"), { propertyKey: "property-b" }));
+    await assertFails(updateDoc(vendor(owner, "property-a"), { name: "Changed" }));
+    await assertFails(deleteDoc(vendor(owner, "property-a")));
+    await assertFails(setDoc(vendor(env.authenticatedContext("staff-a").firestore(), "property-b"), validSecond));
+    await assertFails(setDoc(doc(owner, "hotels", "hotel-a", "financeProperties", "property-a", "expenses", id), { amount: 100 }));
+  });
 
   test("unauthenticated access is denied", async () => {
     await seedHotel("hotel-a", "owner-a", { role: "OWNER" });
