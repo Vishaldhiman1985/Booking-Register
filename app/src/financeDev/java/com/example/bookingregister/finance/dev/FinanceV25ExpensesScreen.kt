@@ -31,15 +31,16 @@ internal class FinanceV25ExpensesScreen(
     private val onOpenVendorProfile: (String) -> Unit,
     private val onLongPressExpense: (String) -> Unit
 ) {
-    private val green = Color.rgb(0, 110, 60)
-    private val ink = Color.rgb(18, 35, 55)
-    private val muted = Color.rgb(100, 112, 126)
+    private val orderLabels = HotelPurchaseOrderLabels(activity)
+    private val green = FinanceUi.green
+    private val ink = FinanceUi.ink
+    private val muted = FinanceUi.muted
     private val red = Color.rgb(191, 38, 48)
     private val amber = Color.rgb(164, 104, 0)
     private val blue = Color.rgb(22, 110, 195)
     private val mint = Color.rgb(232, 247, 236)
     private val paper = Color.WHITE
-    private val edge = Color.rgb(222, 231, 228)
+    private val edge = FinanceUi.edge
     private val smallDate = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
     private val monthText = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
     private val prefs = activity.getSharedPreferences("finance_dev_v25_expense_period_ui", Context.MODE_PRIVATE)
@@ -646,7 +647,7 @@ internal class FinanceV25ExpensesScreen(
                 }, LinearLayout.LayoutParams(dp(36), dp(43)))
                 addView(gap(8))
                 addView(col().apply {
-                    val title = e.title.removePrefix("Payment · ").removePrefix("Bill · ")
+                    val title = orderLabels.title(e.title, e.billId).removePrefix("Payment · ").removePrefix("Bill · ")
                     addView(text(title, 13f, ink, true).apply { maxLines = 2 })
                     addView(text("${e.vendor} · ${e.date}", 10f, muted).apply { maxLines = 2 })
                     addView(gap(4))
@@ -659,7 +660,7 @@ internal class FinanceV25ExpensesScreen(
                     addView(text("›", 19f, muted).apply { gravity = Gravity.END })
                 }, LinearLayout.LayoutParams(dp(91), -2))
                 isClickable = true; isFocusable = true
-                contentDescription = "Open ${e.title} · ${e.date} · $amountText"
+                contentDescription = "Open ${orderLabels.title(e.title, e.billId)} · ${e.date} · $amountText"
                 setOnClickListener {
                     FinanceUnifiedStatementScreen(activity, onChanged)
                         .openExpenseEvent(e.id, drafts, onManualActions)

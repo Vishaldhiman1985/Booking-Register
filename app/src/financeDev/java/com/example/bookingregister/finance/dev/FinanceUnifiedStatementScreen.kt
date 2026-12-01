@@ -32,15 +32,16 @@ internal class FinanceUnifiedStatementScreen(
     private val activity:AppCompatActivity,
     private val onChanged:()->Unit
 ) {
-    private val ink=Color.rgb(27,43,61)
-    private val green=Color.rgb(7,111,75)
+    private val orderLabels=HotelPurchaseOrderLabels(activity)
+    private val ink=FinanceUi.ink
+    private val green=FinanceUi.green
     private val red=Color.rgb(177,55,67)
     private val amber=Color.rgb(157,99,27)
     private var onUnpaidClick:()->Unit = {}
     fun withUnpaidAction(action:()->Unit):FinanceUnifiedStatementScreen {
         onUnpaidClick=action;return this
     }
-    private val muted=Color.rgb(105,116,132)
+    private val muted=FinanceUi.muted
     private val surface=Color.rgb(246,248,250)
     private val rule=Color.rgb(228,232,237)
     private val dayFormat=DateTimeFormatter.ofPattern("dd MMM",Locale.ENGLISH)
@@ -169,7 +170,7 @@ internal class FinanceUnifiedStatementScreen(
             addView(txt(LocalDate.parse(event.date).year.toString(),10f,false,muted))
         },LinearLayout.LayoutParams(dp(60),-2))
         head.addView(col().apply {
-            addView(txt(event.title,14f,true).apply { maxLines=2 })
+            addView(txt(orderLabels.title(event.title,event.billId),14f,true).apply { maxLines=2 })
             addView(space(3))
             addView(txt(event.detail,11f,false,muted))
             if(event.type=="BILL") {
@@ -224,7 +225,7 @@ internal class FinanceUnifiedStatementScreen(
             if(!b.vendorId.startsWith("employee:") && b.vendorId!="no_payee") add("Vendor ledger")
             if(b.source=="MANUAL")add("Edit / delete draft (reason required)")
         }
-        AlertDialog.Builder(activity).setTitle(b.title)
+        AlertDialog.Builder(activity).setTitle(orderLabels.title(b.title,b.id))
             .setMessage("Bill ${money(b.amount)}\nPaid ${money(b.paid)}\nDue ${money(b.due)}\n${b.status}")
             .setItems(choices.toTypedArray()) { _,index ->
                 when(choices[index]) {
@@ -248,7 +249,7 @@ internal class FinanceUnifiedStatementScreen(
             return
         }
         val actions=arrayOf("Open Vendor Ledger","Reverse incorrect payment entry")
-        AlertDialog.Builder(activity).setTitle(event.title).setItems(actions) { _,which ->
+        AlertDialog.Builder(activity).setTitle(orderLabels.title(event.title,event.billId)).setItems(actions) { _,which ->
             when(which) {
                 0 -> showVendorLedger(event.vendorId)
                 1 -> {
@@ -281,7 +282,7 @@ internal class FinanceUnifiedStatementScreen(
                 if(lines.isEmpty())append("No dated payments in the Finance ledger.")
                 else lines.forEach { append("${it.date} · ${it.type} · ${money(it.amount)}\n${it.detail}\n\n") }
             }
-            AlertDialog.Builder(activity).setTitle(bill.title).setMessage(detail)
+            AlertDialog.Builder(activity).setTitle(orderLabels.title(bill.title,bill.id)).setMessage(detail)
                 .setPositiveButton("Close",null).show()
         }
     }
@@ -307,7 +308,7 @@ internal class FinanceUnifiedStatementScreen(
                     }
                     event.vendorId.isNotBlank() && event.vendorId != "no_payee" ->
                         showVendorLedger(event.vendorId)
-                    else -> AlertDialog.Builder(activity).setTitle(event.title)
+                    else -> AlertDialog.Builder(activity).setTitle(orderLabels.title(event.title,event.billId))
                         .setMessage("${event.date}\n${event.detail}\n${money(event.amount)}")
                         .setPositiveButton("Close", null).show()
                 }
@@ -436,7 +437,7 @@ internal class FinanceUnifiedStatementScreen(
                     val item=col().apply { setPadding(dp(12),dp(12),dp(12),dp(12));background=rounded(surface,12) }
                     item.addView(row().apply {
                         addView(col().apply {
-                            addView(txt(bill.title,14f,true))
+                            addView(txt(orderLabels.title(bill.title,bill.id),14f,true))
                             addView(txt("${bill.vendor} · ${bill.period}",11f,false,muted))
                             addView(txt("${bill.source} · Due ${bill.dueDate}",10f,false,muted))
                         },LinearLayout.LayoutParams(0,-2,1f))
@@ -482,7 +483,7 @@ internal class FinanceUnifiedStatementScreen(
             form.addView(space(12))
             field(form,"PAYMENT AMOUNT",amount);field(form,"ACTUAL PAYMENT DATE",date)
             field(form,"METHOD",method);field(form,"REFERENCE",reference)
-            val alert=AlertDialog.Builder(activity).setTitle("Pay · ${bill.title}")
+            val alert=AlertDialog.Builder(activity).setTitle("Pay · ${orderLabels.title(bill.title,bill.id)}")
                 .setView(ScrollView(activity).apply { addView(form) })
                 .setNegativeButton("Cancel",null).setPositiveButton("Record Payment",null).create()
             alert.setOnShowListener { alert.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -529,7 +530,7 @@ internal class FinanceUnifiedStatementScreen(
                 ?: run { toast("Advance already settled");return }
             val bills=store.outstanding().filter { it.vendorId==advance.vendorId }
             if(bills.isEmpty()) { toast("This vendor has no unpaid bill to allocate against");return }
-            val labels=bills.map { "${it.title} · ${it.period} · Due ${money(it.due)}" }
+            val labels=bills.map { "${orderLabels.title(it.title,it.id)} · ${it.period} · Due ${money(it.due)}" }
             AlertDialog.Builder(activity).setTitle("Apply ${money(advance.available)} advance")
                 .setItems(labels.toTypedArray()) { _,index ->
                     val bill=bills[index]
@@ -537,7 +538,7 @@ internal class FinanceUnifiedStatementScreen(
                     val amount=edit(money(minOf(advance.available,bill.due)).removePrefix("₹").replace(",",""),"Amount ₹",true)
                     field(form,"AMOUNT TO ADJUST",amount)
                     form.addView(txt("This uses an existing advance; no new cash payment will be recorded.",12f,false,muted))
-                    val alert=AlertDialog.Builder(activity).setTitle("Allocate to ${bill.title}")
+                    val alert=AlertDialog.Builder(activity).setTitle("Allocate to ${orderLabels.title(bill.title,bill.id)}")
                         .setView(form).setNegativeButton("Cancel",null).setPositiveButton("Allocate",null).create()
                     alert.setOnShowListener { alert.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         try {
@@ -589,7 +590,7 @@ internal class FinanceUnifiedStatementScreen(
                 val open = store.bills().filter { it.vendorId == vendorId && it.due > 0L }
                 if(open.isEmpty()) { toast("No outstanding vendor bills");return }
                 AlertDialog.Builder(activity).setTitle("Select bill to pay")
-                    .setItems(open.map { "${it.title} · ${it.period} · ${money(it.due)} due" }.toTypedArray()) { _, index ->
+                    .setItems(open.map { "${orderLabels.title(it.title,it.id)} · ${it.period} · ${money(it.due)} due" }.toTypedArray()) { _, index ->
                         showPaymentDialog(open[index].id)
                     }.setNegativeButton("Cancel",null).show()
             }

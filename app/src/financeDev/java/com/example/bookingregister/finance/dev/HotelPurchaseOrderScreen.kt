@@ -40,20 +40,20 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     private var editingOrder: HotelPurchaseOrder? = null
 
     private fun dp(n: Int) = (activity.resources.displayMetrics.density * n + 0.5f).toInt()
-    private val green = Color.rgb(0, 115, 46)
-    private val dark = Color.rgb(31, 42, 59)
-    private val pale = Color.rgb(227, 247, 238)
-    private val light = Color.rgb(247, 247, 251)
+    private val green = FinanceUi.green
+    private val dark = FinanceUi.ink
+    private val pale = FinanceUi.mint
+    private val light = FinanceUi.surface
     private val pageBackground = Color.WHITE
     private val neutralCard = Color.rgb(251, 251, 253)
     private val neutralStroke = Color.rgb(224, 226, 232)
-    private val blue = Color.rgb(28, 102, 225)
+    private val blue = FinanceUi.blue
     private val blueCard = Color.rgb(245, 249, 255)
     private val blueStroke = Color.rgb(201, 221, 255)
-    private val orange = Color.rgb(245, 124, 0)
+    private val orange = FinanceUi.amber
     private val orangeCard = Color.rgb(255, 249, 244)
     private val orangeStroke = Color.rgb(255, 224, 196)
-    private val red = Color.rgb(214, 48, 49)
+    private val red = FinanceUi.red
     private val redBadge = Color.rgb(255, 230, 226)
     private val greenCard = Color.rgb(244, 252, 246)
     private val greenStroke = Color.rgb(205, 236, 213)
@@ -71,7 +71,8 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         textSize = 13f
         minHeight = dp(48)
         setTextColor(dark)
-        backgroundTintList = android.content.res.ColorStateList.valueOf(pale)
+        background = FinanceUi.shape(activity,pale,pale,12)
+        stateListAnimator = null
         setOnClickListener { onClick() }
     }
     private fun space(px: Int) = Space(activity).apply { minimumHeight = dp(px) }
@@ -86,69 +87,46 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             if (stroke != null) setStroke(dp(1), stroke)
         }
 
-    private fun homeCard(
-        title: String,
-        subtitle: String,
-        count: Int,
-        cardColor: Int,
-        borderColor: Int,
-        accentColor: Int,
-        badgeColor: Int,
-        iconGlyph: String,
-        onClick: () -> Unit
-    ): View = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        background = rounded(cardColor, borderColor, 22)
-        elevation = dp(2).toFloat()
-        setPadding(dp(18), dp(18), dp(18), dp(18))
-        isClickable = true
-        isFocusable = true
-        setOnClickListener { onClick() }
-
-        val iconWrap = FrameLayout(activity).apply {
-            val bubble = TextView(activity).apply {
-                text = iconGlyph
-                textSize = 22f
-                gravity = Gravity.CENTER
-                setTextColor(accentColor)
-                background = rounded(Color.TRANSPARENT, Color.TRANSPARENT, 16)
-            }
-            addView(bubble, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER))
+    private fun queueTile(title: String, count: Int, subtitle: String, tint: Int, accent: Int, target: String): View =
+        FinanceUi.card(activity, tint).apply {
+            minimumHeight = dp(116)
+            addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(text(count.toString(), 28f, true).apply { setTextColor(accent) }, LinearLayout.LayoutParams(0,-2,1f))
+                addView(text("›", 24f, true).apply { setTextColor(accent) })
+            })
+            addView(text(title, 15f, true))
+            addView(text(subtitle, 12f).apply { setTextColor(FinanceUi.muted) })
+            isFocusable = true
+            setOnClickListener { page = target; renderPage() }
         }
-        addView(iconWrap, LinearLayout.LayoutParams(dp(52), dp(52)))
 
-        addView(View(activity).apply { setBackgroundColor(borderColor) }, LinearLayout.LayoutParams(dp(1), dp(42)).apply { marginStart = dp(14); marginEnd = dp(16) })
+    private fun orderCard(order: HotelPurchaseOrder, status: String, accent: Int, tint: Int, open: () -> Unit): View =
+        FinanceUi.card(activity).apply {
+            val day = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.ENGLISH).format(java.util.Date(order.createdAtMillis))
+            addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(text(orders.displayNumber(order.id), 16f, true), LinearLayout.LayoutParams(0,-2,1f))
+                addView(text("›", 24f, true).apply { setTextColor(green) })
+            })
+            addView(text(order.vendorName, 15f, true))
+            addView(text("$day · ${order.lines.size} items", 12f).apply { setTextColor(FinanceUi.muted) })
+            addView(space(8))
+            addView(text(status, 12f, true).apply {
+                setTextColor(accent)
+                background = rounded(tint, tint, 8)
+                setPadding(dp(8),dp(5),dp(8),dp(5))
+            }, LinearLayout.LayoutParams(-2,-2))
+            isFocusable = true
+            setOnClickListener { open() }
+        }
 
-        val textCol = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(text(title, 18f, true).apply { setTextColor(Color.BLACK) })
-            addView(text(subtitle, 12f, false).apply { setTextColor(Color.rgb(88, 96, 110)) })
-        }
-        addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-        val rightCol = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val badge = TextView(activity).apply {
-            text = count.toString()
-            textSize = 17f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setTextColor(accentColor)
-            background = rounded(badgeColor, null, 18)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            minWidth = dp(54)
-        }
-        rightCol.addView(badge)
-        rightCol.addView(TextView(activity).apply {
-            text = "›"
-            textSize = 26f
-            setTextColor(dark)
-            gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(14) })
-        addView(rightCol)
+    private fun emptyQueue(root: LinearLayout, message: String) {
+        root.addView(FinanceUi.card(activity).apply {
+            addView(text(message,14f).apply { setTextColor(FinanceUi.muted) })
+        })
     }
 
     private data class HomeBuckets(
@@ -185,14 +163,22 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
     }
 
     private fun sectionScreenHeader(root: LinearLayout, title: String, subtitle: String) {
-        root.addView(button("‹ Back to Purchase") {
-            page = "HOME"
-            renderPage()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)))
-        root.addView(space(6))
-        root.addView(text(title, 22f, true).apply { setTextColor(Color.BLACK) })
-        root.addView(text(subtitle, 13f).apply { setTextColor(Color.rgb(88, 96, 110)) })
-        root.addView(space(12))
+        root.addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text("‹", 28f, true).apply {
+                gravity = Gravity.CENTER
+                contentDescription = "Back"
+                isFocusable = true
+                setOnClickListener { navigateBack() }
+            }, LinearLayout.LayoutParams(dp(48),dp(48)))
+            addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(text(title,21f,true))
+                addView(text(subtitle,12f).apply { setTextColor(FinanceUi.muted) })
+            }, LinearLayout.LayoutParams(0,-2,1f))
+        })
+        root.addView(space(8))
     }
     private fun masterItems(): List<HotelPurchaseItem> = customItems.catalogItems()
     private fun chosenVendor(): HotelPurchaseVendor? = vendors.all().firstOrNull { it.id == selectedVendorId }
@@ -226,11 +212,20 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         val root = host ?: return
         root.removeAllViews()
         root.orientation = LinearLayout.VERTICAL
-        mainToolbar?.visibility = if (page == "CREATE") View.GONE else View.VISIBLE
+        mainToolbar?.visibility = if (page == "HOME") View.VISIBLE else View.GONE
         if (page == "CREATE") {
             // Keep the two independently scrolling catalog rails and a fixed review footer.
             drawCreate(root)
             return
+        }
+        when (page) {
+            "REVIEW" -> sectionScreenHeader(root, "Review Order", "Check items and quantities")
+            "DRAFTS" -> sectionScreenHeader(root, "Draft Orders", "Continue a saved order")
+            "PENDING_DELIVERY" -> sectionScreenHeader(root, "Pending Delivery", "Orders awaiting delivery")
+            "SHORT_DELIVERY" -> sectionScreenHeader(root, "Short Delivery", "Orders with missing items")
+            "PENDING_INVOICE" -> sectionScreenHeader(root, "Pending Invoice", "Goods received · Awaiting bill")
+            "DELIVERED" -> sectionScreenHeader(root, "Delivered", "Completed orders and bills")
+            "ARCHIVE" -> sectionScreenHeader(root, "Archived Orders", "Order history")
         }
         // Every non-catalog purchase page scrolls vertically. Previously these pages
         // were rendered in a fixed, non-scrollable FrameLayout on the Finance tab.
@@ -241,7 +236,6 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         val scroller = ScrollView(activity).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = true
-            isFillViewport = true
             addView(content)
         }
         root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -276,234 +270,107 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
 
     private fun drawHome(root: LinearLayout) {
         root.setBackgroundColor(pageBackground)
-        root.setPadding(dp(12), dp(10), dp(12), dp(30))
         val buckets = homeBuckets()
-
-        root.addView(space(6))
-        val createCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = rounded(Color.rgb(241, 250, 244), green, 22)
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            elevation = dp(2).toFloat()
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                val available = vendors.all().filter { it.suppliedCategoryIds.isNotEmpty() }
-                if (available.isEmpty()) {
-                    Toast.makeText(activity, "Select a vendor configured in Finance Settings > Masters > Vendor Master", Toast.LENGTH_LONG).show()
-                } else {
-                    selectedQuantities.clear()
-                    selectedUnits.clear()
-                    selectedVendorId = available.first().id
-                    selectedCategoryId = null
-                    editingOrder = null
-                    query = ""
-                    page = "CREATE"
-                    renderPage()
-                }
+        root.addView(FinanceUi.action(activity, "+  Create New Order", true) {
+            val available = vendors.all().filter { it.suppliedCategoryIds.isNotEmpty() }
+            if (available.isEmpty()) {
+                Toast.makeText(activity, "Select a vendor configured in Finance Settings > Masters > Vendor Master", Toast.LENGTH_LONG).show()
+            } else {
+                selectedQuantities.clear()
+                selectedUnits.clear()
+                selectedVendorId = available.first().id
+                selectedCategoryId = null
+                editingOrder = null
+                query = ""
+                page = "CREATE"
+                renderPage()
             }
-            addView(TextView(activity).apply {
-                text = "+"
-                textSize = 34f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(green)
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(dp(38), dp(38)))
-            addView(text("Create New Order", 20f, true).apply {
-                setTextColor(Color.BLACK)
-                setPadding(dp(10), 0, 0, 0)
-            })
+        })
+        root.addView(space(8))
+        root.addView(FinanceUi.action(activity, "▦  Monthly Stock") {
+            HotelMonthlyStockLedgerScreen(activity).show()
+        })
+        root.addView(space(20))
+        root.addView(text("Orders to complete", 17f, true))
+        root.addView(space(4))
+        root.addView(text("${buckets.awaitingDelivery.size + buckets.shortages.size + buckets.pendingInvoice.size} orders need attention", 13f).apply {
+            setTextColor(FinanceUi.muted)
+        })
+        root.addView(space(10))
+        fun pair(first: View, second: View) {
+            root.addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(first, LinearLayout.LayoutParams(0,-1,1f).apply { marginEnd = dp(5) })
+                addView(second, LinearLayout.LayoutParams(0,-1,1f).apply { marginStart = dp(5) })
+            }, LinearLayout.LayoutParams(-1,-2))
+            root.addView(space(10))
         }
-        root.addView(createCard, LinearLayout.LayoutParams(-1, -2))
-
-        root.addView(space(16))
-        root.addView(homeCard(
-            title = "Drafts",
-            subtitle = "Incomplete orders",
-            count = buckets.drafts.size,
-            cardColor = neutralCard,
-            borderColor = neutralStroke,
-            accentColor = Color.rgb(88, 96, 110),
-            badgeColor = Color.rgb(242, 244, 247),
-            iconGlyph = "📝"
-        ) {
-            page = "DRAFTS"
-            renderPage()
-        }, LinearLayout.LayoutParams(-1, -2))
-
-        root.addView(space(12))
-        root.addView(homeCard(
-            title = "Pending Delivery",
-            subtitle = "Orders awaiting delivery",
-            count = buckets.awaitingDelivery.size,
-            cardColor = blueCard,
-            borderColor = blueStroke,
-            accentColor = blue,
-            badgeColor = Color.rgb(232, 242, 255),
-            iconGlyph = "🚚"
-        ) {
-            page = "PENDING_DELIVERY"
-            renderPage()
-        }, LinearLayout.LayoutParams(-1, -2))
-
-        root.addView(space(12))
-        root.addView(homeCard(
-            title = "Short Delivery",
-            subtitle = "Missing items to resolve",
-            count = buckets.shortages.size,
-            cardColor = orangeCard,
-            borderColor = orangeStroke,
-            accentColor = orange,
-            badgeColor = redBadge,
-            iconGlyph = "⚠"
-        ) {
-            page = "SHORT_DELIVERY"
-            renderPage()
-        }, LinearLayout.LayoutParams(-1, -2))
-
-        root.addView(space(12))
-        root.addView(homeCard(
-            title = "Pending Invoice",
-            subtitle = "Goods received · Awaiting vendor bill",
-            count = buckets.pendingInvoice.size,
-            cardColor = orangeCard,
-            borderColor = orangeStroke,
-            accentColor = orange,
-            badgeColor = redBadge,
-            iconGlyph = "🧾"
-        ) {
-            page = "PENDING_INVOICE"
-            renderPage()
-        }, LinearLayout.LayoutParams(-1, -2))
-
-        root.addView(space(12))
-        root.addView(homeCard(
-            title = "Delivered",
-            subtitle = "Completed orders & bill references",
-            count = buckets.delivered.size,
-            cardColor = greenCard,
-            borderColor = greenStroke,
-            accentColor = green,
-            badgeColor = pale,
-            iconGlyph = "📄"
-        ) {
-            page = "DELIVERED"
-            renderPage()
-        }, LinearLayout.LayoutParams(-1, -2))
-        // FINANCE_PURCHASE_STOCK_HOME_V18: direct, visible stock access without a menu.
-        root.addView(space(12))
-        root.addView(LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.rgb(241, 250, 247), Color.rgb(188, 223, 211), 22)
-            elevation = dp(2).toFloat()
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            isClickable = true
-            isFocusable = true
-            contentDescription = "Open Monthly Stock"
-            addView(text("▦", 29f, true).apply {
-                setTextColor(green)
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(dp(54), dp(52)))
-            addView(LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(text("Monthly Stock", 18f, true))
-                addView(text("Opening / Purchases / Closing", 12f).apply {
-                    setTextColor(Color.rgb(96, 113, 107))
-                    setPadding(0, dp(4), 0, 0)
-                })
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(text("›", 25f, true).apply { setTextColor(green) })
-            setOnClickListener { HotelMonthlyStockLedgerScreen(activity).show() } // FINANCE_STOCK_LEDGER_DIRECT_V18
-        }, LinearLayout.LayoutParams(-1, -2))
+        pair(
+            queueTile("Pending Delivery", buckets.awaitingDelivery.size, "Awaiting goods", FinanceUi.blueTint, blue, "PENDING_DELIVERY"),
+            queueTile("Pending Invoice", buckets.pendingInvoice.size, "Awaiting bill", FinanceUi.amberTint, orange, "PENDING_INVOICE")
+        )
+        pair(
+            queueTile("Short Delivery", buckets.shortages.size, "Missing items", FinanceUi.redTint, red, "SHORT_DELIVERY"),
+            queueTile("Drafts", buckets.drafts.size, "Not yet placed", FinanceUi.surface, FinanceUi.muted, "DRAFTS")
+        )
+        root.addView(space(8))
+        root.addView(text("Order history",17f,true))
+        root.addView(space(8))
+        root.addView(queueTile("Delivered", buckets.delivered.size, "Completed orders & bill references", FinanceUi.mint, green, "DELIVERED"))
     }
 
     private fun drawPendingDelivery(root: LinearLayout) {
         val queue = homeBuckets().awaitingDelivery
-        sectionScreenHeader(root, "Pending Delivery", "Orders awaiting delivery")
-        if (queue.isEmpty()) {
-            root.addView(text("No orders are awaiting delivery.", 14f).apply { setTextColor(Color.rgb(88, 96, 110)) })
-            return
-        }
+        if (queue.isEmpty()) emptyQueue(root, "No orders are awaiting delivery.")
         queue.forEach { order ->
-            root.addView(button("${order.vendorName}  •  ${order.lines.size} items  ›") {
-                openPlacedOrder(order)
-            }, LinearLayout.LayoutParams(-1, dp(56)))
+            root.addView(orderCard(order,"Receive delivery",blue,FinanceUi.blueTint) { openPlacedOrder(order) })
             root.addView(space(8))
         }
     }
 
     private fun drawShortDelivery(root: LinearLayout) {
         val queue = homeBuckets().shortages
-        sectionScreenHeader(root, "Short Delivery", "Orders with missing items")
-        if (queue.isEmpty()) {
-            root.addView(text("No orders currently have missing items.", 14f).apply { setTextColor(Color.rgb(88, 96, 110)) })
-            return
-        }
+        if (queue.isEmpty()) emptyQueue(root, "No orders currently have missing items.")
         queue.forEach { order ->
             val balances = HotelPurchaseGoodsReceiptPolicy.remaining(order, receipts.forOrder(order.id))
             val shortLines = order.lines.count { (balances[it.itemId] ?: 0.0) > 0.000001 }
-            root.addView(button("${order.vendorName}  •  $shortLines missing item(s)  ›") {
-                HotelPurchaseSimpleDeliveryScreen(activity).open(order) { renderPage() }
-            }, LinearLayout.LayoutParams(-1, dp(58)))
+            root.addView(orderCard(order,"$shortLines missing items",red,FinanceUi.redTint) { openPlacedOrder(order) })
             root.addView(space(8))
         }
     }
 
     private fun drawPendingInvoice(root: LinearLayout) {
         val queue = homeBuckets().pendingInvoice
-        sectionScreenHeader(root, "Pending Invoice", "Goods reconciled; vendor bill not yet recorded")
-        if (queue.isEmpty()) {
-            root.addView(text("No orders are waiting for invoices.", 14f))
-            return
-        }
-        queue.groupBy { it.vendorId }.forEach { (_, grouped) ->
-            root.addView(text(grouped.first().vendorName, 17f, true))
-            root.addView(space(6))
-            grouped.forEach { order ->
-                val closed = closures.get(order.id)
-                val day = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault())
-                    .format(java.util.Date(closed.closedAtMillis))
-                root.addView(button("Order ${order.id.take(8)} · Goods $day · Record Invoice  ›") {
-                    HotelPurchaseSimpleDeliveryScreen(activity).showPendingInvoice(order) { renderPage() }
-                }, LinearLayout.LayoutParams(-1, dp(60)))
-                root.addView(space(7))
-            }
-            root.addView(space(12))
+        if (queue.isEmpty()) emptyQueue(root, "No orders are waiting for invoices.")
+        queue.forEach { order ->
+            val closed = closures.get(order.id)
+            val day = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.ENGLISH)
+                .format(java.util.Date(closed.closedAtMillis))
+            root.addView(orderCard(order,"Goods received $day · Record invoice",orange,FinanceUi.amberTint) {
+                HotelPurchaseSimpleDeliveryScreen(activity).showPendingInvoice(order) { renderPage() }
+            })
+            root.addView(space(8))
         }
     }
 
     private fun drawDelivered(root: LinearLayout) {
         val queue = homeBuckets().delivered
-        sectionScreenHeader(root, "Delivered", "Completed orders & bill references")
-        if (queue.isEmpty()) {
-            root.addView(text("No delivered orders yet.", 14f).apply { setTextColor(Color.rgb(88, 96, 110)) })
-            return
-        }
-        queue.groupBy { it.vendorId }.forEach { (_, grouped) ->
-            root.addView(text(grouped.first().vendorName, 17f, true))
-            root.addView(space(6))
-            grouped.forEach { order ->
-                val recorded = receipts.forOrder(order.id)
-                val countUnavailable = closures.get(order.id).unavailable.count { it.value > 0.000001 }
-                root.addView(button("Order ${order.id.take(8)} · ${recorded.size} deliveries · $countUnavailable unavailable  ›") {
-                    HotelPurchaseSimpleDeliveryScreen(activity).showHistory(order)
-                }, LinearLayout.LayoutParams(-1, dp(60)))
-                root.addView(space(7))
-            }
-            root.addView(space(12))
+        if (queue.isEmpty()) emptyQueue(root, "No delivered orders yet.")
+        queue.forEach { order ->
+            val recorded = receipts.forOrder(order.id)
+            val unavailable = closures.get(order.id).unavailable.count { it.value > 0.000001 }
+            root.addView(orderCard(order,"${recorded.size} deliveries · $unavailable unavailable",green,pale) {
+                HotelPurchaseSimpleDeliveryScreen(activity).showHistory(order)
+            })
+            root.addView(space(8))
         }
     }
 
     private fun drawDrafts(root: LinearLayout) {
-        root.addView(button("‹ Back to Pending") { page = "HOME"; renderPage() })
-        root.addView(text("Draft Orders", 19f, true))
-        root.addView(space(8))
         val drafts = orders.all().filter(::isDraft)
-        if (drafts.isEmpty()) root.addView(text("No saved drafts."))
+        if (drafts.isEmpty()) emptyQueue(root, "No saved drafts.")
         drafts.forEach { order ->
-            root.addView(button("${order.vendorName}   •   ${order.lines.size} items   ›") {
+            root.addView(orderCard(order,"Continue draft",FinanceUi.muted,FinanceUi.surface) {
                 editingOrder = order
                 selectedVendorId = order.vendorId
                 selectedQuantities.clear()
@@ -511,13 +378,14 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
                 order.lines.forEach { selectedQuantities[it.itemId] = it.quantity; selectedUnits[it.itemId] = it.unit }
                 page = "REVIEW"
                 renderPage()
-            }, LinearLayout.LayoutParams(-1, dp(53)))
+            })
+            root.addView(space(8))
         }
     }
 
     private fun drawCreate(root: LinearLayout) {
         val availableVendors = vendors.all().filter { it.suppliedCategoryIds.isNotEmpty() }
-        if (availableVendors.isEmpty()) { page = "HOME"; drawHome(root); return }
+        if (availableVendors.isEmpty()) { page = "HOME"; renderPage(); return }
         if (selectedVendorId !in availableVendors.map { it.id }) selectedVendorId = availableVendors.first().id
         // Compact navigation: back, vendor dropdown and menu on one row.
         val selectorRow = LinearLayout(activity).apply {
@@ -586,9 +454,11 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
 
     private fun formatQty(n: Double): String = if (n % 1.0 == 0.0) n.toLong().toString() else n.toString()
     private fun drawReview(root: LinearLayout) {
-        root.addView(text("Review Order", 19f, true))
-        root.addView(space(8))
-        root.addView(text("Vendor: ${chosenVendor()?.name ?: editingOrder?.vendorName.orEmpty()}", 15f, true))
+        root.addView(FinanceUi.card(activity).apply {
+            addView(text("Supplier",12f).apply { setTextColor(FinanceUi.muted) })
+            addView(text(chosenVendor()?.name ?: editingOrder?.vendorName.orEmpty(), 17f, true))
+            editingOrder?.let { addView(text(orders.displayNumber(it.id),13f,true).apply { setTextColor(green) }) }
+        })
         root.addView(space(9))
         val lines = allSelectedLines()
         if (lines.isEmpty()) root.addView(text("No items selected"))
@@ -634,9 +504,11 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         root.addView(space(12))
         root.addView(text("Total Items: ${lines.size}", 16f, true))
         root.addView(space(12))
-        root.addView(button("Add More Items") { page = "CREATE"; renderPage() })
-        root.addView(button("Save Draft") { persist("DRAFT", share = false) })
-        root.addView(button("Place Order & Share") { persist("PLACED", share = true) })
+        root.addView(FinanceUi.action(activity,"Place Order & Share",true) { persist("PLACED", share = true) })
+        root.addView(space(8))
+        root.addView(FinanceUi.action(activity,"Save Draft") { persist("DRAFT", share = false) })
+        root.addView(space(8))
+        root.addView(FinanceUi.action(activity,"+ Add More Items") { page = "CREATE"; renderPage() })
 
     }
     private fun persist(status: String, share: Boolean) {
@@ -667,7 +539,7 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         val message = buildString {
             appendLine("PURCHASE ORDER")
             appendLine("Vendor: ${order.vendorName}")
-            appendLine("Order ID: ${order.id.take(8)}")
+            appendLine("Order No: ${orders.displayNumber(order.id)}")
             appendLine()
             order.lines.forEachIndexed { index, line -> appendLine("${index + 1}. ${line.itemName} - ${formatQty(line.quantity)} ${line.unit}") }
             appendLine()
@@ -677,8 +549,6 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
         activity.startActivity(Intent.createChooser(intent, "Share purchase order"))
     }
     private fun drawArchive(root: LinearLayout) {
-        root.addView(button("‹ Back to Pending") { page = "HOME"; renderPage() })
-        root.addView(text("Archived Orders", 19f, true))
         val archived = orders.all().filter(::isArchived)
         if (archived.isEmpty()) root.addView(text("No completed orders yet"))
         val invoiceStore = HotelPurchaseInvoiceStore(activity)
@@ -690,14 +560,14 @@ class HotelPurchaseOrderScreen(private val activity: Activity) {
             vendorOrders.forEach { order ->
                 val verified = workflows.get(order.id).archived
                 val tag = if (verified) "Completed & approved" else "Previously archived (unverified)"
-                root.addView(button("PO ${order.id.take(8)}  â€¢  ${order.lines.size} items  â€¢  $tag") {
+                root.addView(button("${orders.displayNumber(order.id)}  â€¢  ${order.lines.size} items  â€¢  $tag") {
                     val orderReceipts = receipts.forOrder(order.id)
                     val remaining = HotelPurchaseGoodsReceiptPolicy.remaining(order, orderReceipts)
                     val invoiceDocs = invoiceStore.forOrder(order.id)
                     val audit = workflows.get(order.id)
                     val message = buildString {
                         appendLine("Vendor: $name")
-                        appendLine("PO: ${order.id.take(8)}")
+                        appendLine("PO: ${orders.displayNumber(order.id)}")
                         appendLine("Status: $tag")
                         appendLine("Deliveries: ${orderReceipts.size}")
                         appendLine()

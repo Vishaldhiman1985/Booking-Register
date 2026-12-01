@@ -44,15 +44,15 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
     private var dialog: Dialog? = null
     private var queuedItemSearch: String? = null
 
-    private val bg = Color.rgb(247, 249, 252)
+    private val bg = FinanceUi.surface
     private val white = Color.WHITE
-    private val navy = Color.rgb(28, 42, 62)
-    private val muted = Color.rgb(104, 118, 136)
-    private val border = Color.rgb(225, 232, 240)
-    private val emerald = Color.rgb(4, 112, 81)
-    private val pale = Color.rgb(236, 249, 243)
-    private val blue = Color.rgb(42, 97, 189)
-    private val bluePale = Color.rgb(236, 244, 255)
+    private val navy = FinanceUi.ink
+    private val muted = FinanceUi.muted
+    private val border = FinanceUi.edge
+    private val emerald = FinanceUi.green
+    private val pale = FinanceUi.mint
+    private val blue = FinanceUi.blue
+    private val bluePale = FinanceUi.blueTint
     private val dp: (Int) -> Int = { v -> (v * activity.resources.displayMetrics.density + .5f).toInt() }
 
     private fun rounded(fill: Int, outline: Int? = null, radius: Int = 14): GradientDrawable =

@@ -19,10 +19,10 @@ import java.util.Locale
 /** Finance DEV: catalog-based physical monthly count. Existing stock store is unchanged. */
 class HotelMonthlyStockScreen(private val activity: Activity) {
     private val store = HotelMonthlyStockStore(activity)
-    private val dark = Color.rgb(31, 42, 59)
-    private val muted = Color.rgb(105, 116, 130)
-    private val border = Color.rgb(230, 234, 239)
-    private val emerald = Color.rgb(18, 124, 84)
+    private val dark = FinanceUi.ink
+    private val muted = FinanceUi.muted
+    private val border = FinanceUi.edge
+    private val emerald = FinanceUi.green
     private fun dp(v: Int) = (activity.resources.displayMetrics.density * v + 0.5f).toInt()
     private fun linear(vertical: Boolean = true) = LinearLayout(activity).apply {
         orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
@@ -45,7 +45,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
     /** Full-screen inventory workspace; never embed the dashboard in a small alert. */
     fun show() {
         var selected = YearMonth.now().minusMonths(1)
-        val surface = Color.rgb(248, 250, 252)
+        val surface = FinanceUi.surface
         val root = linear().apply {
             setBackgroundColor(surface)
             setPadding(dp(16), dp(12), dp(16), dp(18))
@@ -78,7 +78,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
 
         fun tile(title: String, value: String, detail: String): View = linear().apply {
             setPadding(dp(15), dp(14), dp(12), dp(14))
-            setBackgroundColor(Color.WHITE)
+            background = FinanceUi.shape(activity)
             addView(label(title, 12f, false, muted))
             addView(label(value, 20f, true).apply { setPadding(0, dp(2), 0, dp(2)) })
             addView(label(detail, 11f, false, muted))
@@ -87,7 +87,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
             linear(false).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(12), dp(14), dp(12))
-                setBackgroundColor(if (primary) emerald else Color.WHITE)
+                background = FinanceUi.shape(activity,if (primary) emerald else Color.WHITE,if (primary) emerald else FinanceUi.edge)
                 val descriptions = linear().apply {
                     addView(label(title, 16f, true, if (primary) Color.WHITE else dark))
                     addView(label(subtitle, 12f, false, if (primary) Color.WHITE else muted))
@@ -227,7 +227,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
                 val row = linear(false).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(8), dp(11), dp(8), dp(11))
-                    setBackgroundColor(Color.rgb(248, 250, 252))
+                    setBackgroundColor(FinanceUi.surface)
                 }
                 row.addView(label(item.name, 14f, true), LinearLayout.LayoutParams(0, -2, 1f))
                 row.addView(label("${qty(item.quantity)} ${item.unit}", 14f, true, emerald))

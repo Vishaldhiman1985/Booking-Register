@@ -26,9 +26,9 @@ import java.time.LocalDate
 /** Finance DEV local receipt workflow. No accounting or production writes. */
 internal class FinanceExpenseStockScreen(private val activity: Activity) {
     private val store = FinanceExpenseStockLinkStore(activity)
-    private val ink = Color.rgb(29, 45, 63)
-    private val muted = Color.rgb(104, 118, 133)
-    private val green = Color.rgb(0, 111, 84)
+    private val ink = FinanceUi.ink
+    private val muted = FinanceUi.muted
+    private val green = FinanceUi.green
     private val dp: (Int) -> Int = { x -> (x * activity.resources.displayMetrics.density + 0.5f).toInt() }
 
     private fun column() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -59,7 +59,7 @@ internal class FinanceExpenseStockScreen(private val activity: Activity) {
         setPadding(dp(14), dp(15), dp(14), dp(14))
         background = GradientDrawable().apply {
             setColor(Color.WHITE)
-            setStroke(dp(1), Color.rgb(223, 231, 239))
+            setStroke(dp(1), FinanceUi.edge)
             cornerRadius = dp(14).toFloat()
         }
         addView(text(title, 16f, true))
@@ -82,7 +82,7 @@ internal class FinanceExpenseStockScreen(private val activity: Activity) {
                     FinanceExpenseStockPolicy.RECEIVED_DIRECT ->
                         "Direct receipt on ${link.receivedOn}:\n" +
                             link.lines.joinToString("\n") { "${it.itemName} · ${it.quantity} ${it.unit}" }
-                    FinanceExpenseStockPolicy.LINKED_PO -> "Linked Purchase Order: ${link.poOrderId}. Its original goods receipts are counted once."
+                    FinanceExpenseStockPolicy.LINKED_PO -> "Linked Purchase Order: ${link.poOrderId?.let { HotelPurchaseOrderStore(activity).displayNumber(it) } ?: "Unknown order"}. Its original goods receipts are counted once."
                     else -> "This task is no longer active."
                 }
                 AlertDialog.Builder(activity).setTitle("Stock · ${link.state.replace('_', ' ')}")
@@ -363,7 +363,7 @@ internal class FinanceExpenseStockScreen(private val activity: Activity) {
                 .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
             val savedInvoice = invoices.forOrder(order.id).firstOrNull { it.kind == "INVOICE" }
             val invoiceDetail = savedInvoice?.let { "  |  Bill ${it.invoiceNumber}" }.orEmpty()
-            "PO: ${order.id.take(8)}$invoiceDetail\n" +
+            "PO: ${HotelPurchaseOrderStore(activity).displayNumber(order.id)}$invoiceDetail\n" +
                 "Delivered: $deliveredOn  |  ${FinanceDemoDraftPolicy.moneyText(draft.amountPaise)}"
         }
         var picked = -1

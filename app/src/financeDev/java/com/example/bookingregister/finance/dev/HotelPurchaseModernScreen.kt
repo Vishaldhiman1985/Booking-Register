@@ -284,7 +284,7 @@ class HotelPurchaseModernScreen(private val activity: Activity) {
                     selected.clear(); query = ""; toast("Order saved"); repaint()
                     if (shareAfterSaving) {
                         val message = buildString {
-                            appendLine("PURCHASE ORDER ${order.id.take(8)}")
+                            appendLine("PURCHASE ORDER ${HotelPurchaseOrderStore(activity).displayNumber(order.id)}")
                             appendLine("Vendor: ${order.vendorName}")
                             order.lines.forEach { appendLine("- ${it.itemName}: ${fmt(it.quantity)} ${it.unit}") }
                             appendLine("Please confirm availability and delivery.")
@@ -321,7 +321,7 @@ class HotelPurchaseModernScreen(private val activity: Activity) {
         val outstanding = HotelPurchaseGoodsReceiptPolicy.remaining(order, prior)
         val message = buildString {
             appendLine("Vendor: ${order.vendorName}")
-            appendLine("Order: ${order.id.take(8)}")
+            appendLine("Order: ${HotelPurchaseOrderStore(activity).displayNumber(order.id)}")
             appendLine("${if (workflow.archived) "APPROVED / ARCHIVED" else "PENDING"}")
             appendLine()
             order.lines.forEach { appendLine("${it.itemName} • ordered ${fmt(it.quantity)} ${it.unit} • remaining ${fmt(outstanding[it.itemId] ?: 0.0)}") }

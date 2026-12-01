@@ -20,9 +20,9 @@ internal class FinanceMastersScreen(
     private val onChanged:()->Unit
 ) {
     private var dialog:Dialog?=null
-    private val ink=Color.rgb(27,43,61)
-    private val muted=Color.rgb(105,116,132)
-    private val green=Color.rgb(7,111,75)
+    private val ink=FinanceUi.ink
+    private val muted=FinanceUi.muted
+    private val green=FinanceUi.green
     private val background=Color.rgb(247,249,252)
     private fun dp(value:Int)=(value*activity.resources.displayMetrics.density+0.5f).toInt()
     private fun col()=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL }

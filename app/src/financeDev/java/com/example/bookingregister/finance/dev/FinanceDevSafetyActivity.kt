@@ -53,6 +53,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
             refresh()
             return
         }
+        if (currentTab == "Reports" && reportingScreen?.navigateBack() == true) return
         if (currentTab == "Payments" || currentTab == "Reports") {
             currentTab = "Expenses"
             refresh()
@@ -64,6 +65,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
     // FINANCE_PURCHASE_STOCK_HOME_V18: Purchasing actions are on page, no header overflow.
     private val tabs = listOf("Expenses", "Purchase", "Vendors", "Manpower", "Reports")
     private var currentTab = "Expenses"
+    private var reportingScreen: com.bookingregister.reporting.ReportingScreen? = null
     private var selectedVendorId: String? = null
 
     /** Period-independent lifetime dues, launched from the period-specific Expenses Dues tile. */
@@ -99,9 +101,9 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
     }
     private var purchaseScreen: HotelPurchaseOrderScreen? = null
     private val pageBackgroundColor = Color.rgb(247, 248, 250)
-    private val ink = Color.rgb(32, 42, 56)
-    private val muted = Color.rgb(94, 106, 120)
-    private val accent = Color.rgb(7, 113, 49)
+    private val ink = FinanceUi.ink
+    private val muted = FinanceUi.muted
+    private val accent = FinanceUi.green
     private var paymentVendorIndex: Int? = null
     private var expenseFilter = "All"
     private val expenseFilters = listOf("All", "Not paid", "Partially paid", "Paid")
@@ -190,8 +192,8 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         }
     }
 
-    private val forest = Color.rgb(0, 109, 43)
-    private val navy = Color.rgb(21, 36, 57)
+    private val forest = FinanceUi.green
+    private val navy = FinanceUi.ink
     private val red = Color.rgb(198, 42, 69)
     private val blue = Color.rgb(29, 83, 174)
     private val gold = Color.rgb(193, 132, 13)
@@ -203,6 +205,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
         FinanceMastersScreen(this) { refresh() }.show()
     }
     private fun showScreen(snapshot: ScreenSnapshot) {
+        reportingScreen = null
         purchaseScreen = if (currentTab == "Purchase") HotelPurchaseOrderScreen(this) else null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -260,9 +263,17 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                         }
                         menu.add(0,100,100,"Accounting Standards & Tax Rules")
                         menu.add(0,101,101,"Masters and settings")
+                        menu.add(0,102,102,"Accounting review / CA records")
+                        menu.add(0,103,103,"Sample reports (demo)")
                         setOnMenuItemClickListener { item ->
                             if(item.itemId==100) showAccountingRules()
                             else if(item.itemId==101) showMasters()
+                            else if(item.itemId==102) FinanceV24ControlCenter(this@FinanceDevSafetyActivity,snapshot.drafts).show()
+                            else if(item.itemId==103) {
+                                val demo = com.bookingregister.reporting.ReportingSample.make()
+                                com.bookingregister.reporting.ReportingScreen(this@FinanceDevSafetyActivity,
+                                    com.bookingregister.reporting.ReportingScreen.Snapshot(demo.days,demo.expenses,demo.properties,sample=true)).show()
+                            }
                             else { expenseFilter=expenseFilters[item.itemId];refresh() }
                             true
                         }
@@ -328,31 +339,11 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                 }
             ).render(content)
             "Manpower" -> FinanceManpowerDirectoryScreen(this) { refresh() }.render(content)
-            "Reports" -> {
-                FinanceMonthlyExpenseReportScreen(this).render(content, snapshot.drafts)
-                content.addView(Button(this).apply {
-                    text = "Performance charts | Weekly / Monthly / Annual (Preview)"
-                    isAllCaps = false
-                    setOnClickListener {
-                        FinancePerformanceReportsScreen(this@FinanceDevSafetyActivity).show(snapshot.drafts)
-                    }
-                }, 0)
-                content.addView(Button(this).apply {
-                    text = "Business, Kitchen & Cost Efficiency"
-                    isAllCaps = false
-                    minHeight = dp(48)
-                    setOnClickListener { FinanceReportingEntry.show(this@FinanceDevSafetyActivity, snapshot.drafts) }
-                }, 0)
-                content.addView(Button(this).apply {
-                    text = "Accounting review / CA records"
-                    isAllCaps = false
-                    setOnClickListener { FinanceV24ControlCenter(this@FinanceDevSafetyActivity, snapshot.drafts).show() }
-                }, 0)
-            }
+            "Reports" -> FinanceReportingEntry.render(this, content, snapshot.drafts) { reportingScreen = it }
         }
         val contentArea = FrameLayout(this)
-        if (currentTab == "Purchase") {
-            // Purchase has its own independent scrolling item list and fixed footer.
+        if (currentTab == "Purchase" || currentTab == "Reports") {
+            // Both screens have their own scroll area and fixed navigation.
             contentArea.addView(content, FrameLayout.LayoutParams(-1, -1))
         } else {
             scroller.addView(content, ViewGroup.LayoutParams(
@@ -389,7 +380,7 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
     private fun bottomNavigation(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         setPadding(dp(4), dp(4), dp(4), dp(4))
-        background = rounded(Color.rgb(250, 251, 252), 0f)
+        background = rounded(FinanceUi.surface, 0f)
         val symbols = listOf("▤", "♧", "▣", "♙", "▥")
         tabs.forEachIndexed { index, tab ->
             val selected = currentTab == tab
@@ -397,11 +388,11 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(1), dp(3), dp(1), dp(3))
-                background = rounded(if (selected) Color.rgb(235, 248, 239) else Color.TRANSPARENT, 12f)
-                addView(label(symbols[index], 22f, if (selected) forest else Color.BLACK, true).apply {
+                background = rounded(if (selected) FinanceUi.mint else Color.TRANSPARENT, 12f)
+                addView(label(symbols[index], 22f, if (selected) forest else FinanceUi.ink, true).apply {
                     gravity = Gravity.CENTER
                 })
-                addView(label(tab, 11f, if (selected) forest else Color.BLACK, selected).apply {
+                addView(label(tab, 11f, if (selected) forest else FinanceUi.ink, selected).apply {
                     gravity = Gravity.CENTER
                     maxLines = 1
                 })
@@ -735,12 +726,28 @@ class FinanceDevSafetyActivity : AppCompatActivity() {
                         "No active stock tasks found", Toast.LENGTH_LONG).show()
                     return@launch
                 }
-                val labels = pending.map { "${it.expenseTypeLabel ?: it.category}  ·  ${formatRupees(it.amountPaise)}  ·  ${it.invoiceDate}" }
-                AlertDialog.Builder(this@FinanceDevSafetyActivity)
-                    .setTitle("Stock Pending - All periods (${pending.size})")
-                    .setItems(labels.toTypedArray()) { _, index ->
-                        FinanceExpenseStockScreen(this@FinanceDevSafetyActivity).show(pending[index]) { refresh() }
-                    }.setNegativeButton("Close", null).show()
+                val context = this@FinanceDevSafetyActivity
+                val list = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(16),dp(8),dp(16),dp(12))
+                }
+                val dialog = AlertDialog.Builder(context)
+                    .setTitle("Pending stock quantities (${pending.size})")
+                    .setView(ScrollView(context).apply { addView(list) })
+                    .setNegativeButton("Close", null).create()
+                list.addView(FinanceUi.label(context,"All periods · Select a bill to enter quantities",13f,false,FinanceUi.muted))
+                pending.forEach { draft ->
+                    list.addView(FinanceUi.card(context).apply {
+                        addView(FinanceUi.label(context,draft.expenseTypeLabel ?: draft.category,15f,true))
+                        addView(FinanceUi.label(context,formatRupees(draft.amountPaise),19f,true,FinanceUi.ink))
+                        addView(FinanceUi.label(context,draft.invoiceDate.toString(),12f,false,FinanceUi.muted))
+                        addView(FinanceUi.action(context,"Enter quantities  ›") {
+                            dialog.dismiss()
+                            FinanceExpenseStockScreen(context).show(draft) { refresh() }
+                        },LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(10) })
+                    },LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
+                }
+                dialog.show()
             } catch (error: Exception) {
                 Toast.makeText(this@FinanceDevSafetyActivity,
                     error.message ?: "Unable to load stock tasks", Toast.LENGTH_LONG).show()

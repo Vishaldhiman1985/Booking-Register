@@ -9,6 +9,7 @@ import android.widget.*
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.example.bookingregister.finance.dev.FinanceUi
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -20,19 +21,26 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
     data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.",val recorded:RecordedLedger?=null)
     private val engine=ReportEngine(snapshot.days.toList(),snapshot.expenses.toList())
     private val control=CostControl(snapshot.days.toList(),snapshot.expenses.toList())
-    private val forest=0xFF064C3A.toInt();private val green=0xFF087B32.toInt();private val red=0xFFD92727.toInt()
-    private val ink=0xFF101624.toInt();private val muted=0xFF66716C.toInt();private val border=0xFFE1E6E3.toInt()
-    private val pale=0xFFEAF7E6.toInt();private val white=Color.WHITE
+    private val forest=FinanceUi.green;private val green=FinanceUi.green;private val red=FinanceUi.red
+    private val ink=FinanceUi.ink;private val muted=FinanceUi.muted;private val border=FinanceUi.edge
+    private val pale=FinanceUi.mint;private val white=Color.WHITE
     private var page=0;private var group:ControlGroup?=null;private var typeId:String?=null
     private var property:String?=null;private var selectedMonth:YearMonth?=null;private var grain=Grain.MONTH
     private var rule=Rule()
     private var recordedCategory:String?=null;private var recordedAll=false
+    private var repaint:(()->Unit)?=null
+    fun navigateBack():Boolean {
+        if(page!=2 || (group==null && !recordedAll)) return false
+        group=null;typeId=null;recordedCategory=null;recordedAll=false
+        repaint?.invoke()
+        return true
+    }
     private fun dp(n:Int)=(n*activity.resources.displayMetrics.density+.5f).toInt()
     private fun fmt(n:Double?)=n?.let{"₹"+NumberFormat.getNumberInstance(Locale("en","IN")).apply{maximumFractionDigits=0}.format(it/100)}?:"—"
     private fun money(n:Long?)=fmt(n?.toDouble())
     private fun pct(n:Double?)=n?.let{String.format(Locale.ENGLISH,"%.1f%%",it)}?:"—"
     private fun signed(n:Double?)=n?.let{(if(it>0)"+" else "")+pct(it)}?:"—"
-    private fun shape(fill:Int=white,stroke:Int=border,r:Int=12)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(r).toFloat();setStroke(dp(1),stroke)}
+    private fun shape(fill:Int=white,stroke:Int=border,r:Int=15)=GradientDrawable().apply{setColor(fill);cornerRadius=dp(r).toFloat();setStroke(dp(1),stroke)}
     private fun col()=LinearLayout(activity).apply{orientation=LinearLayout.VERTICAL}
     private fun row()=LinearLayout(activity).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
     private fun gap(h:Int)=View(activity).apply{layoutParams=LinearLayout.LayoutParams(1,dp(h))}
@@ -61,11 +69,17 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         override fun onDraw(c:Canvas){
             super.onDraw(c);val all=(a+b.orEmpty()).filterNotNull();if(all.isEmpty()){paint.color=muted;paint.textSize=dp(14).toFloat();c.drawText("Insufficient data",dp(12).toFloat(),height/2f,paint);return}
             val scale=all+listOfNotNull(baseline);val min=minOf(0.0,scale.minOrNull()?:0.0);val max=maxOf(1.0,(scale.maxOrNull()?:1.0)*1.08)
-            val left=dp(38).toFloat();val right=width-dp(8).toFloat();val top=dp(if(pointLabels)24 else 13).toFloat();val bottom=height-dp(28).toFloat()
+            // Overview cards are sparklines, not miniature full charts.
+            val compact=captions.all{it.isBlank()}
+            val left=dp(if(compact)8 else 42).toFloat()
+            val right=width-dp(8).toFloat()
+            val top=dp(if(compact)8 else if(pointLabels)24 else 13).toFloat()
+            val bottom=height-dp(if(compact)8 else 28).toFloat()
+            if(right<=left||bottom<=top)return
             fun y(v:Double)=bottom-((v-min)/(max-min)*(bottom-top)).toFloat()
             fun x(i:Int)=left+(right-left)*(i+.5f)/a.size.coerceAtLeast(1)
             paint.strokeWidth=dp(1).toFloat();paint.textSize=dp(10).toFloat()
-            for(i in 0..3){val v=min+(max-min)*i/3;paint.color=border;c.drawLine(left,y(v),right,y(v),paint);paint.color=muted;val t=if(unit=="pct")String.format(Locale.ENGLISH,"%.1f%%",v) else if(kotlin.math.abs(v)>=100000)String.format(Locale.ENGLISH,"%.0fk",v/100000) else String.format(Locale.ENGLISH,"%.0f",v/100);c.drawText(t,0f,y(v)-2,paint)}
+            if(!compact)for(i in 0..3){val v=min+(max-min)*i/3;paint.color=border;c.drawLine(left,y(v),right,y(v),paint);paint.color=muted;val t=if(unit=="pct")String.format(Locale.ENGLISH,"%.1f%%",v) else if(kotlin.math.abs(v)>=100000)String.format(Locale.ENGLISH,"%.0fk",v/100000) else String.format(Locale.ENGLISH,"%.0f",v/100);c.drawText(t,0f,y(v)-2,paint)}
             baseline?.let{paint.color=green;paint.strokeWidth=dp(1).toFloat();paint.pathEffect=DashPathEffect(floatArrayOf(dp(6).toFloat(),dp(4).toFloat()),0f);c.drawLine(left,y(it),right,y(it),paint);paint.pathEffect=null}
             fun series(values:List<Double?>,color:Int,shift:Float){
                 val barWidth=(right-left)/a.size.coerceAtLeast(1)*.27f
@@ -80,8 +94,8 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
                     }
                 }}
             }
-            series(a,green,if(b!=null)-.55f else 0f);b?.let{series(it,0xFF91CF72.toInt(),.55f)}
-            paint.color=muted;paint.textSize=dp(10).toFloat();captions.forEachIndexed{i,s->if(i==0||i==captions.lastIndex||captions.size<=6||i%((captions.size+4)/5)==0){val tx=(x(i)-paint.measureText(s)/2).coerceIn(0f,maxOf(0f,width-paint.measureText(s)));c.drawText(s,tx,bottom+dp(16),paint)}}
+            series(a,if(snapshot.sourceVerified||snapshot.sample)green else FinanceUi.blue,if(b!=null)-.55f else 0f);b?.let{series(it,0xFF91CF72.toInt(),.55f)}
+            paint.color=muted;paint.textSize=dp(10).toFloat();if(!compact)captions.forEachIndexed{i,s->if(i==0||i==captions.lastIndex||captions.size<=6||i%((captions.size+4)/5)==0){val tx=(x(i)-paint.measureText(s)/2).coerceIn(0f,maxOf(0f,width-paint.measureText(s)));c.drawText(s,tx,bottom+dp(16),paint)}}
         }
     }
     @Suppress("DEPRECATION")
@@ -89,50 +103,66 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         val dialog=Dialog(activity,android.R.style.Theme_Material_Light_NoActionBar)
         val root=col().apply{setBackgroundColor(white)}
         val header=row().apply{
-            setBackgroundColor(forest)
+            setBackgroundColor(white)
             setPadding(dp(8),dp(4),dp(12),dp(4))
-            addView(label("‹",25f,true,white).apply{
+            addView(label("‹",25f,true,forest).apply{
                 gravity=Gravity.CENTER
                 minHeight=dp(48)
                 isFocusable=true
                 contentDescription="Back"
                 setOnClickListener{dialog.dismiss()}
             },LinearLayout.LayoutParams(dp(48),-2))
-            addView(label(if(snapshot.sample)"Finance DEV · Sample reports" else "Booking Register",19f,true,white).apply{
+            addView(label(if(snapshot.sample)"Sample reports" else "Reports",21f,true,ink).apply{
                 maxLines=2
                 ellipsize=android.text.TextUtils.TruncateAt.END
             },LinearLayout.LayoutParams(0,-2,1f))
         }
         root.addView(header,LinearLayout.LayoutParams(-1,-2))
-        val body=col().apply{setPadding(dp(10),dp(8),dp(10),dp(12))}
-        val scroll=ScrollView(activity).apply{addView(body)}
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        val nav=row().apply{setBackgroundColor(white);setPadding(dp(4),dp(4),dp(4),dp(4))}
-        root.addView(nav,LinearLayout.LayoutParams(-1,-2))
-        // The full-screen dialog draws behind Android system bars on API 35+.
-        // Keep controls OUT of their touch areas, including three-button/gesture
-        // navigation, display cutouts, rotation and changes in system bar size.
-        // Calculate from the original spacing each dispatch, never accumulated padding.
+        val content=col()
+        root.addView(content,LinearLayout.LayoutParams(-1,0,1f))
         ViewCompat.setOnApplyWindowInsetsListener(root){view,insets->
             val safe=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(safe.left,0,safe.right,0)
-            header.setPadding(dp(8),dp(4)+safe.top,dp(12),dp(4))
-            nav.setPadding(dp(4),dp(4),dp(4),dp(4)+safe.bottom)
+            view.setPadding(safe.left,safe.top,safe.right,safe.bottom)
             WindowInsetsCompat.CONSUMED
         }
+        renderInto(content)
+        // Explicit edge-to-edge handling also makes the dialog consistent on older Android.
+        dialog.window?.let{window->
+            WindowCompat.setDecorFitsSystemWindows(window,false)
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+            window.statusBarColor=Color.TRANSPARENT
+            window.navigationBarColor=Color.TRANSPARENT
+        }
+        dialog.setContentView(root)
+        dialog.show()
+        dialog.window?.let{window->
+            window.setLayout(-1,-1)
+            WindowCompat.getInsetsController(window,window.decorView).apply{
+                isAppearanceLightStatusBars=true
+                isAppearanceLightNavigationBars=true
+            }
+        }
+        ViewCompat.requestApplyInsets(root)
+    }
+    /** Embedded reports use the Finance host's safe system insets and global bottom navigation. */
+    fun renderInto(root:LinearLayout){
+        root.removeAllViews()
+        root.orientation=LinearLayout.VERTICAL
+        root.setBackgroundColor(white)
+        val nav=row().apply{setPadding(0,dp(2),0,dp(6))}
+        root.addView(nav,LinearLayout.LayoutParams(-1,-2))
+        val body=col().apply{setPadding(0,dp(6),0,dp(12))}
+        val scroll=ScrollView(activity).apply{isFillViewport=true;clipToPadding=false;addView(body)}
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         fun render(){
             body.removeAllViews();nav.removeAllViews()
             val names=listOf("Business","Kitchen","Costs")
-            names.forEachIndexed{i,s->nav.addView(textButton(s,page==i){page=i;group=null;typeId=null;recordedCategory=null;recordedAll=false;render();scroll.post{scroll.scrollTo(0,0)}},LinearLayout.LayoutParams(0,-2,1f))}
+            names.forEachIndexed{i,s->nav.addView(textButton(s,page==i){page=i;group=null;typeId=null;recordedCategory=null;recordedAll=false;render();scroll.post{scroll.scrollTo(0,0)}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(2),0,dp(2),0)})}
             val title=if(page==0)"Business Health" else if(page==1)"Kitchen Health" else group?.let{it.title+" Costs"}?:"Cost Efficiency"
-            add(body,label(title,24f,true))
+            add(body,label(title,21f,true))
             if(!snapshot.sample&&!snapshot.sourceVerified){
-                add(body,textButton("Explore sample reports (fictional data)"){
-                    val demo=ReportingSample.make()
-                    dialog.dismiss()
-                    ReportingScreen(activity,Snapshot(demo.days,demo.expenses,demo.properties,sample=true)).show()
-                })
-                renderRecorded(body,::render);return
+                renderRecorded(body){render();scroll.post{scroll.scrollTo(0,0)}};return
             }
             if(snapshot.sample)add(body,card(pale).apply{addView(label("SAMPLE DATA — NOT YOUR HOTEL RECORDS",12f,true,forest));addView(label("Try all reports with fictional figures. Nothing is saved.",12f,false,muted))})
             select(body,"Property",listOf(null to "All properties")+snapshot.propertyNames.toList(),property){property=it;selectedMonth=null;typeId=null;recordedCategory=null;render()}
@@ -155,7 +185,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
                     add(body,textButton("Analyse by expense type or category"){recordedAll=true;typeId=null;recordedCategory=null;render()})
                     results.forEach{r->add(body,card().apply{
                         addView(row().apply{addView(col().apply{addView(label(r.group.title,16f,true));addView(label(r.group.basis,12f,false,muted))},LinearLayout.LayoutParams(0,-2,1f));addView(label(when(r.state){Health.WORSENING,Health.MIXED->"Check";Health.IMPROVING->"Better";Health.STABLE->"OK";else->"No data"},14f,true,if(r.state==Health.WORSENING)red else if(r.state==Health.IMPROVING)green else muted));addView(label(" ›",22f,true,forest))})
-                        addView(Plot(r.rows.map{""},r.rows.map{if(it.complete)it.metric(r.comparison)else null},null,if(r.comparison.percent)"pct" else "money",false,r.state==Health.WORSENING),LinearLayout.LayoutParams(-1,dp(55)))
+                        addView(Plot(r.rows.map{""},r.rows.map{if(it.complete)it.metric(r.comparison)else null},null,if(r.comparison.percent)"pct" else "money",false,r.state==Health.WORSENING),LinearLayout.LayoutParams(-1,dp(64)))
                         setOnClickListener{group=r.group;typeId=null;recordedCategory=null;render()}
                     })}
                 }else{
@@ -245,24 +275,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
 
             }
         }
-        // Explicit edge-to-edge handling also makes the dialog consistent on older Android.
-        dialog.window?.let{window->
-            WindowCompat.setDecorFitsSystemWindows(window,false)
-            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
-            window.statusBarColor=Color.TRANSPARENT
-            window.navigationBarColor=Color.TRANSPARENT
-        }
-        dialog.setContentView(root)
-        dialog.show()
-        dialog.window?.let{window->
-            window.setLayout(-1,-1)
-            WindowCompat.getInsetsController(window,window.decorView).apply{
-                isAppearanceLightStatusBars=false
-                isAppearanceLightNavigationBars=true
-            }
-        }
-        ViewCompat.requestApplyInsets(root)
+        repaint= { render();scroll.post{scroll.scrollTo(0,0)} }
         render()
     }
     private fun ruleSelector(body:LinearLayout,refresh:()->Unit){
@@ -343,7 +356,10 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
     }
     /** Safe offline projection, not profit, spending, consumption or an efficiency calculation. */
     private fun renderRecorded(body:LinearLayout, refresh:()->Unit){
-        add(body,label(snapshot.unavailableReason,12f,false,muted))
+        add(body,card().apply{
+            addView(label("Recorded bills only",13f,true,forest))
+            addView(label(snapshot.unavailableReason,12f,false,muted))
+        })
         val ledger=snapshot.recorded
         if(ledger==null||!ledger.hasRows){add(body,label("No recorded bills available.",15f,true,muted));return}
         val current=YearMonth.from(ledger.asOf)
@@ -358,34 +374,35 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         fun showTrend(rows:List<RecordedPeriod>,title:String,q:Grain){
             val last=rows.last()
             hero(body,title,money(last.amount),"${last.count} recorded bills · ${last.start.format(DateTimeFormatter.ofPattern("d MMM"))} – ${last.end.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}")
-            chart(body,"Recorded bill trend",rows.map{r->when(q){
+            chart(body,"Bill amount by period",rows.map{r->when(q){
                 Grain.WEEK->r.start.format(DateTimeFormatter.ofPattern("dd/MM"))
                 Grain.MONTH->r.start.format(DateTimeFormatter.ofPattern("MMM yy"))
                 Grain.YEAR->"FY "+r.start.year.toString().takeLast(2)+"–"+(r.start.year+1).toString().takeLast(2)
                 Grain.LIFETIME->"Covered history"
             }},rows.map{it.amount?.toDouble()})
-            add(body,label(if(q==Grain.WEEK)"Bill dates · not cash paid or service-period costs." else "Accounting months · not cash paid or approved consumption. A gap means no records, not verified zero cost.",12f,false,muted))
+            add(body,label(if(q==Grain.WEEK)"By bill date, not payment date." else "By accounting period, not payment date. Gaps mean no records.",12f,false,muted))
         }
         if(page==0||page==1){
             add(body,row().apply{Grain.values().forEach{q->addView(textButton(when(q){Grain.WEEK->"Week";Grain.MONTH->"Month";Grain.YEAR->"FY";Grain.LIFETIME->"Lifetime"},grain==q){grain=q;refresh()},LinearLayout.LayoutParams(0,-2,1f))}})
             val g=if(page==1)ControlGroup.KITCHEN else null
-            showTrend(totalTrend(g,null,null,grain),if(page==1)"Mapped kitchen bills" else "Recorded payable bills",grain)
+            showTrend(totalTrend(g,null,null,grain),if(page==1)"Identified kitchen bills" else "Total bills recorded",grain)
+            if(page==1 && ledger.unclassified>0) add(body,label("Some bills are not classified by department yet.",12f,false,muted))
             add(body,card().apply{
                 addView(label(if(page==1)"Kitchen Profit / Loss" else "Business Profit / Loss",16f,true))
-                addView(label("Not available — verified revenue and incurred expenses are required.",14f,false,muted))
-                if(page==1)addView(label("Food Sales Efficiency — occupied room nights and food sales required.",12f,false,muted))
+                addView(label("Not available yet. Sales and actual costs must be connected first.",14f,false,muted))
+                if(page==1)addView(label("Food sales per occupied room: sales and room occupancy are needed.",12f,false,muted))
             })
-            if(page==0&&ledger.unclassified>0)add(body,label("${ledger.unclassified} bills across the recorded history are outside the five mapped control groups or need classification.",12f,false,muted))
             return
         }
         val g=group
         if(g==null&&!recordedAll){
+            if(ledger.unclassified>0)add(body,label("${ledger.unclassified} bills are outside these cost groups or need classification.",12f,false,muted))
             ControlGroup.values().forEach{item->
                 val rows=totalTrend(item,null,null)
                 add(body,card().apply{
                     addView(row().apply{addView(label(item.title,16f,true),LinearLayout.LayoutParams(0,-2,1f));addView(label(money(rows.last().amount),14f,true,forest));addView(label(" ›",20f,true,forest))})
-                    addView(label("Recorded bills · efficiency pending",12f,false,muted))
-                    addView(Plot(rows.map{""},rows.map{it.amount?.toDouble()},null,"money",false,false),LinearLayout.LayoutParams(-1,dp(55)))
+                    addView(label("Identified bills · efficiency not available yet",12f,false,muted))
+                    addView(Plot(rows.map{""},rows.map{it.amount?.toDouble()},null,"money",false,false),LinearLayout.LayoutParams(-1,dp(64)))
                     setOnClickListener{group=item;typeId=null;recordedCategory=null;refresh()}
                 })
             }

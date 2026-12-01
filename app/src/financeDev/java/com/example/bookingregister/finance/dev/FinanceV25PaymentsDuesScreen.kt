@@ -28,11 +28,12 @@ internal class FinanceV25PaymentsDuesScreen(
     private val activity: AppCompatActivity,
     private val onChanged: () -> Unit
 ) {
-    private val dark = Color.rgb(26, 45, 58)
-    private val muted = Color.rgb(103, 112, 124)
-    private val green = Color.rgb(0, 110, 60)
+    private val orderLabels = HotelPurchaseOrderLabels(activity)
+    private val dark = FinanceUi.ink
+    private val muted = FinanceUi.muted
+    private val green = FinanceUi.green
     private val red = Color.rgb(186, 40, 54)
-    private val border = Color.rgb(221, 232, 228)
+    private val border = FinanceUi.edge
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density + .5f).toInt()
     private fun col() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private fun row() = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -118,7 +119,7 @@ internal class FinanceV25PaymentsDuesScreen(
                     group.bills.sortedWith(compareBy<FinanceActivityStore.Bill> { it.date }
                         .thenBy { it.dueDate }.thenBy { it.id }).forEach { bill ->
                         addView(row().apply {
-                            addView(label("${bill.title} · ${bill.period}", 11f, false, muted),
+                            addView(label("${orderLabels.title(bill.title, bill.id)} · ${bill.period}", 11f, false, muted),
                                 LinearLayout.LayoutParams(0, -2, 1f))
                             addView(label(money(bill.due), 11f, true))
                         })
@@ -208,7 +209,7 @@ internal class FinanceV25PaymentsDuesScreen(
                         val byId = current.associateBy { it.id }
                         val lines = plan.map { alloc ->
                             val b = byId.getValue(alloc.billId)
-                            "${b.period} · ${b.title}: ${money(alloc.amountPaise)}"
+                            "${b.period} · ${orderLabels.title(b.title, b.id)}: ${money(alloc.amountPaise)}"
                         }
                         val summary = buildString {
                             append("Pay ${money(paise)} to $name?\n\n")

@@ -17,11 +17,11 @@ internal class FinanceManpowerDirectoryScreen(
     private fun dp(value:Int)=(value*activity.resources.displayMetrics.density+.5f).toInt()
     private fun column()=LinearLayout(activity).apply { orientation=LinearLayout.VERTICAL }
     private fun row()=LinearLayout(activity).apply { orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL }
-    private fun text(value:String,size:Float,bold:Boolean=false,color:Int=0xFF1B2B3D.toInt())=TextView(activity).apply {
+    private fun text(value:String,size:Float,bold:Boolean=false,color:Int=FinanceUi.ink)=TextView(activity).apply {
         this.text=value;textSize=size;setTextColor(color)
         if(bold)setTypeface(null,Typeface.BOLD)
     }
-    private fun rounded(color:Int)=GradientDrawable().apply { setColor(color);cornerRadius=dp(12).toFloat() }
+    private fun rounded(color:Int)=FinanceUi.shape(activity,color,if(color==Color.WHITE)FinanceUi.edge else color)
     private fun gap(height:Int)=View(activity).apply { layoutParams=LinearLayout.LayoutParams(1,dp(height)) }
     private fun palette(name:String):Pair<Int,Int> = when(name.trim().lowercase()) {
         "management","administration" -> 0xFF214A9B.toInt() to 0xFFEAF1FF.toInt()
@@ -41,10 +41,10 @@ internal class FinanceManpowerDirectoryScreen(
         val employees=FinancePayrollStore(activity).use { it.employees() }
         parent.addView(row().apply {
             addView(column().apply {
-                addView(text("Manpower",23f,true))
-                addView(text("Staff · Attendance · Salary",12f,false,0xFF64758A.toInt()))
+                addView(text("${employees.size} staff",20f,true))
+                addView(text("Staff · Attendance · Salary",12f,false,FinanceUi.muted))
             },LinearLayout.LayoutParams(0,-2,1f))
-            addView(text("+ Staff",14f,true,0xFF08764F.toInt()).apply {
+            addView(text("+ Staff",14f,true,FinanceUi.green).apply {
                 setPadding(dp(14),dp(12),dp(6),dp(12))
                 setOnClickListener { FinanceSalaryPlannerScreen(activity,onChanged).showCreateEmployee() }
             })
@@ -73,7 +73,7 @@ internal class FinanceManpowerDirectoryScreen(
                     addView(column().apply {
                         setPadding(dp(10),0,0,0)
                         addView(text(employee.name,15f,true))
-                        addView(text(employee.designation.ifBlank { dept },12f,false,0xFF64758A.toInt()))
+                        addView(text(employee.designation.ifBlank { dept },12f,false,FinanceUi.muted))
                     },LinearLayout.LayoutParams(0,-2,1f))
                     addView(text("Edit",12f,true,accent).apply {
                         setPadding(dp(12),dp(11),dp(10),dp(11))

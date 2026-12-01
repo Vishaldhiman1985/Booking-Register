@@ -37,7 +37,31 @@ class HotelPurchaseOrderStore(context: Context) {
         }.sortedByDescending { it.createdAtMillis }
     }
 
-    fun save(order: HotelPurchaseOrder) {
+    // A separate preference stores numbers, leaving the order JSON and database schema intact.
+    private fun readNumbers(): Map<String, Long> {
+        val json = JSONObject(prefs.getString("display_order_numbers_v1", "{}") ?: "{}")
+        return json.keys().asSequence().associateWith { json.getLong(it) }
+    }
+    private fun numberJson(numbers: Map<String, Long>): String = JSONObject().apply {
+        numbers.forEach { (id, number) -> put(id, number) }
+    }.toString()
+
+    fun displayNumbers(): Map<String, Long> = synchronized(numberLock) {
+        val existing = readNumbers()
+        val numbers = HotelPurchaseOrderNumberPolicy.allocate(existing, all())
+        if (existing != numbers) {
+            check(prefs.edit().putString("display_order_numbers_v1", numberJson(numbers)).commit()) {
+                "Unable to save purchase order numbers"
+            }
+        }
+        numbers
+    }
+
+    fun displayNumber(id: String): String = runCatching {
+        synchronized(numberLock) { readNumbers()[id] ?: displayNumbers()[id] }
+    }.getOrNull()?.let(HotelPurchaseOrderNumberPolicy::format) ?: "Order · ${id.take(8)}"
+
+    fun save(order: HotelPurchaseOrder) = synchronized(numberLock) {
         val previousOrders = all()
         HotelPurchaseOrderPolicy.validateUpdate(previousOrders.firstOrNull { it.id == order.id }, order)
 
@@ -66,9 +90,13 @@ class HotelPurchaseOrderStore(context: Context) {
         }
 
         check(
-            prefs.edit().putString("orders", array.toString()).commit()
+            prefs.edit().putString("orders", array.toString())
+                .putString("display_order_numbers_v1", numberJson(HotelPurchaseOrderNumberPolicy.allocate(readNumbers(), previousOrders + order)))
+                .commit()
         ) {
             "Unable to save purchase order"
         }
     }
+
+    private companion object { val numberLock = Any() }
 }

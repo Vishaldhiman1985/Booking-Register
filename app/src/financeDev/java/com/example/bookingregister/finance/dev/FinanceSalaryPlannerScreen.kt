@@ -37,9 +37,9 @@ internal class FinanceSalaryPlannerScreen(
     private var period=YearMonth.now()
     private var selectedEmployeeId:String?=null
     private var selectedTab:Int=0
-    private val ink=Color.rgb(24,42,65)
-    private val green=Color.rgb(7,111,75)
-    private val muted=Color.rgb(102,117,131)
+    private val ink=FinanceUi.ink
+    private val green=FinanceUi.green
+    private val muted=FinanceUi.muted
     private val red=Color.rgb(178,57,67)
     private val background=Color.rgb(247,249,251)
     private fun dp(n:Int)=(n*activity.resources.displayMetrics.density+.5f).toInt()

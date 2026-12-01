@@ -29,11 +29,11 @@ import java.util.Locale
 /** Compact, read-only month ledger backed by the existing stock store and Purchase catalog. */
 class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
     private val stock = HotelMonthlyStockStore(activity)
-    private val ink = Color.rgb(27, 40, 54)
-    private val muted = Color.rgb(103, 115, 129)
-    private val green = Color.rgb(0, 113, 77)
-    private val line = Color.rgb(230, 234, 240)
-    private val surface = Color.rgb(248, 250, 252)
+    private val ink = FinanceUi.ink
+    private val muted = FinanceUi.muted
+    private val green = FinanceUi.green
+    private val line = FinanceUi.edge
+    private val surface = FinanceUi.surface
     private val format = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
     private fun dp(n: Int) = (n * activity.resources.displayMetrics.density + 0.5f).toInt()
     private fun col() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }

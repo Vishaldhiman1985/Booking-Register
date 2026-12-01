@@ -33,7 +33,7 @@ class HotelPurchaseReceiveScreen(private val activity: Activity) {
             setPadding(dp(20), dp(12), dp(20), dp(20))
         }
         root.addView(heading("Outstanding items", 19f))
-        root.addView(subtitle("${order.vendorName}  •  PO ${order.id.take(8)}"))
+        root.addView(subtitle("${order.vendorName}  •  ${HotelPurchaseOrderStore(activity).displayNumber(order.id)}"))
         missing.forEach { line ->
             root.addView(itemCard("${line.itemName}", "${fmt(balances[line.itemId] ?: 0.0)} ${line.unit} outstanding"))
         }
@@ -335,7 +335,7 @@ class HotelPurchaseReceiveScreen(private val activity: Activity) {
             setPadding(28, 14, 28, 14)
         }
         root.addView(TextView(activity).apply {
-            text = "${order.vendorName} • PO ${order.id.take(8)}"
+            text = "${order.vendorName} • ${HotelPurchaseOrderStore(activity).displayNumber(order.id)}"
             textSize = 16f
         })
         root.addView(TextView(activity).apply {
@@ -455,7 +455,7 @@ class HotelPurchaseReceiveScreen(private val activity: Activity) {
 
     private fun offerIssue(order: HotelPurchaseOrder, missing: List<String>, note: String, onChanged: () -> Unit) {
         val message = buildString {
-            appendLine("DELIVERY SHORTAGE • PO ${order.id.take(8)}")
+            appendLine("DELIVERY SHORTAGE • ${HotelPurchaseOrderStore(activity).displayNumber(order.id)}")
             appendLine("Vendor: ${order.vendorName}")
             missing.forEach { appendLine("• $it") }
             appendLine("Please confirm delivery of the missing goods or provide a corrected invoice.")

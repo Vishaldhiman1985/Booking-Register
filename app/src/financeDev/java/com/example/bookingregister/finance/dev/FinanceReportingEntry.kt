@@ -3,6 +3,7 @@ package com.example.bookingregister.finance.dev
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import android.database.sqlite.SQLiteDatabase
+import android.widget.LinearLayout
 import com.bookingregister.reporting.RecordedBill
 import com.bookingregister.reporting.RecordedLedger
 import com.bookingregister.reporting.ReportingScreen
@@ -25,6 +26,21 @@ internal object FinanceReportingEntry {
             )).show()
         }
     }
+    fun render(activity:AppCompatActivity, host:LinearLayout, drafts:List<FinanceDemoDraftBill>, onReady:(ReportingScreen)->Unit) {
+        host.removeAllViews()
+        host.addView(FinanceUi.card(activity).apply {
+            addView(FinanceUi.label(activity,"Loading reports…",14f,true))
+        })
+        val draftSnapshot=drafts.toList()
+        activity.lifecycleScope.launch {
+            val loaded=withContext(Dispatchers.IO) { read(activity,draftSnapshot) }
+            if(activity.isFinishing||activity.isDestroyed||!host.isAttachedToWindow)return@launch
+            ReportingScreen(activity,ReportingScreen.Snapshot(
+                days=emptyList(),expenses=emptyList(),propertyNames=emptyMap(),
+                sourceVerified=false,unavailableReason=loaded.second,recorded=loaded.first
+            )).also { it.renderInto(host); onReady(it) }
+        }
+    }
     private fun read(activity:AppCompatActivity,drafts:List<FinanceDemoDraftBill>):Pair<RecordedLedger?,String> {
         val file=activity.getDatabasePath("finance_dev_activity_v17.db")
         if(!file.isFile)return null to "No Finance DEV payable register has been created yet."
@@ -44,7 +60,7 @@ internal object FinanceReportingEntry {
                         }
                     }
                 }
-                RecordedLedger(rows,LocalDate.now()) to "Offline Finance DEV · Recorded bills only. Verified sales, occupied room nights, stock consumption and property attribution are not connected."
+                RecordedLedger(rows,LocalDate.now()) to "Sales, room occupancy and stock used are not connected yet. These are bills, not profit or efficiency figures."
             }
         }catch(_:Exception){
             null to "Finance reporting records could not be read or verified. Existing records have not been changed."

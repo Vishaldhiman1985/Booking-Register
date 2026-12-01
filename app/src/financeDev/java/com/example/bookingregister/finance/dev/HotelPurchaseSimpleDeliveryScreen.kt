@@ -29,15 +29,16 @@ import java.util.UUID
 
 /** Staff-facing delivery UI only. Legacy invoice and approval evidence remains untouched. */
 class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
+    private val orderStore = HotelPurchaseOrderStore(activity)
     private val receipts = HotelPurchaseGoodsReceiptStore(activity)
     private val closures = HotelPurchaseSimpleClosureStore(activity)
     private val workflow = HotelPurchaseReceivingWorkflowStore(activity)
-    private val ink = Color.rgb(35, 48, 64)
-    private val soft = Color.rgb(106, 118, 129)
-    private val green = Color.rgb(35, 133, 94)
+    private val ink = FinanceUi.ink
+    private val soft = FinanceUi.muted
+    private val green = FinanceUi.green
     private val red = Color.rgb(201, 72, 73)
     private val amber = Color.rgb(179, 119, 41)
-    private val lineColor = Color.rgb(232, 236, 240)
+    private val lineColor = FinanceUi.edge
     private val offWhite = Color.rgb(248, 250, 250)
     private fun dp(n: Int) = (activity.resources.displayMetrics.density * n + 0.5f).toInt()
     private fun rounded(color: Int, border: Int? = null): GradientDrawable = GradientDrawable().apply {
@@ -102,7 +103,7 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
         val title = if (first) "Receive Goods" else "Short Delivery"
         content.addView(text(title, 23f, true))
         content.addView(gap(3))
-        content.addView(text("${order.vendorName}   ·   Order ${order.id.take(8)}", 13f, false, soft))
+        content.addView(text("${order.vendorName}   ·   ${orderStore.displayNumber(order.id)}", 13f, false, soft))
         content.addView(text(SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(order.createdAtMillis)), 12f, false, soft))
         content.addView(gap(14))
         content.addView(text(if (first) "Ordered items" else "Ordered items · remaining quantities", 16f, true))
@@ -451,7 +452,7 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
             (qty - (unavailable[id] ?: 0.0)).coerceAtLeast(0.0)
         }
         val message = buildString {
-            appendLine("Purchase Order ${order.id.take(8)} — ${order.vendorName}")
+            appendLine("Purchase Order ${orderStore.displayNumber(order.id)} — ${order.vendorName}")
             appendLine("Please send these outstanding items or confirm if unavailable:")
             order.lines.forEach { item ->
                 val missing = remaining[item.itemId] ?: 0.0
@@ -529,7 +530,7 @@ class HotelPurchaseSimpleDeliveryScreen(private val activity: Activity) {
         val history = receipts.forOrder(order.id)
         val missing = HotelPurchaseGoodsReceiptPolicy.remaining(order, history)
         val content = col().apply { setPadding(dp(16), dp(14), dp(16), dp(20)) }
-        content.addView(text("${order.vendorName}  ·  ${order.id.take(8)}", 17f, true))
+        content.addView(text("${order.vendorName}  ·  ${orderStore.displayNumber(order.id)}", 17f, true))
         content.addView(gap(5))
         content.addView(text("Delivered: ${history.size} deliveries · ${record.unavailable.count { it.value > 0.000001 }} unavailable item(s)", 12f, false, soft))
         content.addView(gap(13))

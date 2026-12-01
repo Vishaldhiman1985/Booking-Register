@@ -33,10 +33,10 @@ internal class FinanceSimpleExpenseForm(
     private val stockSettings: FinanceGlobalCatalogSettings,
     private val vendors: List<FinanceDemoDraftPolicy.VendorOption>
 ) {
-    private val ink = Color.rgb(29, 43, 59)
-    private val muted = Color.rgb(103, 114, 128)
-    private val accent = Color.rgb(18, 98, 76)
-    private val line = Color.rgb(228, 233, 238)
+    private val ink = FinanceUi.ink
+    private val muted = FinanceUi.muted
+    private val accent = FinanceUi.green
+    private val line = FinanceUi.edge
 
     private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density + .5f).toInt()
     private fun column() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }

@@ -30,9 +30,10 @@ internal class FinanceV25VendorsScreen(
     private val onShare: (String) -> Unit,
     private val onDownload: (String, String) -> Unit
 ) {
-    private val forest = Color.rgb(7, 112, 76)
-    private val ink = Color.rgb(32, 45, 61)
-    private val muted = Color.rgb(102, 114, 125)
+    private val orderLabels = HotelPurchaseOrderLabels(activity)
+    private val forest = FinanceUi.green
+    private val ink = FinanceUi.ink
+    private val muted = FinanceUi.muted
     private val danger = Color.rgb(181, 47, 55)
     private val pale = Color.rgb(243, 247, 245)
     private fun dp(n: Int) = (activity.resources.displayMetrics.density * n + .5f).toInt()
@@ -46,7 +47,7 @@ internal class FinanceV25VendorsScreen(
     private fun card() = col().apply {
         background = GradientDrawable().apply {
             setColor(Color.WHITE); cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), Color.rgb(227, 234, 230))
+            setStroke(dp(1), FinanceUi.edge)
         }
         setPadding(dp(12), dp(12), dp(12), dp(12))
     }
@@ -306,8 +307,8 @@ internal class FinanceV25VendorsScreen(
             val title = when (entry.type) {
                 "PAYMENT" -> "Payment Made"
                 "ADVANCE" -> "Advance Paid"
-                "BILL" -> entry.title
-                else -> entry.title
+                "BILL" -> orderLabels.title(entry.title, entry.billId)
+                else -> orderLabels.title(entry.title, entry.billId)
             }
             val detail = "${entry.date} · " + when (entry.type) {
                 "BILL" -> when (bill?.source) {
@@ -362,7 +363,7 @@ internal class FinanceV25VendorsScreen(
             val bill = if (e.type == "BILL") e.amount else 0L
             val paid = if (e.type == "PAYMENT" || e.type == "ADVANCE") -e.amount else 0L
             val other = if (e.type != "BILL" && e.type != "PAYMENT" && e.type != "ADVANCE") e.amount else 0L
-            rows.add(listOf(e.date, e.id, e.type, e.title, e.detail,
+            rows.add(listOf(e.date, e.id, e.type, orderLabels.title(e.title, e.billId), e.detail,
                 bill.toString(), paid.toString(), other.toString()))
         }
         return "$title-ledger.csv" to rows.joinToString("\r\n") { r -> r.joinToString(",", transform = ::csv) }
@@ -377,7 +378,7 @@ internal class FinanceV25VendorsScreen(
             appendLine("Outstanding: ${money(a.due)}")
             appendLine("Unallocated advances: ${money(a.advances)}")
             appendLine("Latest transactions:")
-            a.events.take(25).forEach { appendLine("${it.date} | ${it.title} | ${money(it.amount)}") }
+            a.events.take(25).forEach { appendLine("${it.date} | ${orderLabels.title(it.title, it.billId)} | ${money(it.amount)}") }
             if (a.events.size > 25) appendLine("More transactions exist; download the full CSV.")
             appendLine("Local Finance DEV records; confirm against source documents.")
         }

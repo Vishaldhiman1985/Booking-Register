@@ -57,10 +57,10 @@ internal object FinanceSharedItemSelectionPolicy {
  * not two copied implementations. This class does not write Purchase Orders or stock.
  */
 internal class FinanceSharedItemPicker(private val activity: Activity) {
-    private val green = Color.rgb(0, 115, 46)
-    private val dark = Color.rgb(31, 42, 59)
-    private val pale = Color.rgb(227, 247, 238)
-    private val light = Color.rgb(247, 247, 251)
+    private val green = FinanceUi.green
+    private val dark = FinanceUi.ink
+    private val pale = FinanceUi.mint
+    private val light = FinanceUi.surface
     private fun dp(n: Int) = (activity.resources.displayMetrics.density * n + 0.5f).toInt()
     private fun text(label: String, size: Float = 15f, bold: Boolean = false): TextView = TextView(activity).apply {
         this.text = label; textSize = size; setTextColor(dark)
@@ -69,7 +69,7 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
     }
     private fun button(label: String, onClick: () -> Unit): Button = Button(activity).apply {
         text = label; isAllCaps = false; textSize = 13f; minHeight = dp(48)
-        setTextColor(dark); backgroundTintList = ColorStateList.valueOf(pale)
+        setTextColor(dark); background = FinanceUi.shape(activity,pale,pale,10); backgroundTintList = ColorStateList.valueOf(pale); stateListAnimator = null
         setOnClickListener { onClick() }
     }
     private fun space(n: Int) = Space(activity).apply { minimumHeight = dp(n) }
@@ -100,7 +100,7 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
         val searchField = EditText(activity).apply {
             hint = "Search items"; setSingleLine(true); textSize = 14f
             inputType = InputType.TYPE_CLASS_TEXT
-            setPadding(dp(14), 0, dp(14), 0); setBackgroundColor(light)
+            setPadding(dp(14), 0, dp(14), 0); background = FinanceUi.shape(activity,light,FinanceUi.edge,12)
             setText(query)
         }
         root.addView(searchField, LinearLayout.LayoutParams(-1, dp(43)))
@@ -165,11 +165,11 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
                         rebuild()
                     }
                 }.apply {
-                    textSize = 11f; isAllCaps = false
+                    textSize = 12f; isAllCaps = false; minHeight = dp(48)
                     setTextColor(if (active) green else dark)
                     backgroundTintList = ColorStateList.valueOf(if (active) pale else light)
-                    setPadding(dp(3), 0, dp(3), 0)
-                }, LinearLayout.LayoutParams(-1, dp(52)))
+                    setPadding(dp(5), dp(7), dp(5), dp(7))
+                }, LinearLayout.LayoutParams(-1, -2))
                 left.addView(space(3))
             }
             val visible = if (orderSearchFrequency != null) {
@@ -179,7 +179,8 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
             visible.forEach { item ->
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(5), dp(3), 0, dp(3))
+                    setPadding(dp(6), dp(6), dp(4), dp(6))
+                    background = FinanceUi.shape(activity,Color.WHITE,FinanceUi.edge,10)
                 }
                 val info = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                 val label = if (orderSearchFrequency != null && query.isNotBlank())
@@ -220,8 +221,7 @@ internal class FinanceSharedItemPicker(private val activity: Activity) {
                 row.addView(quantity, LinearLayout.LayoutParams(dp(50), dp(42)))
                 row.addView(plus, LinearLayout.LayoutParams(dp(35), dp(42)))
                 right.addView(row)
-                right.addView(View(activity).apply { setBackgroundColor(Color.rgb(230, 233, 237)) },
-                    LinearLayout.LayoutParams(-1, dp(1)))
+                right.addView(space(4))
             }
             updateCount()
         }
