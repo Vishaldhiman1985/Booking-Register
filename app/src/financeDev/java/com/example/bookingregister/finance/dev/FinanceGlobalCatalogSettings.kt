@@ -35,11 +35,15 @@ internal object FinanceGlobalCatalogDefaults {
         "HE0310" to setOf("services"),
         "HE0401" to setOf("laundry", "linen"),
         "HE0402" to setOf("guest"),
-        "HE0403" to setOf("cleaning", "housekeeping"),
+        "HE0403" to setOf("cleaning", "housekeeping", "disposables"),
         "HE0404" to setOf("beverages", "dairy", "guest"),
         "HE0405" to setOf("linen"),
         "HE0407" to setOf("guest"),
         "HE0411" to setOf("decor", "garden"),
+        "HE0604" to setOf("fuel"),
+        "HE0605" to setOf("fuel"),
+        "HE0606" to setOf("fuel", "garden"),
+        "HE0610" to setOf("fuel", "garden"),
         "HE0110" to setOf("uniforms"),
         "HE0702" to setOf("hardware"),
         "HE0703" to setOf("plumbing"),
@@ -59,9 +63,15 @@ internal object FinanceGlobalCatalogDefaults {
         "HE1708" to setOf("beverages", "grocery")
     )
 
-    // Limited to the six stock types agreed for the first implementation. Other types can
-    // be enabled explicitly from the central catalog, after choosing their groups.
-    val initiallyStockable = setOf("HE0201", "HE0202", "HE0203", "HE0402", "HE0403", "HE0404")
+    // Default-on quantity tracking for the approved consumables, linen and physical fuel.
+    // User-saved overrides remain authoritative; no old receipts are re-enrolled.
+    val initiallyStockable = setOf(
+        "HE0201", "HE0202", "HE0203", "HE0204",
+        "HE0302", "HE0303",
+        "HE0402", "HE0403", "HE0404", "HE0405", "HE0407",
+        "HE0604", "HE0605", "HE0606", "HE0610",
+        "HE1708"
+    )
 
     fun defaultDepartment(typeCode: String): String = when (typeCode) {
         "HE0201", "HE0204" -> "Kitchen"
@@ -88,6 +98,30 @@ internal object FinanceGlobalCatalogDefaults {
         department = defaultDepartment(typeCode),
         groupIds = groupsByType[typeCode].orEmpty()
     )
+}
+
+/**
+ * Fuel is a shared physical catalog. Preserve the legacy Bonfire Wood and Charcoal
+ * IDs in Gardening Supplies so existing supplier assignments and receipts continue
+ * working. When accessed via fuel expense types, expose only relevant physical items.
+ * Custom fuel-group items remain selectable; non-fuel expense rules are unchanged.
+ */
+internal object FinanceFuelStockPolicy {
+    private val fuelTypes = setOf("HE0604", "HE0605", "HE0606", "HE0610")
+    private val legacyFuelIds = setOf("master_1126", "master_1127")
+
+    fun allows(typeCode: String?, item: HotelPurchaseItem): Boolean {
+        if (typeCode !in fuelTypes) return true
+        return when (item.categoryId) {
+            "garden" -> item.id in legacyFuelIds && typeCode in setOf("HE0606", "HE0610")
+            "fuel" -> when (typeCode) {
+                "HE0604" -> item.id !in setOf("fuel_diesel", "fuel_coal")
+                "HE0605" -> item.id !in setOf("fuel_lpg_refill", "fuel_coal")
+                else -> true
+            }
+            else -> true // An owner can link additional custom groups.
+        }
+    }
 }
 
 /** Only saves optional catalog classifications. No stock, receipt, or accounting writes. */

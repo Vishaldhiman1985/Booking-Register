@@ -25,6 +25,22 @@ class FinanceExpenseStockPolicyTest {
         rejects { FinanceExpenseStockPolicy.validateLines(listOf(line()), listOf(rice.copy(active = false)), setOf("grocery")) }
     }
 
+    @Test fun physicalFuelReceiptsUseSameRulesAsPicker() {
+        val gas = HotelPurchaseItems.items.single { it.id == "fuel_lpg_refill" }
+        val diesel = HotelPurchaseItems.items.single { it.id == "fuel_diesel" }
+        val wood = HotelPurchaseMasterCatalog.items.single { it.id == "master_1126" }
+        val rake = HotelPurchaseItem("rake", "garden", "Rake", "piece")
+        val catalog = listOf(gas, diesel, wood, rake)
+        FinanceExpenseStockPolicy.validateLines(listOf(line(gas.id, gas.name, gas.unit)), catalog,
+            setOf("fuel"), "HE0604")
+        rejects { FinanceExpenseStockPolicy.validateLines(listOf(line(diesel.id, diesel.name, diesel.unit)),
+            catalog, setOf("fuel"), "HE0604") }
+        FinanceExpenseStockPolicy.validateLines(listOf(line(wood.id, wood.name, "kg", 5.0)),
+            catalog, setOf("fuel", "garden"), "HE0610")
+        rejects { FinanceExpenseStockPolicy.validateLines(listOf(line(rake.id, rake.name, rake.unit)),
+            catalog, setOf("fuel", "garden"), "HE0610") }
+    }
+
     @Test fun closedMonthsAndFutureDatesCannotReceiveNewItems() {
         val today = LocalDate.now()
         FinanceExpenseStockPolicy.requireOpenReceiptMonth(today.toString(), emptyList())

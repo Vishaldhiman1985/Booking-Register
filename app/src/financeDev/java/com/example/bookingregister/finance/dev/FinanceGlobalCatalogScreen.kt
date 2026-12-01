@@ -407,7 +407,7 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
         val linked = groups.all().filter { it.id in config.groupIds && it.name.contains(query, true) }
         if (linked.isEmpty()) empty(parent, "No linked groups", "Tap Edit stock rules to select existing groups, or create a new group.")
         linked.forEach { group ->
-            val count = items.catalogItems().count { it.categoryId == group.id }
+            val count = items.catalogItems().count { it.categoryId == group.id && FinanceFuelStockPolicy.allows(type.code, it) }
             put(parent, card(group.name, "${count} active items  ·  Group ID: ${group.id}", "$count items") {
                 selectedGroup = group; render()
             })
@@ -437,7 +437,9 @@ internal class FinanceGlobalCatalogScreen(private val activity: Activity) {
 
     private fun renderItems(parent: LinearLayout, query: String) {
         val groupId = selectedGroup?.id ?: return
-        val all = items.catalogItems(true).filter { it.categoryId == groupId }
+        val all = items.catalogItems(true).filter {
+            it.categoryId == groupId && FinanceFuelStockPolicy.allows(if (allGroups) null else selectedType?.code, it)
+        }
         val filtered = all.filter { (showArchivedItems || it.active) &&
             (query.isEmpty() || it.name.contains(query, true) || it.synonyms.any { alias -> alias.contains(query, true) })
         }.sortedWith(compareByDescending<HotelPurchaseItem> { it.active }.thenBy { it.name.lowercase() })

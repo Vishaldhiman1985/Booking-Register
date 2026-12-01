@@ -54,6 +54,13 @@ object HotelPurchaseItems {
         HotelPurchaseItem("bath_towel", "linen", "Bath Towel", "piece"),
 
         HotelPurchaseItem("pool_chlorine", "pool", "Pool Chlorine", "kg"),
-        HotelPurchaseItem("printer_paper", "office", "Printer Paper", "ream")
+        HotelPurchaseItem("printer_paper", "office", "Printer Paper", "ream"),
+
+        HotelPurchaseItem("fuel_lpg_refill", "fuel", "LPG Cylinder Refill", "piece",
+            synonyms = listOf("Gas Cylinder", "Cooking Gas", "Gas Refill", "Silendar", "LPG")),
+        HotelPurchaseItem("fuel_diesel", "fuel", "Diesel", "litre",
+            synonyms = listOf("Generator Diesel", "Generator Fuel")),
+        HotelPurchaseItem("fuel_coal", "fuel", "Cooking Coal", "kg",
+            synonyms = listOf("Coal", "Koyla", "Kolla", "Koayla"))
     )
 }

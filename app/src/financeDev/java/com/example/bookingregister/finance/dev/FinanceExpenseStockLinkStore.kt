@@ -44,7 +44,8 @@ internal object FinanceExpenseStockPolicy {
     fun validateLines(
         lines: List<FinanceExpenseStockLine>,
         catalog: List<HotelPurchaseItem>,
-        allowedGroups: Set<String>
+        allowedGroups: Set<String>,
+        expenseTypeCode: String? = null
     ) {
         require(lines.isNotEmpty()) { "Add at least one item and received quantity" }
         require(lines.map { it.itemId }.distinct().size == lines.size) {
@@ -53,7 +54,9 @@ internal object FinanceExpenseStockPolicy {
         val known = catalog.associateBy { it.id }
         lines.forEach { line ->
             val item = known[line.itemId] ?: error("Catalog item not found: ${line.itemName}")
-            require(item.active && item.categoryId in allowedGroups) { "Item is not available for this expense type: ${line.itemName}" }
+            require(item.active && item.categoryId in allowedGroups && FinanceFuelStockPolicy.allows(expenseTypeCode, item)) {
+                "Item is not available for this expense type: ${line.itemName}"
+            }
             require(item.name == line.itemName) { "Item name has changed: ${line.itemName}" }
             require(item.unit != "service" && line.unit in FinancePurchaseUnitPolicy.options(item.unit, item.unit)) {
                 "Select a valid physical purchase unit for ${line.itemName}"
@@ -191,7 +194,8 @@ internal class FinanceExpenseStockLinkStore(private val context: Context) {
         require(before.state == FinanceExpenseStockPolicy.PENDING) { "This expense stock has already been completed" }
         require(before.expenseTypeCode == draft.expenseTypeCode) { "Expense type changed; reopen the stock task" }
         FinanceExpenseStockPolicy.requireOpenReceiptMonth(receivedOn, HotelMonthlyStockStore(context).all().map { it.month })
-        FinanceExpenseStockPolicy.validateLines(lines, HotelPurchaseCustomItemStore(context).catalogItems(), before.groupIds)
+        FinanceExpenseStockPolicy.validateLines(lines, HotelPurchaseCustomItemStore(context).catalogItems(),
+            before.groupIds, before.expenseTypeCode)
         persist(before.copy(
             state = FinanceExpenseStockPolicy.RECEIVED_DIRECT,
             receivedOn = receivedOn,

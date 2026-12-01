@@ -29,7 +29,7 @@ class FinanceExpenseMasterAssetTest {
             }
         }
         assertEquals(175, typeCount)
-        assertEquals(53, visibleCount)
+        assertEquals(54, visibleCount)
         val aliases = categories.flatMap { c -> c.asJsonObject.getAsJsonArray("types").toList() }
             .first { it.asJsonObject.get("code").asString == "HE0606" }
             .asJsonObject.getAsJsonArray("aliases").map { it.asString }

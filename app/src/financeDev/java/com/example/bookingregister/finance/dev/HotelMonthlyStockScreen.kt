@@ -313,7 +313,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         }, LinearLayout.LayoutParams(dp(44), dp(52)))
         val heading = linear().apply {
             addView(label(if (correction) "Correct Stock" else if (initial) "Opening Stock" else "Month-End Count", 19f, true))
-            addView(label(month + " · " + (if (correction) "Correction with audit" else "Kitchen inventory"), 11f, false, muted))
+            addView(label(month + " · " + (if (correction) "Correction with audit" else "Physical stock"), 11f, false, muted))
         }
         header.addView(heading, LinearLayout.LayoutParams(0, dp(52), 1f))
         root.addView(header)
@@ -333,6 +333,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
             isChecked = showAllCatalog
         }
         root.addView(filter, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(label("Linen: count all usable pieces, including rooms and laundry. LPG: count remaining gas in same-size cylinder equivalents, not empty cylinders.", 11f, false, muted))
 
         val rails = linear(false)
         val left = linear()

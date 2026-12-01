@@ -123,7 +123,8 @@ internal class FinanceExpenseStockScreen(private val activity: Activity) {
         val groups = HotelPurchaseCategoryStore(activity).all().filter { it.id in link.groupIds }
         val purchaseUnits = FinancePurchaseUnitPreferences(activity)
         val items = HotelPurchaseCustomItemStore(activity).catalogItems().filter {
-            it.categoryId in link.groupIds && purchaseUnits.physical(it)
+            it.categoryId in link.groupIds && purchaseUnits.physical(it) &&
+                FinanceFuelStockPolicy.allows(link.expenseTypeCode, it)
         }
         val usable = FinanceSharedItemSelectionPolicy.groupsWithItems(groups, items)
         if (usable.isEmpty()) {

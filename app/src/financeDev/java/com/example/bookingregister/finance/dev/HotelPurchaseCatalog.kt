@@ -29,7 +29,8 @@ object HotelPurchaseCatalog {
         HotelPurchaseCategory("office", "Office & Stationery"),
         HotelPurchaseCategory("it", "Computers & Electronics"),
         HotelPurchaseCategory("services", "Outsourced Services"),
-        HotelPurchaseCategory("alcoholic", "Alcoholic Drinks")
+        HotelPurchaseCategory("alcoholic", "Alcoholic Drinks"),
+        HotelPurchaseCategory("fuel", "Fuel (Gas, Diesel & Coal)")
     )
 
     fun categoryById(id: String): HotelPurchaseCategory? {

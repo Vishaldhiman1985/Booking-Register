@@ -5258,5 +5258,17 @@
   "master_1292": {
     "stock": "service",
     "purchase": "service"
+  },
+  "fuel_lpg_refill": {
+    "stock": "piece",
+    "purchase": "piece"
+  },
+  "fuel_diesel": {
+    "stock": "litre",
+    "purchase": "litre"
+  },
+  "fuel_coal": {
+    "stock": "kg",
+    "purchase": "kg"
   }
 }

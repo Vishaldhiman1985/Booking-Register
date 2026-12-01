@@ -763,9 +763,12 @@
           "code": "HE0610",
           "name": "Other Fuel Expenses",
           "aliases": [
-            "Other Utility Fuel"
+            "Other Utility Fuel",
+            "Bonfire",
+            "Bonfire Wood",
+            "Bonfire Fuel"
           ],
-          "enabled_by_default": false,
+          "enabled_by_default": true,
           "requires_accountant_review": false,
           "entry_role": "staff_with_approval_if_flagged",
           "statutory_mapping_hint": "Other expenses"
@@ -2193,7 +2196,7 @@
       "HC10",
       "HC11"
     ],
-    "enabled_type_count": 53,
+    "enabled_type_count": 54,
     "note": "Admins may enable any additional category or type. Hidden types remain available for admin search and historical records."
   },
   "search_disambiguation": [
