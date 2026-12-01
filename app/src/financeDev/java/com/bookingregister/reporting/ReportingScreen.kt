@@ -35,6 +35,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
     fun navigateBack():Boolean {
         if(investigating){
             investigating=false
+            page=0;group=null;typeId=null;recordedCategory=null;recordedAll=false;repaint=null
             dashboardHost?.let{dashboard?.renderInto(it,true)}
             return true
         }
