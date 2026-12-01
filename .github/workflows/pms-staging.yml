@@ -65,6 +65,22 @@ jobs:
           cache-dependency-path: functions/package-lock.json
       - name: Install existing locked backend test dependencies
         run: npm ci --prefix functions
+      # The existing lockfile was generated on Windows. Install only the exact
+      # locked Linux-native optional binaries, without regenerating the lockfile.
+      - name: Restore Linux-native test runner bindings
+        working-directory: functions
+        run: |
+          for spec in '@rolldown/binding-linux-x64-gnu:rolldown' 'lightningcss-linux-x64-gnu:lightningcss'; do
+            pkg="${spec%:*}"
+            parent="${spec#*:}"
+            version=$(node -p "require('./package-lock.json').packages['node_modules/$parent'].version")
+            if [ ! -d "node_modules/$pkg" ]; then
+              archive=$(npm pack --silent "$pkg@$version")
+              mkdir -p "node_modules/$pkg"
+              tar -xzf "$archive" -C "node_modules/$pkg" --strip-components=1
+              rm "$archive"
+            fi
+          done
       - name: Test all existing and new Firestore rules in demo emulator
         run: |
           npx --yes firebase-tools@latest emulators:exec --project demo-booking-register \
