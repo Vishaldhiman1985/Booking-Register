@@ -13,6 +13,16 @@ class FinancePreviewPolicyTest {
         assertFalse(p.isStaging(p.PACKAGE, p.PROJECT, null))
     }
 
+    @Test fun stagingButtonIsDiscoverableButNeverVisibleInProduction() {
+        val p = FinancePreviewPolicy
+        assertTrue(p.shouldShowEntry(p.PACKAGE))
+        assertFalse(p.shouldShowEntry("com.bookingregister.app"))
+        assertFalse(p.shouldShowEntry("com.bookingregister.app.finance.dev"))
+        // Visible entry does not permit opening Finance without the verified owner.
+        assertFalse(p.isOwner(false, "hotel-a", "hotel-a", "OWNER"))
+        assertFalse(p.isOwner(true, "hotel-a", "hotel-a", "STAFF"))
+    }
+
     @Test fun onlyVerifiedOwnerOfCurrentHotelMayEnter() {
         val p = FinancePreviewPolicy
         assertTrue(p.isOwner(true, "hotel-a", "hotel-a", "OWNER"))

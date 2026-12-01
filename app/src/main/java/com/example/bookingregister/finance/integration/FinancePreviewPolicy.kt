@@ -12,6 +12,9 @@ internal object FinancePreviewPolicy {
         }
     }
 
+    // Visibility is a staging UX decision, never an authorization decision.
+    fun shouldShowEntry(packageName: String): Boolean = packageName == PACKAGE
+
     fun isStaging(packageName: String, projectId: String?, appId: String?): Boolean =
         packageName == PACKAGE && projectId == PROJECT && appId == FIREBASE_APP
 

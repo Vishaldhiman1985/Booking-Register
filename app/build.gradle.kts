@@ -44,7 +44,7 @@ android {
         create("staging") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".staging"
-            versionNameSuffix = "-staging"
+            versionNameSuffix = "-staging-finance-1.1"
         }
         create("financeDev") {
             initWith(getByName("debug"))

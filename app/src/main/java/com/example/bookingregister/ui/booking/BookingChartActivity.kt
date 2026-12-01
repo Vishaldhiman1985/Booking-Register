@@ -272,7 +272,6 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                         finish()
                     } else {
                         currentPermissions = access.permissions
-                        FinancePreviewAccess.showForVerifiedOwner(this@BookingChartActivity, hotelRemoteId, access)
                     }
                 }
         }

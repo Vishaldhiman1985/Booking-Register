@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.bookingregister.R
-import com.example.bookingregister.account.domain.BackendAccess
 import com.example.bookingregister.account.domain.BackendAccessManager
 import com.google.android.material.button.MaterialButton
 import com.google.firebase.FirebaseApp
@@ -44,13 +43,8 @@ object FinancePreviewAccess {
         info.enabled && !info.exported
     }.getOrDefault(false)
 
-    fun showForVerifiedOwner(activity: AppCompatActivity, hotelId: String, access: BackendAccess) {
-        if (!isStaging(activity) || !hasInternalEntry(activity)) return
+    private fun showStagingButton(activity: AppCompatActivity) {
         val button = activity.findViewById<MaterialButton>(R.id.btnFinance)
-        if (!FinancePreviewPolicy.isOwner(access.allowed, hotelId, access.hotelId, access.role)) {
-            button.visibility = View.GONE
-            return
-        }
         // Four tiles on narrow screens: retain the existing tile colours and height.
         val inset = (2 * activity.resources.displayMetrics.density + .5f).toInt()
         listOf(R.id.btnRevenueSummary, R.id.btnFinance, R.id.btnOccupancySummary, R.id.btnBalanceSummary)
@@ -65,9 +59,20 @@ object FinancePreviewAccess {
     }
 
     fun bindButton(activity: AppCompatActivity, hotelId: String) {
-        if (!isStaging(activity) || !hasInternalEntry(activity)) return
+        // Do not silently hide the preview when the backend access refresh fails.
+        // Showing a staging-only button grants no access to Finance data.
+        if (!FinancePreviewPolicy.shouldShowEntry(activity.packageName)) return
+        showStagingButton(activity)
         val button = activity.findViewById<MaterialButton>(R.id.btnFinance)
         button.setOnClickListener {
+            if (!isStaging(activity)) {
+                Toast.makeText(activity, "Finance requires the staging Firebase configuration.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            if (!hasInternalEntry(activity)) {
+                Toast.makeText(activity, "Finance module is missing from this staging build.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             val uid = FirebaseAuth.getInstance().currentUser?.uid
             if (uid.isNullOrBlank()) {
                 Toast.makeText(activity, "Sign in to open Finance.", Toast.LENGTH_SHORT).show()
@@ -76,11 +81,19 @@ object FinancePreviewAccess {
             button.isEnabled = false
             activity.lifecycleScope.launch {
                 try {
-                    val access = BackendAccessManager().getMyAccess()
+                    val access = BackendAccessManager().getMyAccess(forceRefreshToken = true)
                     if (activity.isFinishing || activity.isDestroyed) return@launch
-                    if (FirebaseAuth.getInstance().currentUser?.uid != uid ||
-                        !FinancePreviewPolicy.isOwner(access.allowed, hotelId, access.hotelId, access.role)) {
-                        Toast.makeText(activity, "Finance preview is available to the hotel owner only.", Toast.LENGTH_SHORT).show()
+                    if (FirebaseAuth.getInstance().currentUser?.uid != uid) {
+                        Toast.makeText(activity, "Your login changed. Open Finance again.", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    if (!FinancePreviewPolicy.isOwner(access.allowed, hotelId, access.hotelId, access.role)) {
+                        val message = if (!access.allowed || access.hotelId != hotelId) {
+                            "This hotel account could not be verified for Finance."
+                        } else {
+                            "Finance preview is available to the hotel owner only."
+                        }
+                        Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
                         return@launch
                     }
                     val scope = FinancePreviewPolicy.Scope(hotelId, uid)
