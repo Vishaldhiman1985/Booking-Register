@@ -29,7 +29,15 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
     private var rule=Rule()
     private var recordedCategory:String?=null;private var recordedAll=false
     private var repaint:(()->Unit)?=null
+    private var dashboard:UnifiedReportsDashboard?=null
+    private var dashboardHost:LinearLayout?=null
+    private var investigating=false
     fun navigateBack():Boolean {
+        if(investigating){
+            investigating=false
+            dashboardHost?.let{dashboard?.renderInto(it,true)}
+            return true
+        }
         if(page!=2 || (group==null && !recordedAll)) return false
         group=null;typeId=null;recordedCategory=null;recordedAll=false
         repaint?.invoke()
@@ -110,7 +118,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
                 minHeight=dp(48)
                 isFocusable=true
                 contentDescription="Back"
-                setOnClickListener{dialog.dismiss()}
+                setOnClickListener{if(!navigateBack())dialog.dismiss()}
             },LinearLayout.LayoutParams(dp(48),-2))
             addView(label(if(snapshot.sample)"Sample reports" else "Reports",21f,true,ink).apply{
                 maxLines=2
@@ -134,6 +142,9 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
             window.statusBarColor=Color.TRANSPARENT
             window.navigationBarColor=Color.TRANSPARENT
         }
+        dialog.setOnKeyListener { _, key, event ->
+            key==android.view.KeyEvent.KEYCODE_BACK && event.action==android.view.KeyEvent.ACTION_UP && navigateBack()
+        }
         dialog.setContentView(root)
         dialog.show()
         dialog.window?.let{window->
@@ -147,6 +158,18 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
     }
     /** Embedded reports use the Finance host's safe system insets and global bottom navigation. */
     fun renderInto(root:LinearLayout){
+        dashboardHost=root
+        investigating=false
+        dashboard=UnifiedReportsDashboard(activity,snapshot){id,month,period,kitchen->
+            property=id;selectedMonth=month;grain=period;page=2
+            group=if(kitchen)ControlGroup.KITCHEN else null
+            typeId=null;recordedCategory=null;recordedAll=false
+            investigating=true
+            renderLegacyInto(root)
+        }.also{it.renderInto(root)}
+    }
+    /** Retain existing expense investigation; the new dashboard is the primary Reports screen. */
+    private fun renderLegacyInto(root:LinearLayout){
         root.removeAllViews()
         root.orientation=LinearLayout.VERTICAL
         root.setBackgroundColor(white)
@@ -157,8 +180,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         fun render(){
             body.removeAllViews();nav.removeAllViews()
-            val names=listOf("Business","Kitchen","Costs")
-            names.forEachIndexed{i,s->nav.addView(textButton(s,page==i){page=i;group=null;typeId=null;recordedCategory=null;recordedAll=false;render();scroll.post{scroll.scrollTo(0,0)}},LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(2),0,dp(2),0)})}
+            nav.addView(textButton("‹ Reports dashboard"){navigateBack()},LinearLayout.LayoutParams(-1,-2))
             val title=if(page==0)"Business Health" else if(page==1)"Kitchen Health" else group?.let{it.title+" Costs"}?:"Cost Efficiency"
             add(body,label(title,21f,true))
             if(!snapshot.sample&&!snapshot.sourceVerified){
@@ -370,7 +392,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
             selectedMonth=YearMonth.parse(it!!);refresh()
         }
         fun totalTrend(g:ControlGroup?, filter:String?, category:String?, q:Grain=Grain.MONTH):List<RecordedPeriod> =
-            ledger.periods(q,month,g,filter,category)
+            ledger.periods(q,month,g,filter,category,propertyId=property,dashboardScope=true)
         fun showTrend(rows:List<RecordedPeriod>,title:String,q:Grain){
             val last=rows.last()
             hero(body,title,money(last.amount),"${last.count} recorded bills · ${last.start.format(DateTimeFormatter.ofPattern("d MMM"))} – ${last.end.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}")
@@ -410,9 +432,9 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
             return
         }
         add(body,textButton("‹ All expense groups"){group=null;recordedAll=false;typeId=null;recordedCategory=null;refresh()})
-        val cats=ledger.categories(g)
+        val cats=ledger.categories(g,property,true)
         if(cats.isNotEmpty())select(body,"Expense category",listOf(null to "All categories")+cats.map{it to it},recordedCategory){recordedCategory=it;typeId=null;refresh()}
-        val types=ledger.types(g).filter{recordedCategory==null||it.category==recordedCategory}
+        val types=ledger.types(g,property,true).filter{recordedCategory==null||it.category==recordedCategory}
         if(types.isNotEmpty())select(body,"Expense type",listOf(null to "All types")+types.map{it.id to it.label},typeId){typeId=it;refresh()}
         add(body,row().apply{Grain.values().forEach{q->addView(textButton(when(q){Grain.WEEK->"Week";Grain.MONTH->"Month";Grain.YEAR->"FY";Grain.LIFETIME->"Lifetime"},grain==q){grain=q;refresh()},LinearLayout.LayoutParams(0,-2,1f))}})
         showTrend(totalTrend(g,typeId,recordedCategory,grain),"Recorded bills",grain)
@@ -425,3 +447,4 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
     private fun periodLabel(d:LocalDate)=when(grain){Grain.YEAR->"FY "+(if(d.monthValue>=4)d.year else d.year-1).toString().takeLast(2)+"–"+(if(d.monthValue>=4)d.year+1 else d.year).toString().takeLast(2);Grain.WEEK->d.format(DateTimeFormatter.ofPattern("dd/MM"));Grain.LIFETIME->"All time";else->monthLabel(YearMonth.from(d),true)}
     private fun monthLabel(m:YearMonth,short:Boolean=false)=m.format(DateTimeFormatter.ofPattern(if(short)"MMM yy" else "MMM yyyy",Locale.ENGLISH))
 }
+

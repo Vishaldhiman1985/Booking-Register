@@ -1,0 +1,86 @@
+package com.bookingregister.reporting
+
+import java.time.LocalDate
+import java.time.YearMonth
+import org.junit.Assert.*
+import org.junit.Test
+
+class UnifiedReportMetricsTest {
+    private val april=YearMonth.of(2025,4)
+    private val may=april.plusMonths(1)
+    private fun range(month:YearMonth)=DashboardRange(month.atDay(1),month.atEndOfMonth())
+    private fun days(m:YearMonth,nights:Int,food:Long,total:Long,property:String="P"):List<Day>{
+        fun portion(value:Long,d:Int)=value/m.lengthOfMonth()+if(d<=value%m.lengthOfMonth())1 else 0
+        return (1..m.lengthOfMonth()).map{d->
+            Day(property,m.atDay(d),20,portion(nights.toLong(),d).toInt(),portion(total,d),portion(food,d),true,
+                roomRevenuePaise=portion(total,d)-portion(food,d))
+        }
+    }
+    private fun expense(id:String,m:YearMonth,value:Long,kitchen:Boolean,property:String="P")=
+        Expense(id,property,m.atDay(1),value,if(kitchen)"Food" else "Lease",id,CostKind.VARIABLE,kitchen)
+    @Test fun fourApprovedRatiosAndOperatingContribution(){
+        val ds=days(april,210,8000000,20000000)+days(may,320,12000000,30000000)
+        val es=listOf(expense("a",april,6000000,true),expense("b",april,2520000,false),
+            expense("c",may,8200000,true),expense("d",may,4032000,false))
+        val model=UnifiedReportMetrics(ReportingScreen.Snapshot(ds,es,mapOf("P" to "Hotel"),sourceVerified=true))
+        val t=model.totals(range(may),null)
+        assertEquals(30000000L,t.revenue!!)
+        assertEquals(12232000L,t.expenses!!)
+        assertEquals(40.773333333,t.businessPer100!!,0.000001)
+        assertEquals(382.25,t.businessPerNight!!,0.000001)
+        assertEquals(68.333333333,t.kitchenPer100!!,0.000001)
+        assertEquals(375.0,t.foodPerNight!!,0.000001)
+        assertEquals(3800000L,t.contribution!!)
+        assertEquals(31.666666667,t.kitchenMargin!!,0.000001)
+        assertEquals(t.revenue,t.revenueSplit.values.checkedSum())
+        assertEquals(t.expenses,t.expenseSplit.values.checkedSum())
+        assertEquals(t.kitchenCosts,t.kitchenSplit.values.checkedSum())
+        val m=model.monthly(may.atEndOfMonth(),null)
+        assertEquals(listOf(april,may),m.map{it.first})
+        assertEquals(8000000L,m.first().second.foodSales)
+    }
+    @Test fun businessEfficiencyReference(){
+        val a=DashboardTotals(expenses=2520000,roomNights=210)
+        val b=DashboardTotals(expenses=4032000,roomNights=320)
+        assertEquals(120.0,a.businessPerNight!!,0.0)
+        assertEquals(126.0,b.businessPerNight!!,0.0)
+        assertEquals(1920.0,b.expenses!!/100.0-a.businessPerNight!!*b.roomNights!!,0.0)
+    }
+    @Test fun zeroDenominatorIsNotZeroRatio(){
+        val t=DashboardTotals(revenue=0,expenses=10000,roomNights=0,availableNights=20,foodSales=0,kitchenCosts=10000)
+        assertNull(t.businessPer100);assertNull(t.businessPerNight);assertNull(t.kitchenPer100);assertNull(t.foodPerNight)
+        assertEquals(-10000L,t.profit!!);assertEquals(0.0,t.occupancy!!,0.0)
+    }
+    @Test fun incompleteOperationalDaysDoNotCreateProfit(){
+        val ds=days(may,320,12000000,30000000).dropLast(1)
+        val model=UnifiedReportMetrics(ReportingScreen.Snapshot(ds,listOf(expense("a",may,8200000,true)),mapOf("P" to "Hotel"),sourceVerified=true))
+        val t=model.totals(range(may),null)
+        assertNull(t.profit);assertNull(t.foodPerNight)
+        assertNull(model.monthly(may.atEndOfMonth(),null).last().second.kitchenPer100)
+    }
+    @Test fun unverifiedDaysAreNeverUsedAndRecordedBillsReconcile(){
+        val bills=listOf(
+            RecordedBill("A",may.atDay(3),may,10000,"PO","Kitchen",propertyId="P"),
+            RecordedBill("B",may.atDay(4),may,20000,"MANUAL","Housekeeping","HE0201","Food ingredients","Food",propertyId="Q"),
+            RecordedBill("C",may.atDay(4),may,5000,"PAYROLL","Kitchen"),
+            RecordedBill("F",may.plusMonths(1).atDay(1),may.plusMonths(1),40000,"PO","Kitchen",propertyId="P")
+        )
+        val ledger=RecordedLedger(bills,may.atEndOfMonth(),mapOf("P" to "Hotel A","Q" to "Hotel B"))
+        val model=UnifiedReportMetrics(ReportingScreen.Snapshot(days(may,320,12000000,30000000),emptyList(),emptyMap(),recorded=ledger))
+        val total=model.totals(range(may),null)
+        assertEquals(35000L,total.expenses!!);assertEquals(15000L,total.kitchenCosts!!)
+        assertEquals(total.expenses,total.expenseSplit.values.checkedSum())
+        assertNull(total.revenue);assertNull(total.profit);assertNull(total.kitchenPer100)
+        assertEquals(10000L,model.totals(range(may),"P").expenses)
+        assertEquals(20000L,model.totals(range(may),"Q").expenses)
+        assertEquals(15000L,ledger.periods(Grain.MONTH,may,ControlGroup.KITCHEN,count=1,dashboardScope=true).last().amount)
+    }
+    @Test fun fiscalAndWeeklyNavigation(){
+        val march=LocalDate.of(2025,3,31)
+        val april=LocalDate.of(2025,4,1)
+        assertEquals(LocalDate.of(2024,4,1),dashboardRange(march,Grain.YEAR,march).start)
+        assertEquals(april,dashboardRange(april,Grain.YEAR,april).start)
+        val week=dashboardRange(april,Grain.WEEK,april)
+        assertEquals(march,week.start);assertEquals(april,week.end)
+    }
+}
