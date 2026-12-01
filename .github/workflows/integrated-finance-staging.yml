@@ -11,7 +11,7 @@ permissions:
 jobs:
   verify:
     if: github.ref == 'refs/heads/working-integrated-finance-1'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +19,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
       - name: Install Android SDK 36
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - name: Run Booking Register and Finance tests
@@ -49,3 +50,4 @@ jobs:
             app/build/test-results/
             finance-domain/build/test-results/
           if-no-files-found: ignore
+
