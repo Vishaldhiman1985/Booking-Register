@@ -26,9 +26,10 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Compact, read-only month ledger backed by the existing stock store and Purchase catalog. */
+/** Department ledger with editable, unapproved closing counts. */
 class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
     private val stock = HotelMonthlyStockStore(activity)
+    private val owners = HotelStockDepartmentSettings(activity)
     private val ink = FinanceUi.ink
     private val muted = FinanceUi.muted
     private val green = FinanceUi.green
@@ -122,18 +123,23 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         val content = col()
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val note = text("Used = Opening + Received − Closing. Departments follow item groups; shared items counted once. Includes waste.",
+        val note = text("Tap item name to change department; tap Close to enter count. Used = Opening + Received − Closing.",
             11f, color = muted).apply { setPadding(dp(5), dp(12), dp(5), dp(4)) }
         root.addView(note)
         fun information(value: String) {
             content.addView(text(value, 13f, color = muted).apply { setPadding(dp(8), dp(13), dp(8), dp(13)) })
         }
-        fun tableRow(name: String, unit: String, opening: Double?, received: Double, closing: Double?) {
-            val result = if (opening != null && closing != null) opening + received - closing else null
+        fun tableRow(name: String, unit: String, opening: Double?, received: Double?, closing: Double?,
+                     onOwner: (() -> Unit)? = null, onCount: (() -> Unit)? = null, draft: Boolean = false) {
+            val result = if (!draft && opening != null && received != null && closing != null) opening + received - closing else null
             val r = row().apply { setPadding(dp(7), dp(11), dp(7), dp(11)) }
             val names = col().apply {
                 addView(text(name, 12f, true))
                 addView(text(unit, 10f, color = muted))
+                if (onOwner != null) {
+                    contentDescription = "Change department for $name"
+                    setOnClickListener { onOwner() }
+                }
             }
             r.addView(names, LinearLayout.LayoutParams(0, -2, 2.3f))
             fun figure(value: String, weight: Float, emphasized: Boolean = false) {
@@ -142,8 +148,15 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                 }, LinearLayout.LayoutParams(0, -2, weight))
             }
             figure(opening?.let(::number) ?: "—", 1f)
-            figure(number(received), 1f)
-            figure(closing?.let(::number) ?: "—", 1f)
+            figure(received?.let(::number) ?: "—", 1f)
+            if (onCount != null) {
+                r.addView(text(closing?.let(::number) ?: "Enter", 12f, true, green).apply {
+                    gravity = Gravity.CENTER
+                    background = FinanceUi.shape(activity, FinanceUi.mint, FinanceUi.mint, 6)
+                    contentDescription = "Enter closing stock for $name in $unit"
+                    setOnClickListener { onCount() }
+                }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            } else figure(closing?.let(::number) ?: "—", 1f)
             figure(result?.let(::number) ?: "—", 1f, result != null && result >= 0)
             content.addView(r)
             separator(content)
@@ -158,7 +171,12 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             val opening = savedOpening.orEmpty()
             val purchased = closed?.purchased ?: stock.purchased(key).first
             val closing = closed?.closing.orEmpty()
+            val due = period < YearMonth.now() ||
+                (period == YearMonth.now() && LocalDate.now().dayOfMonth == period.lengthOfMonth())
+            val canCount = closed == null && savedOpening != null && due
+            val draftCounts = if (canCount) stock.closingDraft(key, opening, purchased) else emptyList()
             status.text = if (closed != null) "APPROVED · ${closed.approvedBy}"
+                else if (draftCounts.isNotEmpty()) "${draftCounts.size} draft counts saved · Month open"
                 else if (savedOpening != null) "Opening stock ready · Month open"
                 else "Opening stock not available"
             status.setTextColor(if (closed != null) green else muted)
@@ -187,14 +205,11 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                     firstMonthArea.addView(text("Set opening stock for the first stock month.", 12f, true, FinanceUi.amber))
                 }
             } else if (closed == null && savedOpening != null) {
-                val due = period < YearMonth.now() ||
-                    (period == YearMonth.now() && LocalDate.now().dayOfMonth == period.lengthOfMonth())
                 if (due) {
                     val pending = stock.pendingCount(key)
-                    if (pending > 0) firstMonthArea.addView(text("$pending expense(s) need stock quantities. Complete Stock Pending in Expenses before closing.", 12f, true, FinanceUi.amber))
-                    firstMonthArea.addView(FinanceUi.action(activity, "Count & close ${period.format(format)}", true) {
-                        if (pending > 0) toast("Complete Stock Pending in Expenses first.")
-                        else { dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(key) }
+                    if (pending > 0) firstMonthArea.addView(text("$pending expenses need stock quantities. Count now; complete Stock Pending in Expenses before final approval.", 12f, true, FinanceUi.amber))
+                    firstMonthArea.addView(FinanceUi.action(activity, "Enter closing stock · ${period.format(format)}", true) {
+                        dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(key)
                     })
                 } else firstMonthArea.addView(text("Closing opens on ${period.atEndOfMonth().format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))}.", 12f, color = muted))
             } else if (closed != null) {
@@ -210,13 +225,15 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             val begins = policy.merge(opening).associateBy(policy::key)
             val receipts = policy.merge(purchased).associateBy(policy::key)
             val ends = policy.merge(closing).associateBy(policy::key)
+            val drafts = policy.merge(draftCounts).associateBy(policy::key)
+            val required = policy.requiredCounts(opening, purchased).associateBy(policy::key)
             val ids = (begins.keys + receipts.keys + ends.keys).distinct()
             val catalog = HotelPurchaseCustomItemStore(activity).catalogItems(includeArchived = true).associateBy { it.id }
             val query = search.text.toString().trim()
             val selectedDepartment = departmentPicker.selectedItem?.toString() ?: HotelStockDepartmentPolicy.ALL
             val groups = ids.map { id ->
                 val snap = begins[id] ?: receipts[id] ?: ends.getValue(id)
-                val category = HotelStockDepartmentPolicy.department(catalog[snap.itemId]?.categoryId)
+                val category = owners.owner(snap.itemId, catalog[snap.itemId]?.categoryId)
                 Triple(id, category, snap)
             }.filter {
                 (selectedDepartment == HotelStockDepartmentPolicy.ALL || it.second == selectedDepartment) &&
@@ -234,9 +251,65 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                     background = FinanceUi.shape(activity, FinanceUi.mint, FinanceUi.mint)
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
                 entries.sortedBy { it.third.name.lowercase(Locale.ROOT) }.forEach { (id, _, item) ->
+                    val ownerAction: (() -> Unit)? = if (closed == null) ({
+                        val options = HotelStockDepartmentPolicy.owners.toTypedArray()
+                        val current = owners.owner(item.itemId, catalog[item.itemId]?.categoryId)
+                        var selected = options.indexOf(current)
+                        AlertDialog.Builder(activity)
+                            .setTitle("Department for ${item.name}")
+                            .setSingleChoiceItems(options, selected) { _, choice -> selected = choice }
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Save") { _, _ ->
+                                try {
+                                    require(selected in options.indices) { "Choose a department" }
+                                    owners.setOwner(item.itemId, options[selected])
+                                    departmentPicker.setSelection(0)
+                                    refresh()
+                                } catch (error: Exception) { toast(error.message ?: "Department not saved") }
+                            }.show()
+                    }) else null
+                    val countAction: (() -> Unit)? = if (canCount && id in required) ({
+                        val countItem = required.getValue(id)
+                        val field = EditText(activity).apply {
+                            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                            setSingleLine(true)
+                            hint = "Enter remaining ${countItem.unit}; 0 if empty"
+                            drafts[id]?.let { setText(java.math.BigDecimal.valueOf(policy.quantityIn(it, countItem.unit)).stripTrailingZeros().toPlainString()) }
+                            setSelectAllOnFocus(true)
+                        }
+                        val body = col().apply {
+                            setPadding(dp(18), dp(8), dp(18), dp(8))
+                            addView(text("Available: ${number(countItem.quantity)} ${countItem.unit}. Enter the actual remaining stock.", 13f))
+                            addView(field)
+                        }
+                        AlertDialog.Builder(activity).setTitle("Closing stock · ${item.name}")
+                            .setView(body).setNegativeButton("Cancel", null)
+                            .setNeutralButton("Clear count", null)
+                            .setPositiveButton("Save count", null)
+                            .create().apply {
+                                setOnShowListener {
+                                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                                        try {
+                                            val value = field.text.toString().trim().toDoubleOrNull()
+                                            require(value != null && value.isFinite() && value >= 0) { "Enter a valid quantity, including 0" }
+                                            stock.saveClosingDraft(key, opening, purchased, drafts.filterKeys { it != id }.values.toList() + countItem.copy(quantity = value))
+                                            dismiss(); refresh()
+                                        } catch (error: Exception) { field.error = error.message ?: "Count not saved" }
+                                    }
+                                    getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                                        try {
+                                            stock.saveClosingDraft(key, opening, purchased, drafts.filterKeys { it != id }.values.toList())
+                                            dismiss(); refresh()
+                                        } catch (error: Exception) { toast(error.message ?: "Count not cleared") }
+                                    }
+                                }
+                                show()
+                            }
+                    }) else null
                     tableRow(item.name, item.unit, if (savedOpening == null) null else begins[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
                         receipts[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
-                        ends[id]?.let { policy.quantityIn(it, item.unit) })
+                        (ends[id] ?: drafts[id])?.let { policy.quantityIn(it, item.unit) }, ownerAction, countAction,
+                        draft = closed == null)
                 }
             }
             if (closed != null) information("Approved closing automatically carries forward to ${period.plusMonths(1).format(format)}.")

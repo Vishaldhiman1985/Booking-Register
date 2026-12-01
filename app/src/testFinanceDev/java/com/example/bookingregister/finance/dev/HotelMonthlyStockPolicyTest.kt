@@ -65,11 +65,48 @@ class HotelMonthlyStockPolicyTest {
         val close = HotelMonthlyStockPolicy.completeClosing(opening, received, listOf(q("rice", 0.0), q("dal", 1.0)))
         assertEquals(0.0, close.single { it.itemId == "rice" }.quantity, 0.0)
     }
-    @Test fun departmentGroupingUsesStableCatalogKeysAndKeepsSharedItemsTogether() {
+    @Test fun departmentDefaultsMatchPhysicalCountingOwners() {
         assertEquals("Kitchen", HotelStockDepartmentPolicy.department("grocery"))
+        assertEquals("Kitchen", HotelStockDepartmentPolicy.department("beverages", "tea"))
+        assertEquals("Kitchen", HotelStockDepartmentPolicy.department("beverages", "coffee"))
         assertEquals("Housekeeping", HotelStockDepartmentPolicy.department("linen"))
-        assertEquals(HotelStockDepartmentPolicy.SHARED, HotelStockDepartmentPolicy.department("fuel"))
-        assertEquals(HotelStockDepartmentPolicy.SHARED, HotelStockDepartmentPolicy.department("cleaning"))
+        assertEquals("Housekeeping", HotelStockDepartmentPolicy.department("cleaning", "master_0537"))
+        assertEquals("Housekeeping", HotelStockDepartmentPolicy.department("cleaning", "master_0562"))
+        assertEquals("Housekeeping", HotelStockDepartmentPolicy.department("beverages", "master_0292"))
+        assertEquals("Maintenance", HotelStockDepartmentPolicy.department("cleaning", "master_0572"))
+        assertEquals("Kitchen", HotelStockDepartmentPolicy.department("cleaning", "master_0547"))
+        assertEquals("Kitchen", HotelStockDepartmentPolicy.department("fuel", "fuel_lpg_refill"))
+        assertEquals("Maintenance", HotelStockDepartmentPolicy.department("fuel", "fuel_diesel"))
+        assertEquals("Services", HotelStockDepartmentPolicy.department("garden", "master_1126"))
         assertEquals(HotelStockDepartmentPolicy.REVIEW, HotelStockDepartmentPolicy.department(null))
+        assertEquals(HotelStockDepartmentPolicy.REVIEW, HotelStockDepartmentPolicy.department("fuel", "unknown"))
+        assertEquals(false, HotelStockDepartmentPolicy.order.any { it.contains("Shared", ignoreCase = true) })
+    }
+
+    @Test fun partialDraftCanBeSavedBeforeAllStockIsCounted() {
+        val opening = listOf(q("rice", 2.0))
+        val received = listOf(q("dal", 10.0))
+        val draft = HotelMonthlyStockPolicy.draftLines(opening, received, listOf(q("rice", 0.0)))
+        val restored = HotelMonthlyStockPolicy.validDraftCounts(opening, received, draft)
+        assertEquals(listOf(q("rice", 0.0)), restored)
+        try {
+            HotelMonthlyStockPolicy.completeClosing(opening, received, restored)
+            fail("partial draft must not approve the month")
+        } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun newReceiptRequiresRecountOnlyForChangedItem() {
+        val opening = listOf(q("rice", 2.0))
+        val received = listOf(q("dal", 10.0), q("tea", 2.0))
+        val draft = HotelMonthlyStockPolicy.draftLines(opening, received, listOf(q("rice", 1.0), q("dal", 3.0), q("tea", 0.0)))
+        val updated = HotelMonthlyStockPolicy.validDraftCounts(opening, received + q("dal", 1.0), draft)
+        assertEquals(listOf(q("rice", 1.0), q("tea", 0.0)), updated)
+    }
+
+    @Test fun draftRetainsCountAcrossExactMetricRepresentation() {
+        val original = listOf(q("rice", 1.0, "kg"))
+        val draft = HotelMonthlyStockPolicy.draftLines(emptyList(), original, listOf(q("rice", 250.0, "gram")))
+        val restored = HotelMonthlyStockPolicy.validDraftCounts(emptyList(), listOf(q("rice", 1000.0, "gram")), draft)
+        assertEquals(listOf(q("rice", 250.0, "gram")), restored)
     }
 }

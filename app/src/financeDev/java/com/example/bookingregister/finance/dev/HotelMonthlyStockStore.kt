@@ -11,6 +11,9 @@ import java.time.ZoneId
 /** Quantities only. This store never writes accounting, payment, inventory values or Purchase data. */
 data class HotelStockQuantity(val itemId: String, val name: String, val unit: String, val quantity: Double)
 
+/** Unapproved physical count, tied to the stock available when it was entered. */
+internal data class HotelStockDraftLine(val count: HotelStockQuantity, val opening: Double, val received: Double)
+
 data class HotelStockMonth(
     val month: String,
     val opening: List<HotelStockQuantity>,
@@ -77,6 +80,38 @@ object HotelMonthlyStockPolicy {
     fun requiredCounts(opening: List<HotelStockQuantity>, received: List<HotelStockQuantity>): List<HotelStockQuantity> =
         merge(opening + received).filter { it.quantity > 0.0 }
 
+    internal fun draftLines(opening: List<HotelStockQuantity>, received: List<HotelStockQuantity>,
+                            entered: List<HotelStockQuantity>): List<HotelStockDraftLine> {
+        val required = requiredCounts(opening, received).associateBy(::key)
+        val starts = merge(opening).associateBy(::key)
+        val purchases = merge(received).associateBy(::key)
+        return merge(entered).map { count ->
+            val id = key(count)
+            val available = requireNotNull(required[id]) { "Stock line is no longer available: ${count.name}" }
+            require(available.name == count.name) { "Stock item changed: ${count.name}" }
+            HotelStockDraftLine(count,
+                starts[id]?.let { quantityIn(it, count.unit) } ?: 0.0,
+                purchases[id]?.let { quantityIn(it, count.unit) } ?: 0.0)
+        }
+    }
+
+    /** Any changed opening or received quantity requires a fresh count for that item. */
+    internal fun validDraftCounts(opening: List<HotelStockQuantity>, received: List<HotelStockQuantity>,
+                                  draft: List<HotelStockDraftLine>): List<HotelStockQuantity> {
+        val required = requiredCounts(opening, received).associateBy(::key)
+        val starts = merge(opening).associateBy(::key)
+        val purchases = merge(received).associateBy(::key)
+        return draft.mapNotNull { entry ->
+            val count = entry.count
+            val id = key(count)
+            val available = required[id] ?: return@mapNotNull null
+            val start = starts[id]?.let { quantityIn(it, count.unit) } ?: 0.0
+            val incoming = purchases[id]?.let { quantityIn(it, count.unit) } ?: 0.0
+            if (available.name == count.name && kotlin.math.abs(start - entry.opening) <= EPS &&
+                kotlin.math.abs(incoming - entry.received) <= EPS) count else null
+        }
+    }
+
     /** A missing positive-stock count is an error, never an implicit physical zero. */
     fun completeClosing(opening: List<HotelStockQuantity>, received: List<HotelStockQuantity>,
                         entered: List<HotelStockQuantity>): List<HotelStockQuantity> {
@@ -97,7 +132,7 @@ object HotelMonthlyStockPolicy {
 }
 
 /** Uses a new, Finance DEV-only preferences file. Existing PO and receipt stores are untouched. */
-class HotelMonthlyStockStore(context: Context) {
+class HotelMonthlyStockStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("finance_dev_monthly_stock_v1", Context.MODE_PRIVATE)
     private val receipts = HotelPurchaseGoodsReceiptStore(context)
     private val directReceipts = FinanceExpenseStockLinkStore(context)
@@ -156,6 +191,33 @@ class HotelMonthlyStockStore(context: Context) {
     }
     fun pendingCount(month: String): Int = directReceipts.pendingThroughMonth(month).size
 
+    /** Drafts are stored separately from approved months and never carry forward. */
+    fun closingDraft(month: String, opening: List<HotelStockQuantity>, received: List<HotelStockQuantity>): List<HotelStockQuantity> {
+        HotelMonthlyStockPolicy.validMonth(month)
+        if (all().any { it.month == month }) return emptyList()
+        val data = JSONArray(prefs.getString("closingDraft:$month", "[]") ?: "[]")
+        val draft = (0 until data.length()).map { index ->
+            val row = data.getJSONObject(index)
+            HotelStockDraftLine(readLines(row.getJSONArray("count")).single(), row.getDouble("opening"), row.getDouble("received"))
+        }
+        return HotelMonthlyStockPolicy.validDraftCounts(opening, received, draft)
+    }
+
+    fun saveClosingDraft(month: String, opening: List<HotelStockQuantity>, received: List<HotelStockQuantity>, counts: List<HotelStockQuantity>) {
+        val period = HotelMonthlyStockPolicy.validMonth(month)
+        require(period < YearMonth.now() || (period == YearMonth.now() && LocalDate.now().dayOfMonth == period.lengthOfMonth())) { "Count on the final calendar day or later" }
+        require(all().none { it.month >= month } && this.opening(month) != null) { "This month is not open for counting" }
+        val entries = HotelMonthlyStockPolicy.draftLines(opening, received, counts)
+        val data = JSONArray().apply { entries.forEach { entry ->
+            put(JSONObject().apply {
+                put("count", encodeLines(listOf(entry.count)))
+                put("opening", entry.opening)
+                put("received", entry.received)
+            })
+        } }
+        check(prefs.edit().putString("closingDraft:$month", data.toString()).commit()) { "Draft count was not saved" }
+    }
+
     /** Earliest physical receipt, not order or invoice date. */
     fun firstReceiptMonth(): YearMonth? {
         val po = receipts.all().map { YearMonth.from(Instant.ofEpochMilli(it.receivedAtMillis).atZone(ZoneId.systemDefault())) }
@@ -212,12 +274,18 @@ class HotelMonthlyStockStore(context: Context) {
         }
         val (received, ids) = purchased(month)
         require(expectedReceiptIds == null || expectedReceiptIds == ids) { "Deliveries changed while counting. Reopen this count and review the latest items." }
+        val catalog = HotelPurchaseCustomItemStore(context).catalogItems(true).associateBy { it.id }
+        val ownerSettings = HotelStockDepartmentSettings(context)
+        val unassigned = HotelMonthlyStockPolicy.requiredCounts(beginning, received).firstOrNull {
+            ownerSettings.owner(it.itemId, catalog[it.itemId]?.categoryId) == HotelStockDepartmentPolicy.REVIEW
+        }
+        require(unassigned == null) { "Assign a department to ${unassigned?.name} in Monthly Stock before closing" }
         val mergedCounts = HotelMonthlyStockPolicy.completeClosing(beginning, received, counts)
         HotelMonthlyStockPolicy.balance(beginning, received, mergedCounts)
         val result = HotelStockMonth(month, HotelMonthlyStockPolicy.merge(beginning), received, mergedCounts,
             System.currentTimeMillis(), managerName.trim(), ids)
         val next = JSONArray().apply { (history + result).forEach { put(encode(it)) } }
-        check(prefs.edit().putString("months", next.toString()).commit()) { "Stock closing was not saved" }
+        check(prefs.edit().putString("months", next.toString()).remove("closingDraft:$month").commit()) { "Stock closing was not saved" }
         return result
     }
 

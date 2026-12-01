@@ -19,6 +19,7 @@ import java.util.Locale
 /** Finance DEV: catalog-based physical monthly count. Existing stock store is unchanged. */
 class HotelMonthlyStockScreen(private val activity: Activity) {
     private val store = HotelMonthlyStockStore(activity)
+    private val owners = HotelStockDepartmentSettings(activity)
     private val dark = FinanceUi.ink
     private val muted = FinanceUi.muted
     private val border = FinanceUi.edge
@@ -171,7 +172,6 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
                 require(period < YearMonth.now() || (period == YearMonth.now() && LocalDate.now().dayOfMonth == period.lengthOfMonth())) { "Close stock on the final calendar day, or afterward if overdue." }
                 if (store.all().any { it.month == month }) { showSummary(month); return }
                 require(store.opening(month) != null) { "First set opening stock or close the previous month." }
-                require(store.pendingCount(month) == 0) { "Complete Stock Pending in Expenses before closing this month." }
             }
             showEditor(month, initial)
         } catch (e: Exception) { toast(e.message ?: "Unable to open stock") }
@@ -213,7 +213,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val catalog = HotelPurchaseCustomItemStore(activity).catalogItems(true).associateBy { it.id }
         val groups = lines.groupBy { item ->
-            HotelStockDepartmentPolicy.department(catalog[item.itemId]?.categoryId)
+            owners.owner(item.itemId, catalog[item.itemId]?.categoryId)
         }
         if (lines.isEmpty()) content.addView(label("No saved quantities", 14f, false, muted))
         HotelStockDepartmentPolicy.sorted(groups.keys).forEach { category ->
@@ -266,7 +266,9 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         val starts = policy.merge(opening).associateBy(policy::key)
         val receipts = policy.merge(purchased).associateBy(policy::key)
         val counts = mutableMapOf<Pair<String, String>, String>()
-        val saved = if (!correction) emptyList() else if (initial) store.initialOpening(month).orEmpty()
+        val draftMode = !initial && !correction
+        val saved = if (draftMode) store.closingDraft(month, opening, purchased)
+            else if (!correction) emptyList() else if (initial) store.initialOpening(month).orEmpty()
             else approved?.closing.orEmpty()
         val catalogStore = HotelPurchaseCustomItemStore(activity)
         val catalog = catalogStore.catalogItems(true).associateBy { it.id }
@@ -285,7 +287,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
             allStock.putIfAbsent(policy.key(line), line)
         }
 
-        fun department(item: HotelStockQuantity) = HotelStockDepartmentPolicy.department(catalog[item.itemId]?.categoryId)
+        fun department(item: HotelStockQuantity) = owners.owner(item.itemId, catalog[item.itemId]?.categoryId)
         val departments = listOf(HotelStockDepartmentPolicy.ALL) +
             HotelStockDepartmentPolicy.sorted(allStock.values.map(::department).toSet())
         val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar)
@@ -308,6 +310,9 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         root.addView(label(if (initial) "Enter the physical stock at the start of this month. Enter only what you have."
             else "Count what remains at month end. Only stock carried forward or received this month is listed. Tap 0 if nothing remains.",
             13f, false, muted).apply { padding(this, 4, 8) })
+        val pending = if (draftMode) store.pendingCount(month) else 0
+        if (pending > 0) root.addView(label("$pending expenses still need quantities. You can save counts now; approval waits until all receipts are recorded.",
+            12f, true, FinanceUi.amber).apply { padding(this, 4, 6) })
         val departmentPicker = Spinner(activity).apply {
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, departments)
             contentDescription = "Choose department"
@@ -327,6 +332,12 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         root.addView(more, LinearLayout.LayoutParams(-1, dp(48)))
         val progress = label("", 13f, true, emerald).apply { padding(this, 4, 6) }
         root.addView(progress)
+        val saveDraftButton = if (draftMode) Button(activity).apply {
+            text = "Save count & return"; isAllCaps = false
+            setTextColor(emerald)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(FinanceUi.mint)
+        } else null
+        if (saveDraftButton != null) root.addView(saveDraftButton, LinearLayout.LayoutParams(-1, dp(46)))
         val review = Button(activity).apply {
             text = if (correction) "Review Correction" else if (initial) "Save Opening Stock" else "Review & Close Month"
             isAllCaps = false
@@ -337,6 +348,34 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         var pageSize = 30
         var changed = false
         fun valid(raw: String?): Boolean = raw?.toDoubleOrNull()?.let { it.isFinite() && it >= 0 } == true
+        fun enteredCounts(): List<HotelStockQuantity> = counts.filterValues { it.isNotBlank() }.map { (id, raw) ->
+            require(valid(raw)) { "Invalid quantity: ${allStock[id]?.name}" }
+            allStock.getValue(id).copy(quantity = raw.toDouble())
+        }
+        fun saveDraft() {
+            store.saveClosingDraft(month, opening, purchased, enteredCounts())
+            changed = false
+        }
+        fun returnToLedger() {
+            dialog.dismiss()
+            HotelMonthlyStockLedgerScreen(activity).show(month)
+        }
+        fun leaveEditor() {
+            if (draftMode) {
+                try {
+                    if (changed) { saveDraft(); toast("Count saved as draft") }
+                    returnToLedger()
+                } catch (error: Exception) { toast(error.message ?: "Unable to save draft") }
+            } else if (changed) {
+                AlertDialog.Builder(activity).setTitle("Leave stock count?")
+                    .setMessage("Unsaved counts will be lost.").setNegativeButton("Keep counting", null)
+                    .setPositiveButton("Leave") { _, _ -> returnToLedger() }.show()
+            } else returnToLedger()
+        }
+        saveDraftButton?.setOnClickListener {
+            try { saveDraft(); toast("Count saved as draft"); returnToLedger() }
+            catch (error: Exception) { toast(error.message ?: "Unable to save draft") }
+        }
         fun updateProgress() {
             val done = required.keys.count { id ->
                 valid(counts[id]) && counts[id]!!.toDouble() <= required.getValue(id).quantity + 0.000001
@@ -416,21 +455,19 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         })
         dialog.setOnKeyListener { _, keyCode, event ->
             if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) {
-                if (changed) AlertDialog.Builder(activity).setTitle("Leave stock count?")
-                    .setMessage("Unsaved counts will be lost.").setNegativeButton("Keep counting", null)
-                    .setPositiveButton("Leave") { _, _ -> dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }.show()
-                else { dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }
-                true
+                leaveEditor(); true
             } else false
         }
-        header.getChildAt(0).setOnClickListener {
-            if (changed) AlertDialog.Builder(activity).setTitle("Leave stock count?")
-                .setMessage("Unsaved counts will be lost.").setNegativeButton("Keep counting", null)
-                .setPositiveButton("Leave") { _, _ -> dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }.show()
-            else { dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }
-        }
+        header.getChildAt(0).setOnClickListener { leaveEditor() }
         review.setOnClickListener {
             try {
+                if (draftMode && store.pendingCount(month) > 0) {
+                    saveDraft()
+                    toast("Count saved. Complete Stock Pending in Expenses before approving.")
+                    returnToLedger()
+                    return@setOnClickListener
+                }
+                if (draftMode) saveDraft()
                 val missing = required.values.filter { !valid(counts[policy.key(it)]) }
                 if (!initial && missing.isNotEmpty()) {
                     val first = missing.first()
@@ -438,10 +475,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
                     departmentPicker.setSelection(departments.indexOf(department(first)).coerceAtLeast(0))
                     throw IllegalArgumentException("Count ${first.name} (${first.unit})${if (missing.size > 1) " and ${missing.size - 1} more" else ""}. Enter 0 if empty.")
                 }
-                val entered = counts.filterValues { it.isNotBlank() }.map { (id, raw) ->
-                    require(valid(raw)) { "Invalid quantity: ${allStock[id]?.name}" }
-                    allStock.getValue(id).copy(quantity = raw.toDouble())
-                }
+                val entered = enteredCounts()
                 val result = if (initial) entered else policy.completeClosing(opening, purchased, entered)
                 val details = linear().apply { padding(this, 16, 8) }
                 details.addView(label(if (initial) "${result.count { it.quantity > 0 }} items with opening stock."
