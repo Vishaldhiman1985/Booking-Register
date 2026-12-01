@@ -134,12 +134,14 @@ describe("firestore.rules", () => {
     const scope={hotelRemoteId:"hotel-a",propertyKey:"property-a"};
     const actor={createdByUid:"owner-a",createdAt:serverTimestamp(),updatedByUid:"owner-a",updatedAt:serverTimestamp(),revision:1};
     const date=Timestamp.fromDate(new Date("2026-01-01T00:00:00Z"));
-    await assertSucceeds(setDoc(vr,{...scope,...actor,name:"Metro",phone:"",typeCodes:["HE0201"],archived:false,changeReason:""}));
+    await assertSucceeds(setDoc(vr,{...scope,...actor,name:"Metro",phone:"",typeCodes:["HE0201","HE0205"],archived:false,changeReason:""}));
     await assertFails(updateDoc(vr,{typeCodes:["HE0101"],revision:2,updatedByUid:"owner-a",updatedAt:serverTimestamp(),changeReason:"Invalid payroll"}));
     await assertSucceeds(updateDoc(vr,{phone:"1234",revision:2,updatedByUid:"owner-a",updatedAt:serverTimestamp(),changeReason:"Phone updated"}));
-    const bill={...scope,...actor,vendorId,vendorName:"Metro",categoryCode:"HC02",typeCode:"HE0201",
-      department:"Kitchen",amountPaise:100000,paidPaise:0,date,gstBill:false,notes:"",stockPending:true,lastPaymentId:""};
-    await assertFails(setDoc(br,{...bill,stockPending:false}));
+    const bill={...scope,...actor,vendorId,vendorName:"Metro",categoryCode:"HC02",typeCode:"HE0205",
+      department:"Kitchen",amountPaise:100000,paidPaise:0,date,gstBill:false,notes:"",stockPending:false,lastPaymentId:""};
+    await assertFails(setDoc(br,{...bill,stockPending:true}));
+    await assertFails(setDoc(br,{...bill,typeCode:"HE0201",stockPending:true}));
+    await assertFails(setDoc(br,{...bill,typeCode:"HE0201",stockPending:false}));
     await assertFails(setDoc(br,{...bill,typeCode:"HE0202"}));
     await assertFails(setDoc(br,{...bill,categoryCode:"HC03"}));
     await assertFails(setDoc(br,{...bill,vendorId:"no_payee",vendorName:"Random Purchase"}));
@@ -186,6 +188,29 @@ describe("firestore.rules", () => {
     await assertFails(getDoc(doc(outsider,...path,"payments",p1)));
     const otherProperty=await assertSucceeds(getDocs(collection(manager,"hotels","hotel-a","financeProperties","property-b","bills")));
     if(!otherProperty.empty)throw Error("Bill leaked to another property");
+  });
+
+  test("purchase, receipts, stock counts and operation log cannot be mutated by clients", async()=>{
+    await seedHotel("hotel-a","owner-a",{role:"OWNER"});
+    await seedHotel("hotel-a","staff-a");
+    await seedHotel("hotel-b","owner-b",{role:"OWNER"});
+    const path=["hotels","hotel-a","financeProperties","property-a"];
+    await env.withSecurityRulesDisabled(async ctx=>{
+      const db=ctx.firestore();
+      await setDoc(doc(db,"hotels","hotel-a","managedProperties","property-a"),{hotelRemoteId:"hotel-a",isDeleted:false});
+      for(const name of ["orders","stockReceipts","stockControl","stockMonths","stockDrafts","purchaseOperations"])
+        await setDoc(doc(db,...path,name,"record"),{hotelRemoteId:"hotel-a",propertyKey:"property-a",revision:1});
+    });
+    const owner=env.authenticatedContext("owner-a").firestore();
+    for(const name of ["orders","stockReceipts","stockControl","stockMonths","stockDrafts","purchaseOperations"]){
+      const docRef=doc(owner,...path,name,"record");
+      if(name==="purchaseOperations")await assertFails(getDoc(docRef));else await assertSucceeds(getDoc(docRef));
+      await assertFails(setDoc(doc(owner,...path,name,"new"),{revision:1}));
+      await assertFails(updateDoc(docRef,{revision:2}));
+      await assertFails(deleteDoc(docRef));
+      for(const db of [env.unauthenticatedContext().firestore(),env.authenticatedContext("staff-a").firestore(),env.authenticatedContext("owner-b").firestore()])
+        await assertFails(getDocs(collection(db,...path,name)));
+    }
   });
 
   test("unauthenticated access is denied", async () => {

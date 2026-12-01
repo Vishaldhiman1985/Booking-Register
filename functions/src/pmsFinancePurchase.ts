@@ -1,0 +1,299 @@
+import { getApp } from "firebase-admin/app";
+import { DocumentData, FieldValue, Firestore, Timestamp, Transaction, getFirestore } from "firebase-admin/firestore";
+import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { createHash } from "node:crypto";
+import { itemMaster, typeCategories, typeGroups } from "./pmsFinanceMaster";
+
+const owners = ["Kitchen", "Housekeeping", "Maintenance", "Bar", "Administration", "Services"] as const;
+const units = ["kg","gram","litre","ml","piece","packet","box","bottle","dozen","bag","roll","set","pair","carton","ream"];
+const financialDepartments = [...owners, "F&B", "Rooms", "Sales & Marketing", "Shared Operations"];
+const MAX_QTY = 1_000_000_000_000; // 1 million units, exact millionths.
+const MAX_LINES = 200;
+const mandatoryStock=new Set(["HE0201","HE0202","HE0203","HE0204","HE0302","HE0303","HE0402","HE0403","HE0404","HE0405","HE0407","HE0604","HE0605","HE0606","HE0610","HE1708"]);
+type Bag = Record<string, unknown>;
+type Line = {itemId:string; name:string; unit:string; department:string; quantity:number};
+type OrderLine = Line & {received:number; unavailable:number};
+type StockRow = {key:string; itemId:string; name:string; unit:string; department:string; opening:number; received:number; closing:number|null};
+type Control = {serial:number; revision:number; firstReceiptMonth:string; startMonth:string; closedThrough:string; opening:Line[]};
+const blank = (): Control => ({serial:0,revision:0,firstReceiptMonth:"",startMonth:"",closedThrough:"",opening:[]});
+const invalid = (msg:string): never => { throw new HttpsError("invalid-argument",msg); };
+const denied = (msg:string): never => { throw new HttpsError("permission-denied",msg); };
+const precondition = (msg:string): never => { throw new HttpsError("failed-precondition",msg); };
+const stale = (): never => { throw new HttpsError("aborted","Stock/order changed on another device. Refresh and review."); };
+function obj(value:unknown):Bag { if (!value || typeof value!=="object" || Array.isArray(value)) return invalid("Invalid fields"); return value as Bag; }
+function str(value:unknown,max:number,min=1):string { if(typeof value!=="string"||value.trim().length<min||value.length>max) return invalid("Invalid text field"); return value.trim(); }
+function id(value:unknown):string { const v=str(value,150); if(!/^[A-Za-z0-9_-]+$/.test(v))return invalid("Invalid record ID"); return v; }
+function operationId(value:unknown):string { const v=str(value,36); if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v))return invalid("Invalid operation ID");return v; }
+function int(value:unknown,min:number,max:number):number { if(typeof value!=="number" || !Number.isSafeInteger(value)||value<min||value>max) return invalid("Invalid quantity or amount");return value; }
+function bool(value:unknown):boolean { if(typeof value!=="boolean") return invalid("Choose Yes or No");return value; }
+function arr(value:unknown,max=MAX_LINES,min=1):unknown[] { if(!Array.isArray(value)||value.length<min||value.length>max)return invalid("Invalid number of items");return value; }
+function unique<T>(values:T[]):T[] { if(new Set(values).size!==values.length)return invalid("Duplicate items");return values; }
+function today():string { return new Date(Date.now()+330*60_000).toISOString().slice(0,10); }
+function month(value:unknown):string { const v=str(value,7);if(!/^20[2-9][0-9]-(0[1-9]|1[0-2])$/.test(v)||v>today().slice(0,7))return invalid("Invalid month");return v; }
+function businessDate(value:unknown):string { const v=str(value,10);const d=new Date(v+"T00:00:00Z");if(!/^20[2-9][0-9]-\d\d-\d\d$/.test(v)||!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==v||v>today())return invalid("Invalid business date");return v; }
+const timestamp=(date:string)=>Timestamp.fromDate(new Date(date+"T00:00:00Z"));
+export function nextMonth(m:string):string { const d=new Date(m+"-01T00:00:00Z");d.setUTCMonth(d.getUTCMonth()+1);return d.toISOString().slice(0,7); }
+function monthEnd(m:string):string { return new Date(new Date(nextMonth(m)+"-01T00:00:00Z").getTime()-86400000).toISOString().slice(0,10); }
+const family=(u:string)=>["kg","gram"].includes(u)?"kg":["litre","ml"].includes(u)?"litre":u;
+const factor=(u:string)=>["kg","litre"].includes(u)?1000:1;
+function canUse(type:string,itemId:string):boolean {
+    const x=Object.prototype.hasOwnProperty.call(itemMaster,itemId)?itemMaster[itemId]:undefined;
+    if(!x||x[2]==="service"||!(typeGroups[type]||[]).includes(x[0]))return false;
+    if(["HE0604","HE0605","HE0606","HE0610"].includes(type)) {
+        if(x[0]==="garden")return ["master_1126","master_1127"].includes(itemId)&&["HE0606","HE0610"].includes(type);
+        if(x[0]==="fuel")return type==="HE0604"?!["fuel_diesel","fuel_coal"].includes(itemId):type==="HE0605"?!["fuel_lpg_refill","fuel_coal"].includes(itemId):true;
+    }
+    return true;
+}
+function physicalLines(value:unknown,type?:string,allowEmpty=false):Line[] {
+    const rows=arr(value,MAX_LINES,allowEmpty?0:1).map(raw=>{
+        const a=obj(raw), itemId=id(a.itemId), item=Object.prototype.hasOwnProperty.call(itemMaster,itemId)?itemMaster[itemId]:undefined;
+        if(!item||item[2]==="service"||(type&&!canUse(type,itemId)))return invalid("Item not available for this expense type");
+        const unit=str(a.unit,15), department=str(a.department,24);
+        if(!units.includes(unit)||!owners.includes(department as typeof owners[number]))return invalid("Select a physical unit and owning department");
+        const quantity=int(a.quantity,1,MAX_QTY);
+        // Purchase quantities: 3 decimals; opening quantities may use 6 (for converted counts).
+        if(type&&quantity%1000!==0)return invalid("Use at most three decimal places for purchases");
+        return {itemId,name:item[1],unit,department,quantity};
+    });
+    unique(rows.map(x=>x.itemId+"|"+x.department+"|"+x.unit));
+    if(type)unique(rows.map(x=>x.itemId)); // One line per catalog item on an order/receipt.
+    return rows;
+}
+export function normalizeLine(line:Line):Line {
+    const target=itemMaster[line.itemId][3];
+    const unit=family(line.unit)===family(target)?target:line.unit;
+    const quantity=line.quantity*factor(line.unit)/factor(unit);
+    if(!Number.isSafeInteger(quantity)||quantity<0)return invalid("Quantity cannot be converted exactly");
+    return {...line,unit,quantity};
+}
+const key=(x:Line)=>x.department+"|"+x.itemId+"|"+x.unit;
+export function stockRows(opening:Line[],received:Line[]):StockRow[] {
+    const rows=new Map<string,StockRow>();
+    for(const [lines,column] of [[opening,"opening"],[received,"received"]] as const){
+        for(const raw of lines){
+            const l=normalizeLine(raw), k=key(l);
+            if(!l.quantity)continue;
+            const r=rows.get(k)||{key:k,itemId:l.itemId,name:l.name,unit:l.unit,department:l.department,opening:0,received:0,closing:null};
+            r[column]+=l.quantity;
+            if(!Number.isSafeInteger(r[column])||!Number.isSafeInteger(r.opening+r.received))return invalid("Stock quantity too large");
+            rows.set(k,r);
+        }
+    }
+    return [...rows.values()].sort((a,b)=>a.department.localeCompare(b.department)||a.name.localeCompare(b.name)||a.unit.localeCompare(b.unit));
+}
+export function completeCounts(rows:StockRow[],raw:unknown,complete:boolean):StockRow[] {
+    const counts=new Map(arr(raw,3000,0).map(v=>{const r=obj(v);return [str(r.key,180),int(r.quantity,0,Number.MAX_SAFE_INTEGER)] as const;}));
+    if(counts.size!==(raw as unknown[]).length)return invalid("Duplicate closing item");
+    if([...counts.keys()].some(k=>!rows.some(r=>r.key===k)))return invalid("Unexpected closing item");
+    return rows.map(r=>{
+        const c=counts.get(r.key);
+        if(c===undefined){if(complete)return invalid("Count all items, including zero: "+r.name);return r;}
+        if(c>r.opening+r.received)return invalid("Closing exceeds available stock: "+r.name);
+        return {...r,closing:c};
+    });
+}
+export function receiveLines(lines:OrderLine[],raw:unknown,first:boolean):{lines:OrderLine[];received:Line[];status:string} {
+    const updates=arr(raw,MAX_LINES,0).map(x=>{const o=obj(x);return {itemId:id(o.itemId),received:int(o.received,0,MAX_QTY),unavailable:bool(o.unavailable)};});
+    unique(updates.map(x=>x.itemId));
+    if(updates.some(x=>!lines.some(l=>l.itemId===x.itemId)))return invalid("Unknown order item");
+    const received:Line[]=[];
+    let changed=false;
+    const next=lines.map(l=>{
+        const x=updates.find(a=>a.itemId===l.itemId);
+        if(!x)return l;
+        const left=l.quantity-l.received-l.unavailable;
+        if(left<=0||x.received>left||x.received%1000||first&&x.unavailable)return invalid("Quantity exceeds outstanding or invalid unavailable selection");
+        const unavailable=x.unavailable?left-x.received:0;
+        if(x.received>0){received.push({itemId:l.itemId,name:l.name,unit:l.unit,department:l.department,quantity:x.received});changed=true;}
+        if(unavailable>0)changed=true;
+        return {...l,received:l.received+x.received,unavailable:l.unavailable+unavailable};
+    });
+    if(!first&&!changed)return invalid("Record received or unavailable items");
+    const done=next.every(l=>l.received+l.unavailable===l.quantity);
+    return {lines:next,received,status:done?(next.some(l=>l.received>0)?"PENDING_INVOICE":"CANCELLED"):"SHORT_DELIVERY"};
+}
+function canonical(v:unknown):unknown { if(Array.isArray(v))return v.map(canonical);if(v&&typeof v==="object")return Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,canonical(x)]));return v; }
+function controlOf(data:DocumentData|undefined):Control {
+    if(!data)return blank();
+    return {serial:data.serial||0,revision:data.revision||0,firstReceiptMonth:data.firstReceiptMonth||"",startMonth:data.startMonth||"",closedThrough:data.closedThrough||"",opening:data.opening||[]};
+}
+function openMonth(c:Control,m:string) {
+    if(c.closedThrough&&m<=c.closedThrough)return precondition("Stock month is closed");
+    if(c.startMonth&&m<c.startMonth)return precondition("Receipt predates initial opening stock");
+}
+function scopeFields(hotel:string,property:string){return {hotelRemoteId:hotel,propertyKey:property};}
+function minMonth(...values:string[]):string {return values.filter(Boolean).sort()[0]||"";}
+async function checkedScope(tx:Transaction,db:Firestore,uid:string,hotel:string,property:string){
+    const a=db.collection("hotelAccounts").doc(hotel), h=db.collection("hotels").doc(hotel);
+    const [account,member,hotelDoc]=await Promise.all([tx.get(a),tx.get(a.collection("members").doc(uid)),tx.get(h)]);
+    if(!hotelDoc.exists||!member.exists||member.get("active")!==true||!["OWNER","MANAGER"].includes(member.get("role")))return denied("Only an active owner or manager may use Finance");
+    if(!account.exists||!["ACTIVE","TRIALING"].includes(account.get("status"))||!(account.get("accessUntil") instanceof Timestamp)||account.get("accessUntil").toMillis()<=Date.now())return denied("Subscription is not active");
+    if(property==="__MAIN_PROPERTY__"){
+        const properties=await tx.get(h.collection("managedProperties"));
+        if(properties.docs.some(d=>d.get("isDeleted")!==true))return denied("Select an actual managed property");
+    }else{
+        const p=await tx.get(h.collection("managedProperties").doc(property));
+        if(!p.exists||p.get("hotelRemoteId")!==hotel||p.get("isDeleted")===true)return denied("Property unavailable");
+    }
+    return h.collection("financeProperties").doc(property);
+}
+function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
+    const data=obj(raw), date=businessDate(data.date), amount=int(data.amount,1,100_000_000_000), gst=bool(data.gst);
+    if(date<order.date||date>dateLimit)return invalid("Invoice date must be on/after order date");
+    return {date,amount,gst,note:str(data.note,240,0)};
+}
+
+/** Staging-only authenticated transaction handler. No client writes to orders, receipts or counts. */
+export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Promise<unknown>{
+    const input=obj(data),hotel=id(input.hotelId),property=id(input.propertyKey),action=str(input.action,30);
+    const read=action==="PREVIEW";
+    const op=read?"":operationId(input.operationId);
+    const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
+    return db.runTransaction(async tx=>{
+        const root=await checkedScope(tx,db,uid,hotel,property), scope=scopeFields(hotel,property);
+        const controlRef=root.collection("stockControl").doc("main"), opRef=root.collection("purchaseOperations").doc(op||"preview");
+        const c=controlOf((await tx.get(controlRef)).data());
+        if(!read){
+            const existing=await tx.get(opRef);
+            if(existing.exists){if(existing.get("hash")!==hash||existing.get("uid")!==uid)return precondition("Operation ID reused");return existing.get("result");}
+        }
+        const stamp=FieldValue.serverTimestamp();
+        const syncControl=(revisionChange:boolean)=>tx.set(controlRef,{...scope,...c,revision:c.revision+(revisionChange?1:0),closedEnd:c.closedThrough?timestamp(monthEnd(c.closedThrough)):timestamp("1970-01-01"),startDate:c.startMonth?timestamp(c.startMonth+"-01"):timestamp("1970-01-01"),updatedAt:stamp});
+        const finish=(result:Bag)=>{tx.create(opRef,{...scope,hash,uid,result,createdAt:stamp});return result;};
+        const orders=root.collection("orders"), bills=root.collection("bills"), receipts=root.collection("stockReceipts"), months=root.collection("stockMonths"), drafts=root.collection("stockDrafts");
+        const pending=async(m:string)=>(await tx.get(bills.where("stockPending","==",true))).docs.filter(d=>{
+            const date=d.get("date") as Timestamp;return date.toDate().toISOString().slice(0,7)<=m;
+        });
+        const addReceipt=(lines:Line[],date:string,source:string,sourceId:string)=>{
+            if(!lines.length)return;
+            const m=date.slice(0,7);openMonth(c,m);
+            c.firstReceiptMonth=minMonth(c.firstReceiptMonth,m);
+            tx.create(receipts.doc(op),{...scope,date,month:m,source,sourceId,lines,createdAt:stamp,createdByUid:uid});
+        };
+        const billForOrder=(order:DocumentData,orderId:string,inv:ReturnType<typeof invoiceFields>)=>{
+            tx.create(bills.doc(orderId),{...scope,vendorId:order.vendorId,vendorName:order.vendorName,
+                categoryCode:order.categoryCode,typeCode:order.typeCode,department:order.department,
+                amountPaise:inv.amount,paidPaise:0,date:timestamp(inv.date),gstBill:inv.gst,
+                notes:"Purchase Order · PO-"+String(order.serial).padStart(4,"0")+(inv.note?" · "+inv.note:""),
+                stockPending:false,lastPaymentId:"",revision:1,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
+        };
+        if(action==="CREATE_STOCK_BILL"){
+            const a=obj(input.bill), type=str(a.typeCode,12),category=typeCategories[type],department=str(a.department,30);
+            if(!mandatoryStock.has(type)||a.categoryCode!==category||!financialDepartments.includes(department))return invalid("Invalid stockable bill classification");
+            const date=businessDate(a.date);openMonth(c,date.slice(0,7));
+            const amount=int(a.amount,1,100_000_000_000),paid=int(a.paid,0,amount),gst=bool(a.gst),notes=str(a.notes,500,0);
+            const vendorId=a.vendorId==="no_payee"?"no_payee":operationId(a.vendorId);
+            let vendorName="Random Purchase";
+            if(vendorId==="no_payee"){
+                if(paid!==amount)return invalid("Random purchase must be fully paid");
+            }else{
+                const v=await tx.get(root.collection("vendors").doc(vendorId));
+                if(!v.exists||v.get("archived")===true||!(v.get("typeCodes")||[]).includes(type))return precondition("Vendor does not supply this expense type");
+                vendorName=str(v.get("name"),120);
+                if(a.vendorName!==vendorName)return precondition("Vendor changed");
+            }
+            const method=str(a.method,24),reference=str(a.reference,240,0);
+            if(!["Cash","UPI","Bank transfer","Card","Other"].includes(method))return invalid("Invalid payment method");
+            tx.create(bills.doc(op),{...scope,vendorId,vendorName,categoryCode:category,typeCode:type,department,
+                amountPaise:amount,paidPaise:paid,date:timestamp(date),gstBill:gst,notes,stockPending:true,
+                lastPaymentId:paid>0?op:"",revision:1,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
+            if(paid>0)tx.create(root.collection("payments").doc(op),{...scope,billId:op,vendorId,amountPaise:paid,
+                date:timestamp(date),method,reference,createdAt:stamp,createdByUid:uid});
+            syncControl(true);return finish({id:op});
+        }
+        if(action==="PLACE"){
+            const vendorId=operationId(input.vendorId),type=str(input.typeCode,12),category=typeCategories[type];
+            const department=str(input.department,30), date=businessDate(input.date);
+            if(!/^HE[0-9]{4}$/.test(type)||!category||!typeGroups[type]||!financialDepartments.includes(department))return invalid("Select valid expense type and department");
+            const v=await tx.get(root.collection("vendors").doc(vendorId));
+            if(!v.exists||v.get("archived")===true||!(v.get("typeCodes")||[]).includes(type))return precondition("Vendor does not supply this expense type");
+            const lines=physicalLines(input.lines,type).map(l=>({...l,received:0,unavailable:0}));
+            c.serial=int(c.serial+1,1,999999999);
+            tx.create(orders.doc(op),{...scope,vendorId,vendorName:v.get("name"),categoryCode:category,typeCode:type,department,date,serial:c.serial,
+                status:"PENDING_DELIVERY",lines,revision:1,invoiceAmount:null,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
+            syncControl(false);
+            return finish({id:op,serial:c.serial});
+        }
+        if(action==="RECEIVE"||action==="INVOICE"){
+            const orderId=operationId(input.orderId),ref=orders.doc(orderId),snap=await tx.get(ref);
+            if(!snap.exists)return precondition("Order not found");
+            const order=snap.data()!;
+            if(order.revision!==int(input.revision,1,999999999))return stale();
+            if(action==="RECEIVE"){
+                if(!["PENDING_DELIVERY","SHORT_DELIVERY"].includes(order.status))return precondition("Order is no longer awaiting goods");
+                const date=businessDate(input.date);
+                if(date<order.date)return invalid("Receipt predates order");
+                const delivery=receiveLines(order.lines,input.lines,order.status==="PENDING_DELIVERY");
+                let status=delivery.status, invoiceAmount:null|number=null;
+                if(input.invoice!=null){
+                    if(status!=="PENDING_INVOICE")return precondition("Finish receiving or resolve shortages before invoicing");
+                    const inv=invoiceFields(input.invoice,order,today()); billForOrder(order,orderId,inv);status="DELIVERED";invoiceAmount=inv.amount;
+                }
+                addReceipt(delivery.received,date,"ORDER",orderId);
+                tx.update(ref,{lines:delivery.lines,status,invoiceAmount,revision:order.revision+1,updatedAt:stamp,updatedByUid:uid});
+                if(delivery.received.length)syncControl(true);
+                return finish({id:orderId,status});
+            }
+            if(order.status!=="PENDING_INVOICE")return precondition("Order is not awaiting invoice");
+            const inv=invoiceFields(input.invoice,order,today());
+            billForOrder(order,orderId,inv);
+            tx.update(ref,{status:"DELIVERED",invoiceAmount:inv.amount,revision:order.revision+1,updatedAt:stamp,updatedByUid:uid});
+            return finish({id:orderId,status:"DELIVERED"});
+        }
+        if(action==="DIRECT_STOCK"){
+            const billId=operationId(input.billId),ref=bills.doc(billId),snap=await tx.get(ref);
+            if(!snap.exists||snap.get("stockPending")!==true)return precondition("Bill stock is already recorded or not required");
+            const date=businessDate(input.date),lines=physicalLines(input.lines,snap.get("typeCode"));
+            addReceipt(lines,date,"BILL",billId);
+            tx.update(ref,{stockPending:false,revision:snap.get("revision")+1,updatedAt:stamp,updatedByUid:uid});
+            syncControl(true);return finish({id:billId});
+        }
+        const m=month(input.month), expected=c.closedThrough?nextMonth(c.closedThrough):c.startMonth;
+        if(action==="INITIAL"){
+            if(c.startMonth||c.closedThrough)return precondition("Opening stock is already set");
+            const overdue=await pending(today().slice(0,7));
+            const first=minMonth(c.firstReceiptMonth,...overdue.map(d=>(d.get("date") as Timestamp).toDate().toISOString().slice(0,7)));
+            if(first&&m>first)return precondition("Opening month cannot skip earlier stock activity: "+first);
+            c.startMonth=m;c.opening=physicalLines(input.lines,undefined,true);
+            syncControl(true);return finish({month:m});
+        }
+        if(!["PREVIEW","SAVE_DRAFT","CLOSE"].includes(action))return invalid("Unknown Finance action");
+        const existing=await tx.get(months.doc(m));
+        if(existing.exists){
+            if(!read)return precondition("Month is already closed");
+            return {month:m,rows:existing.get("rows"),closed:true,openingReady:true,expected,revision:c.revision,canCount:false,pending:0,firstMonth:c.startMonth,draftRevision:0};
+        }
+        const [receiptDocs,overdue,draft]=await Promise.all([tx.get(receipts.where("month","==",m).limit(5001)),pending(m),tx.get(drafts.doc(m))]);
+        if(receiptDocs.size>5000)return precondition("Too many receipts for closing");
+        const ready=expected===m;
+        const opening=ready?c.opening:[];
+        const rows=stockRows(opening,receiptDocs.docs.flatMap(d=>d.get("lines") as Line[]));
+        if(rows.length>3000)return precondition("Too many stock lines for closing");
+        const canCount=ready&&today()>=monthEnd(m);
+        const draftRevision=draft.exists ? int(draft.get("draftRevision")??0,0,999999999) : 0;
+        const firstMonth=c.startMonth||minMonth(c.firstReceiptMonth,...overdue.map(d=>(d.get("date") as Timestamp).toDate().toISOString().slice(0,7)));
+        if(read){
+            const withDraft=ready&&draft.exists&&draft.get("revision")===c.revision?completeCounts(rows,draft.get("counts"),false):rows;
+            return {month:m,rows:withDraft,closed:false,openingReady:ready,expected,revision:c.revision,canCount,pending:overdue.length,firstMonth,initialSet:!!c.startMonth,draftRevision};
+        }
+        if(!canCount)return precondition("Set opening stock or close previous months; count on month end or later");
+        if(int(input.revision,0,999999999)!==c.revision||int(input.draftRevision,0,999999999)!==draftRevision)return stale();
+        const checked=completeCounts(rows,input.counts,action==="CLOSE");
+        if(action==="SAVE_DRAFT"){
+            tx.set(drafts.doc(m),{...scope,month:m,revision:c.revision,draftRevision:draftRevision+1,counts:checked.filter(r=>r.closing!==null).map(r=>({key:r.key,quantity:r.closing})),updatedAt:stamp,updatedByUid:uid});
+            return finish({month:m});
+        }
+        if(overdue.length)return precondition("Complete stock pending expenses before closing");
+        tx.create(months.doc(m),{...scope,month:m,rows:checked,approvedAt:stamp,approvedByUid:uid,revision:c.revision});
+        c.closedThrough=m;c.opening=checked.filter(r=>r.closing!>0).map(r=>({itemId:r.itemId,name:r.name,unit:r.unit,department:r.department,quantity:r.closing!}));
+        syncControl(true);tx.delete(drafts.doc(m));
+        return finish({month:m});
+    });
+}
+export const pmsFinancePurchaseServer=onCall({region:"asia-south1",invoker:"public",timeoutSeconds:60},async request=>{
+    const project=getApp().options.projectId||process.env.GCLOUD_PROJECT||"";
+    if(project!=="booking-register-staging"&&!(project==="demo-booking-register"&&process.env.FUNCTIONS_EMULATOR==="true"))return denied("Finance development is restricted to staging");
+    if(!request.auth)return denied("Please sign in again");
+    return executePmsFinance(getFirestore(),request.auth.uid,request.data);
+});

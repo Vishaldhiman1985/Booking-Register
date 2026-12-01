@@ -30,5 +30,8 @@ internal class PmsFinanceCatalog(context: Context) {
         }
     fun itemSearch(query: String, group: String?) = FinanceOrderItemSearch.displayedItems(items, group, query)
     fun unit(item: HotelPurchaseItem): String = unitDefaults.optJSONObject(item.id)?.optString("stock", item.unit) ?: item.unit
+    fun purchaseUnit(item:HotelPurchaseItem):String=unitDefaults.optJSONObject(item.id)?.optString("purchase",item.unit) ?: item.unit
+    fun physicalItems(type:String?):List<HotelPurchaseItem> = items.filter { it.active && it.unit != "service" &&
+        (type==null || (it.categoryId in config(type).groupIds && FinanceFuelStockPolicy.allows(type,it))) }
     fun config(code: String) = FinanceGlobalCatalogDefaults.forType(code)
 }

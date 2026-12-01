@@ -81,8 +81,13 @@ jobs:
               rm "$archive"
             fi
           done
-      - name: Test all existing and new Firestore rules in demo emulator
+      - name: Verify immutable backend catalog projection and compile Functions
+        run: |
+          python3 scripts/generate-pms-finance-master.py
+          git diff --exit-code -- functions/src/pmsFinanceMaster.ts
+          npm run build --prefix functions
+      - name: Test Finance transactions and Firestore rules in demo emulator
         run: |
           npx --yes firebase-tools@latest emulators:exec --project demo-booking-register \
             --config firebase.json --only firestore \
-            "cd functions && npx vitest run test/firestore.rules.test.ts --reporter=verbose"
+            "cd functions && npx vitest run test/firestore.rules.test.ts test/pmsFinancePurchase.test.ts --reporter=verbose --fileParallelism=false"

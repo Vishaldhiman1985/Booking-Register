@@ -9,6 +9,13 @@
 // total and payment revision may change atomically with a new payment.
 // Payments: immutable positive paise, bill/vendor ID, business date, method/ref,
 // server creation timestamp/creator. No arbitrary writable finance collection.
+// Orders: server-owned canonical catalog lines, exact ordered/received/unavailable quantities,
+// immutable property/vendor and assigned human-readable serial, revision/status/invoice.
+// StockReceipts: server-owned immutable dated physical receipt by source/order/bill.
+// StockControl: server-owned serial, revision, firstReceiptMonth, opening month, last
+// approved close and previous closing quantities. StockMonths: approved exact balances.
+// StockDrafts: server-owned revision-bound count draft. PurchaseOperations: private
+// server idempotency receipts (never client readable or writable).
 // No generic writable document collections or change to booking paths.
 rules_version = '2';
 
@@ -232,7 +239,7 @@ service cloud.firestore {
           && validPaise(data.amountPaise) && data.paidPaise is int && data.paidPaise >= 0
           && data.paidPaise <= data.amountPaise && validBusinessDate(data.date)
           && data.gstBill is bool && data.notes is string && data.notes.size() <= 500
-          && data.stockPending == mandatoryStockType(data.typeCode)
+          && data.stockPending is bool
           && (data.paidPaise == 0 && data.lastPaymentId == ''
             || data.paidPaise > 0 && financeId(data.lastPaymentId));
       }
@@ -300,6 +307,8 @@ service cloud.firestore {
         allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
         allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
           && validBill(request.resource.data, propertyKey, billId)
+          && request.resource.data.stockPending == false
+          && !mandatoryStockType(request.resource.data.typeCode)
           && billVendorAllowed(request.resource.data, propertyKey)
           && request.resource.data.createdAt == request.time
           && request.resource.data.createdByUid == request.auth.uid
@@ -324,6 +333,32 @@ service cloud.firestore {
           && validPayment(request.resource.data, propertyKey, paymentId)
           && paymentMatchesBill(request.resource.data, propertyKey, paymentId);
         allow update, delete: if false;
+      }
+
+      // Physical quantities, order progress, stock approvals and PO-linked bills
+      // use the authenticated staging callable transaction. No client mutation path.
+      match /financeProperties/{propertyKey}/orders/{orderId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow write: if false;
+      }
+      match /financeProperties/{propertyKey}/stockControl/{controlId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow write: if false;
+      }
+      match /financeProperties/{propertyKey}/stockReceipts/{receiptId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow write: if false;
+      }
+      match /financeProperties/{propertyKey}/stockMonths/{monthId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow write: if false;
+      }
+      match /financeProperties/{propertyKey}/stockDrafts/{monthId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow write: if false;
+      }
+      match /financeProperties/{propertyKey}/purchaseOperations/{operationId} {
+        allow read, write: if false;
       }
 
       match /roomCategories/{categoryId} {

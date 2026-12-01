@@ -1,6 +1,8 @@
 package com.example.bookingregister.finance.pms
 
 import android.app.DatePickerDialog
+import android.content.Intent
+import android.widget.CheckBox
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -26,6 +28,8 @@ import androidx.lifecycle.lifecycleScope
 import com.example.bookingregister.finance.dev.FinanceGlobalCatalogDefaults
 import com.example.bookingregister.finance.dev.FinanceOrderItemSearch
 import com.example.bookingregister.finance.dev.HotelPurchaseCatalog
+import com.example.bookingregister.finance.dev.HotelPurchaseItem
+import com.example.bookingregister.finance.dev.FinancePurchaseUnitPolicy
 import com.google.android.material.button.MaterialButton
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CancellationException
@@ -68,6 +72,20 @@ internal class PmsFinanceWorkspace(
     private var statementFrom: LocalDate? = null
     private var statementTo: LocalDate? = null
     private var periodMode = "Month"
+    private var purchaseOrders:List<PmsPurchaseOrder>?=null
+    private var purchaseError=false
+    private var purchaseMode="Orders"
+    private var orderFilter="Pending delivery"
+    private var pendingOnly=false
+    private var stockMonth=YearMonth.now()
+    private var stockPreview:PmsStockPreview?=null
+    private var stockJob:Job?=null
+    private var stockLoading=false
+    private var stockError:String?=null
+    private var stockRevision:Long?=null
+    private var stockStatus:TextView?=null
+    private var stockDept="All departments"
+    private val countTexts=mutableMapOf<String,String>()
     private var customFrom = month.atDay(1)
     private var customTo = LocalDate.now()
     private val format = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
@@ -86,13 +104,28 @@ internal class PmsFinanceWorkspace(
             snapshot = data.takeIf { sessionValid() }
             syncError = error || !sessionValid()
             if (syncError) dialog?.dismiss()
-            if (section != "Catalog") render()
+            if (section != "Catalog" && (syncError || !(section=="Purchase" && purchaseMode=="Stock" && stockPreview!=null))) render()
         }
+        listeners += store.observePurchasing({ orders,error ->
+            if(!isAttachedToWindow)return@observePurchasing
+            purchaseOrders=orders.takeIf { sessionValid() };purchaseError=error
+            if(section=="Purchase"&&purchaseMode=="Orders")render()
+        }, { revision ->
+            if(!isAttachedToWindow)return@observePurchasing
+            stockRevision=revision
+            val preview=stockPreview
+            if(!sessionValid()){render();return@observePurchasing}
+            if(preview!=null&&!preview.closed&&section=="Purchase"&&purchaseMode=="Stock"){
+                if(preview.revision!=revision)stockStatus?.text="Stock changed · Refresh before saving"
+                else if(preview.openingReady)stockStatus?.text="Opening ready · Month open"
+            }
+        })
     }
     override fun onDetachedFromWindow() {
         listeners.forEach { it.remove() }
         listeners = emptyList()
         writeJob?.cancel()
+        stockJob?.cancel()
         dialog?.dismiss()
         dialog = null
         snapshot = null
@@ -101,14 +134,16 @@ internal class PmsFinanceWorkspace(
 
     private fun renderNav() {
         nav.removeAllViews()
-        for (name in listOf("Expenses", "Vendors", "Catalog")) {
+        for (name in listOf("Expenses", "Purchase", "Vendors", "Catalog")) {
             nav.addView(button(name, section == name) {
                 section = name
                 statementVendor = null
+                pendingOnly=false
+                if(name=="Purchase"){purchaseMode="Orders"}
                 onSection(name)
                 renderNav()
                 render()
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+            }.apply { textSize=11f;setPadding(dp(3),paddingTop,dp(3),paddingBottom);minWidth=0 }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(2) })
         }
     }
     private fun render() {
@@ -126,7 +161,11 @@ internal class PmsFinanceWorkspace(
             })
             return
         }
-        if (section == "Vendors") renderVendors(data) else renderExpenses(data)
+        when(section){
+            "Vendors" -> renderVendors(data)
+            "Purchase" -> if(purchaseMode=="Stock")renderStock() else renderPurchases(data)
+            else -> renderExpenses(data)
+        }
     }
 
     private fun range(): Pair<LocalDate, LocalDate> = when (periodMode) {
@@ -175,13 +214,16 @@ internal class PmsFinanceWorkspace(
         }
         controls.addView(summary)
         val pending = data.bills.count { it.stockPending }
-        if (pending > 0) controls.addView(label("Stock pending · $pending", 14f, true, amber))
+        if (pending > 0) controls.addView(button(if(pendingOnly)"‹ All expenses" else "Stock pending · $pending",false) {
+            pendingOnly=!pendingOnly;render()
+        })
         if (writable) controls.addView(button("+ Add expense") { expenseForm(data) })
         views.addView(controls)
-        if (selected.isEmpty()) views.addView(card().apply { addView(label("No expenses in this period",14f,color=muted)) })
-        for (bill in selected.sortedWith(compareByDescending<PmsBill> { it.date }.thenBy { it.id })) {
+        val visible=if(pendingOnly)data.bills.filter{it.stockPending} else selected
+        if (visible.isEmpty()) views.addView(card().apply { addView(label("No expenses in this period",14f,color=muted)) })
+        for (bill in visible.sortedWith(compareByDescending<PmsBill> { it.date }.thenBy { it.id })) {
             views.addView(card().apply {
-                val title = catalog.expense.findType(bill.typeCode)?.second?.name ?: bill.typeCode
+                val title = if(bill.notes.startsWith("Purchase Order · "))bill.notes.split(" · ").take(2).joinToString(" · ") else catalog.expense.findType(bill.typeCode)?.second?.name ?: bill.typeCode
                 val heading = row()
                 heading.addView(label(title,16f,true), LinearLayout.LayoutParams(0,-2,1f))
                 heading.addView(label(money(bill.amount),17f,true))
@@ -193,7 +235,10 @@ internal class PmsFinanceWorkspace(
                     bill.paid == 0L -> "Due ${money(bill.due)}"
                     else -> "Part paid · Due ${money(bill.due)}"
                 },14f,true, if(bill.due==0L) teal else red))
-                if (bill.stockPending) addView(label("Stock pending",13f,true,amber))
+                if (bill.stockPending) {
+                    addView(label("Stock pending",13f,true,amber))
+                    if(writable)addView(button("Enter received quantities",false){directStockForm(bill)})
+                }
                 if (bill.notes.isNotBlank()) addView(label(bill.notes,13f,color=muted))
                 if (writable && bill.due > 0L) addView(button("Record payment",false) { paymentForm(bill) })
             })
@@ -303,6 +348,7 @@ internal class PmsFinanceWorkspace(
 
     private fun expenseForm(data:PmsLedgerSnapshot) {
         val form=col()
+        form.addView(label("For a purchase order invoice, use Purchase.",12f,color=muted))
         val eligible=data.vendors.filter { !it.archived && it.typeCodes.isNotEmpty() }
         val vendor=spinner(listOf("Select supplier","Random Purchase")+eligible.map { it.name })
         val category=spinner(listOf("Select category"))
@@ -395,6 +441,401 @@ internal class PmsFinanceWorkspace(
         }
     }
 
+    // Purchasing stays within the Finance footer host.
+    private fun renderPurchases(data:PmsLedgerSnapshot) {
+        views.addView(card().apply {
+            addView(label("Purchasing",20f,true))
+            if(writable)addView(button("+ Create new order"){orderForm(data)})
+            addView(button("Monthly stock  ›",false) {
+                purchaseMode="Stock";stockMonth=YearMonth.now();loadStock()
+            })
+        })
+        val orders=purchaseOrders
+        if(orders==null){
+            views.addView(card().apply {
+                addView(label(if(purchaseError)"Purchasing sync unavailable" else "Syncing orders…",14f,color=muted))
+                if(purchaseError)addView(button("Retry",false){retry()})
+            });return
+        }
+        val statuses=listOf("Pending delivery" to "PENDING_DELIVERY","Short delivery" to "SHORT_DELIVERY",
+            "Pending invoice" to "PENDING_INVOICE","Delivered" to "DELIVERED","Cancelled" to "CANCELLED")
+        views.addView(card().apply {
+            for(pair in statuses.chunked(2)){
+                val r=row()
+                pair.forEach { (name,status) ->
+                    r.addView(button("$name · ${orders.count{it.status==status}}",orderFilter==name) {
+                        orderFilter=name;render()
+                    },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=dp(4) })
+                }
+                addView(r)
+            }
+        })
+        val selected=orders.filter { it.status==statuses.firstOrNull { s->s.first==orderFilter }?.second }
+        if(selected.isEmpty())views.addView(card().apply{addView(label("No $orderFilter orders",14f,color=muted))})
+        selected.forEach { order ->
+            views.addView(card().apply {
+                addView(label("${order.number} · ${order.vendorName}",18f,true))
+                addView(label("${order.date.format(format)} · ${order.department}",13f,color=muted))
+                addView(label(catalog.expense.findType(order.typeCode)?.second?.name ?: order.typeCode,14f))
+                addView(label("${order.lines.size} items · ${order.lines.count{it.outstanding>0}} outstanding",
+                    13f,true,if(order.status=="SHORT_DELIVERY")amber else teal))
+                order.invoiceAmount?.let{addView(label(money(it),18f,true))}
+                val actions=row()
+                actions.addView(button("View / share",false){orderDetails(order)},LinearLayout.LayoutParams(0,-2,1f))
+                if(writable){
+                    when(order.status){
+                        "PENDING_DELIVERY","SHORT_DELIVERY" -> actions.addView(button("Receive"){receiveForm(order)},LinearLayout.LayoutParams(0,-2,1f))
+                        "PENDING_INVOICE" -> actions.addView(button("Add invoice"){invoiceForm(order)},LinearLayout.LayoutParams(0,-2,1f))
+                    }
+                }
+                addView(actions)
+            })
+        }
+    }
+
+    private fun orderDetails(order:PmsPurchaseOrder){
+        val body=col()
+        body.addView(label(order.vendorName,18f,true))
+        order.lines.forEach { line ->
+            body.addView(label("${line.name} · ${PmsQuantity.format(line.quantity)} ${line.unit}",15f,true))
+            body.addView(label("${line.department} · Received ${PmsQuantity.format(line.received)} · Outstanding ${PmsQuantity.format(line.outstanding)} · Unavailable ${PmsQuantity.format(line.unavailable)}",12f,color=muted))
+        }
+        val scroll=ScrollView(host).apply { addView(body) }
+        val d=AlertDialog.Builder(host).setTitle(order.number).setView(scroll).setNegativeButton("Close",null)
+            .setPositiveButton("Share"){_,_->
+                val text=buildString{
+                    append("${order.number} · $propertyLabel\n${order.vendorName}\n")
+                    order.lines.forEach{append("${it.name} — ${PmsQuantity.format(it.quantity)} ${it.unit}\n")}
+                }
+                host.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/plain";putExtra(Intent.EXTRA_TEXT,text) },"Share order"))
+            }.create()
+        dialog=d;d.show()
+    }
+
+    private data class RowFields(val item:HotelPurchaseItem,val unit:Spinner,val dept:Spinner,val qty:EditText,val view:LinearLayout)
+    private inner class ItemPicker(private val initialOpening:Boolean=false) {
+        val root=col()
+        private val group=spinner(listOf("All groups")+HotelPurchaseCatalog.categories.map{it.name})
+        private val query=edit("Search items · adrak, chinni, doodh","",80)
+        private val results=col()
+        private val chosen=col()
+        private var type:String?=null
+        private var items:List<HotelPurchaseItem> = emptyList()
+        private val rows=mutableListOf<RowFields>()
+        init{
+            root.addView(label("Items",16f,true))
+            root.addView(group);root.addView(query);root.addView(results);root.addView(chosen)
+            group.onItemSelectedListener=listener{showResults()}
+            query.addTextChangedListener(object:TextWatcher{
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int)=showResults()
+                override fun afterTextChanged(s:Editable?)=Unit
+            })
+            if(initialOpening)setType(null,true)
+        }
+        fun setType(value:String?,enabled:Boolean){
+            type=value;rows.clear();chosen.removeAllViews();items=if(enabled)catalog.physicalItems(value) else emptyList()
+            showResults()
+        }
+        private fun showResults(){
+            results.removeAllViews()
+            val q=query.text.toString()
+            val groupId=HotelPurchaseCatalog.categories.getOrNull(group.selectedItemPosition-1)?.id
+            val matches=if(q.isBlank()) items.filter{groupId==null||it.categoryId==groupId}
+                else FinanceOrderItemSearch.displayedItems(items,groupId,q)
+            val available=matches.filter{ item -> initialOpening||rows.none { it.item.id==item.id } }
+            available.take(12).forEach { item ->
+                results.addView(button("+ ${FinanceOrderItemSearch.displayName(item)}",false){addItem(item)})
+            }
+            if(available.size>12)results.addView(label("Search to narrow ${available.size} items",12f,color=muted))
+        }
+        private fun addItem(item:HotelPurchaseItem){
+            if(rows.size>=200)return
+            val wrapper=card()
+            val title=row()
+            title.addView(label(item.name,15f,true),LinearLayout.LayoutParams(0,-2,1f))
+            val remove=button("Remove",false){}
+            title.addView(remove);wrapper.addView(title)
+            val default=if(initialOpening)catalog.unit(item) else catalog.purchaseUnit(item)
+            val unitOptions=FinancePurchaseUnitPolicy.options(catalog.unit(item),default)
+            val unit=spinner(unitOptions)
+            val defaultOwner=PmsStockDepartment.owner(item.categoryId,item.id)
+            val choices=listOf("Choose stock department")+stockOwners
+            val dept=spinner(choices).apply{setSelection((defaultOwner?.let{choices.indexOf(it)} ?: 0).coerceAtLeast(0))}
+            val qty=edit("Quantity","",18,true)
+            wrapper.addView(qty);wrapper.addView(unit);wrapper.addView(dept)
+            val fields=RowFields(item,unit,dept,qty,wrapper)
+            rows.add(fields);chosen.addView(wrapper)
+            remove.setOnClickListener{rows.remove(fields);chosen.removeView(wrapper);showResults()}
+            showResults()
+        }
+        fun values(allowEmpty:Boolean=false):List<Map<String,Any?>> {
+            require(allowEmpty||rows.isNotEmpty()){"Add at least one item"}
+            return rows.map{
+                require(it.dept.selectedItemPosition>0){"Choose department for ${it.item.name}"}
+                val qty=PmsQuantity.parse(it.qty.text.toString(),decimals=if(initialOpening)6 else 3)
+                mapOf("itemId" to it.item.id,"unit" to it.unit.selectedItem.toString(),
+                    "department" to stockOwners[it.dept.selectedItemPosition-1],"quantity" to qty)
+            }
+        }
+    }
+    private fun orderForm(data:PmsLedgerSnapshot){
+        val form=col()
+        val vendors=data.vendors.filter { v->!v.archived&&catalog.allowed(v).any { catalog.config(it.second.code).groupIds.isNotEmpty() } }
+        if(vendors.isEmpty()){
+            Toast.makeText(host,"Add a vendor with purchase expense types first",Toast.LENGTH_LONG).show();return
+        }
+        val vendor=spinner(listOf("Select vendor")+vendors.map{it.name})
+        val type=spinner(listOf("Select expense type"))
+        val department=spinner(FinanceGlobalCatalogDefaults.departments)
+        val date=dateField(LocalDate.now())
+        val picker=ItemPicker()
+        var types=catalog.types.take(0)
+        vendor.onItemSelectedListener=listener {
+            types=vendors.getOrNull(vendor.selectedItemPosition-1)?.let{ v->catalog.allowed(v).filter { catalog.config(it.second.code).groupIds.isNotEmpty() } }.orEmpty()
+            type.adapter=adapter(listOf("Select expense type")+types.map{it.second.name})
+            type.setSelection(0);picker.setType(null,false)
+        }
+        type.onItemSelectedListener=listener {
+            val selected=types.getOrNull(type.selectedItemPosition-1)?.second?.code
+            picker.setType(selected,selected!=null)
+            if(selected!=null)department.setSelection(FinanceGlobalCatalogDefaults.departments.indexOf(catalog.config(selected).department).coerceAtLeast(0))
+        }
+        form.addView(vendor);form.addView(type);form.addView(label("Expense department",12f,color=muted));form.addView(department)
+        form.addView(label("Order date",12f,color=muted));form.addView(date);form.addView(picker.root)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Create order · $propertyLabel",form){
+            val v=vendors.getOrNull(vendor.selectedItemPosition-1) ?: error("Select a vendor")
+            val t=types.getOrNull(type.selectedItemPosition-1)?.second?.code ?: error("Select expense type")
+            val fields=mapOf("vendorId" to v.id,"typeCode" to t,"department" to department.selectedItem.toString(),
+                "date" to date.text.toString(),"lines" to picker.values())
+            val op:suspend ()->Unit={store.purchase("PLACE",id,fields);orderFilter="Pending delivery"}
+            op
+        }
+    }
+    private inner class InvoiceFields(private val required:Boolean=false){
+        val root=col()
+        private val amount=edit(if(required)"Invoice amount (₹)" else "Invoice amount (optional)","",18,true)
+        private val gst=spinner(listOf("GST bill received?","Yes","No"))
+        private val date=dateField(LocalDate.now())
+        private val note=edit("Invoice reference (optional)","",240)
+        init{
+            root.addView(label(if(required)"Supplier invoice" else "Invoice · if received",16f,true))
+            root.addView(amount);root.addView(gst);root.addView(date);root.addView(note)
+        }
+        fun value():Map<String,Any>?{
+            if(!required&&amount.text.isBlank())return null
+            require(gst.selectedItemPosition>0){"Select GST bill status"}
+            return mapOf("amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"gst" to (gst.selectedItemPosition==1),
+                "date" to date.text.toString(),"note" to note.text.toString().trim())
+        }
+    }
+    private fun receiveForm(order:PmsPurchaseOrder){
+        val form=col()
+        val date=dateField(LocalDate.now())
+        form.addView(label("Received date",12f,color=muted));form.addView(date)
+        form.addView(label("Check actual quantity; enter 0 for missing items.",13f,color=muted))
+        val first=order.status=="PENDING_DELIVERY"
+        val entries=order.lines.filter{it.outstanding>0}.map{ line ->
+            val card=card();card.addView(label(line.name,15f,true))
+            card.addView(label("Outstanding ${PmsQuantity.format(line.outstanding)} ${line.unit} · ${line.department}",13f,color=muted))
+            val quantity=edit("Received now",PmsQuantity.format(line.outstanding),18,true)
+            card.addView(quantity)
+            val unavailable=CheckBox(host).apply{ text="Remaining not available";visibility=if(first)View.GONE else View.VISIBLE }
+            if(!first)card.addView(unavailable)
+            form.addView(card)
+            Triple(line,quantity,unavailable)
+        }
+        val invoice=InvoiceFields()
+        form.addView(invoice.root)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Receive ${order.number}",form){
+            val lines=entries.map{(line,field,unavailable)->
+                val actual=PmsQuantity.parse(field.text.toString(),true)
+                require(actual<=line.outstanding){"${line.name}: exceeds outstanding"}
+                mapOf("itemId" to line.itemId,"received" to actual,"unavailable" to (!first&&unavailable.isChecked))
+            }
+            val fields=mapOf("orderId" to order.id,"revision" to order.revision,"date" to date.text.toString(),"lines" to lines,"invoice" to invoice.value())
+            val op:suspend ()->Unit={
+                val result=PmsPurchaseDecode.map(store.purchase("RECEIVE",id,fields))
+                orderFilter=when(result["status"]){"DELIVERED"->"Delivered";"PENDING_INVOICE"->"Pending invoice";"CANCELLED"->"Cancelled";else->"Short delivery"}
+                if(isAttachedToWindow&&section=="Purchase")render()
+            }
+            op
+        }
+    }
+    private fun invoiceForm(order:PmsPurchaseOrder){
+        val invoice=InvoiceFields(true);val id=UUID.randomUUID().toString()
+        saveDialog("Invoice · ${order.number}",invoice.root){
+            val fields=mapOf("orderId" to order.id,"revision" to order.revision,"invoice" to requireNotNull(invoice.value()))
+            val op:suspend ()->Unit={store.purchase("INVOICE",id,fields);orderFilter="Delivered";if(isAttachedToWindow)render()}
+            op
+        }
+    }
+    private fun directStockForm(bill:PmsBill){
+        val form=col();val date=dateField(bill.date);val picker=ItemPicker()
+        picker.setType(bill.typeCode,true)
+        form.addView(label("Received date",12f,color=muted));form.addView(date);form.addView(picker.root)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Stock receipt · ${bill.vendorName}",form){
+            val fields=mapOf("billId" to bill.id,"date" to date.text.toString(),"lines" to picker.values())
+            val op:suspend ()->Unit={store.purchase("DIRECT_STOCK",id,fields)}
+            op
+        }
+    }
+
+    private fun loadStock(){
+        stockJob?.cancel();stockPreview=null;stockError=null;stockLoading=true;countTexts.clear();stockDept="All departments"
+        render()
+        val selected=stockMonth
+        stockJob=host.lifecycleScope.launch {
+            try {
+                val preview=PmsPurchaseDecode.preview(store.purchase("PREVIEW",null,mapOf("month" to selected.toString())))
+                if(!sessionValid()||!isAttachedToWindow||selected!=stockMonth)return@launch
+                stockPreview=preview
+                preview.rows.forEach{r->r.closing?.let{countTexts[r.key]=PmsQuantity.format(it)}}
+            }catch(e:Exception){
+                if(e is CancellationException)throw e
+                stockError=e.message?.take(160) ?: "Stock unavailable"
+            }finally {
+                if(selected==stockMonth&&isAttachedToWindow){stockLoading=false;if(section=="Purchase"&&purchaseMode=="Stock")render()}
+            }
+        }
+    }
+    private fun renderStock(){
+        val selectors=card()
+        selectors.addView(button("‹ Purchasing",false){purchaseMode="Orders";render()})
+        selectors.addView(label("Monthly stock",21f,true))
+        val dates=row()
+        dates.addView(button("‹",false){if(stockMonth>YearMonth.of(2020,1)){stockMonth=stockMonth.minusMonths(1);loadStock()}})
+        dates.addView(label(stockMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy",Locale.ENGLISH)),16f,true).apply{gravity=Gravity.CENTER},
+            LinearLayout.LayoutParams(0,-2,1f))
+        dates.addView(button("›",false){if(stockMonth<YearMonth.now()){stockMonth=stockMonth.plusMonths(1);loadStock()}})
+        selectors.addView(dates)
+        selectors.addView(button("Refresh",false){loadStock()})
+        views.addView(selectors)
+        val p=stockPreview
+        if(p==null){
+            views.addView(card().apply {addView(label(if(stockLoading)"Loading stock…" else stockError ?: "Load monthly stock",14f,color=muted))
+                if(!stockLoading)addView(button("Load"){loadStock()})})
+            return
+        }
+        val controls=card()
+        stockStatus=label(when {
+            p.closed->"Month closed"
+            stockRevision!=null&&stockRevision!=p.revision->"Stock changed · Refresh before saving"
+            p.openingReady->"Opening ready · Month open"
+            !p.initialSet->"Set initial opening stock"
+            else->"Close ${p.expected} first"
+        },14f,true,if(p.closed||p.openingReady)teal else amber)
+        controls.addView(stockStatus)
+        if(p.pending>0)controls.addView(label("${p.pending} expenses need stock quantities before closing",13f,true,amber))
+        if(writable&&!p.initialSet){
+            controls.addView(button("Set opening stock",false){initialForm(p)})
+        }
+        if(!p.closed&&!p.canCount&&p.openingReady)controls.addView(label("Count on the last calendar day",13f,color=muted))
+        if(p.expected.isNotBlank()&&p.expected!=stockMonth.toString()&&!p.closed)
+            controls.addView(button("Open ${p.expected}",false){stockMonth=YearMonth.parse(p.expected);loadStock()})
+        views.addView(controls)
+        val departments=listOf("All departments")+p.rows.map{it.department}.distinct()
+        val filter=spinner(departments).apply{setSelection(departments.indexOf(stockDept).coerceAtLeast(0))}
+        views.addView(filter)
+        val list=col();views.addView(list)
+        fun drawRows(){
+            list.removeAllViews()
+            val subset=p.rows.filter{stockDept=="All departments"||it.department==stockDept}
+            if(subset.isEmpty())list.addView(label("No stock lines",14f,color=muted))
+            subset.groupBy{it.department}.forEach{(department,rows)->
+                val block=card()
+                block.addView(label("$department · ${rows.size}",16f,true,teal))
+                rows.forEach{r->
+                    val item=col()
+                    item.addView(label("${r.name} · ${r.unit}",15f,true))
+                    val details=row()
+                    val figures=if(p.openingReady)PmsQuantity.format(r.opening) else "—"
+                    details.addView(label("Open $figures",12f,color=muted),LinearLayout.LayoutParams(0,-2,1f))
+                    details.addView(label("In ${PmsQuantity.format(r.received)}",12f,color=muted),LinearLayout.LayoutParams(0,-2,1f))
+                    val used=label("Used ${r.used?.let(PmsQuantity::format) ?: "—"}",12f,color=muted)
+                    details.addView(used,LinearLayout.LayoutParams(0,-2,1f))
+                    item.addView(details)
+                    if(!p.closed&&p.canCount&&writable){
+                        val input=edit("Closing quantity",countTexts[r.key].orEmpty(),22,true)
+                        input.addTextChangedListener(object:TextWatcher{
+                            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+                            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
+                                countTexts[r.key]=s.toString()
+                                val value=runCatching{PmsQuantity.parse(s.toString(),true,6)}.getOrNull()
+                                used.text="Used "+(value?.takeIf{it<=r.opening+r.received}?.let{PmsQuantity.format(r.opening+r.received-it)} ?: "—")
+                            }
+                            override fun afterTextChanged(s:Editable?)=Unit
+                        })
+                        item.addView(input)
+                    }else item.addView(label("Close ${r.closing?.let(PmsQuantity::format) ?: "—"}",14f,true))
+                    block.addView(item)
+                }
+                list.addView(block)
+            }
+        }
+        filter.onItemSelectedListener=listener {
+            val new=departments[filter.selectedItemPosition]
+            if(stockDept!=new){stockDept=new;drawRows()}
+        }
+        drawRows()
+        if(writable&&p.canCount&&!p.closed)views.addView(card().apply{
+            addView(button("Save counts",false){saveStock(p,false)})
+            addView(button("Close ${stockMonth.format(DateTimeFormatter.ofPattern("MMM yyyy",Locale.ENGLISH))}") {
+                if(p.pending>0){Toast.makeText(host,"Complete stock pending expenses first",Toast.LENGTH_LONG).show()}
+                else saveStock(p,true)
+            })
+        })
+    }
+    private fun initialForm(p:PmsStockPreview){
+        val form=col();val picker=ItemPicker(true)
+        form.addView(label("Opening stock · ${p.month}",18f,true))
+        if(p.firstMonth.isNotBlank())form.addView(label("First recorded activity · ${p.firstMonth}",13f,color=muted))
+        form.addView(label("Add existing stock, or leave empty only if beginning with zero.",13f,color=muted))
+        form.addView(picker.root)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Set initial opening",form){
+            val fields=mapOf("month" to p.month.toString(),"lines" to picker.values(true))
+            val op:suspend ()->Unit={store.purchase("INITIAL",id,fields);if(isAttachedToWindow)loadStock()}
+            op
+        }
+    }
+    private fun saveStock(p:PmsStockPreview,close:Boolean){
+        if(writeJob?.isActive==true||!sessionValid()||stockPreview!=p)return
+        if(stockRevision!=null&&stockRevision!=p.revision){Toast.makeText(host,"Refresh stock before saving",Toast.LENGTH_LONG).show();return}
+        val counts=try{
+            p.rows.mapNotNull{r->
+                val text=countTexts[r.key].orEmpty()
+                if(text.isBlank()){
+                    require(!close){"Count ${r.name}, including zero"};null
+                }else{
+                    val value=PmsQuantity.parse(text,true,6)
+                    require(value<=r.opening+r.received){"${r.name}: closing exceeds available"}
+                    mapOf("key" to r.key,"quantity" to value)
+                }
+            }
+        }catch(e:Exception){Toast.makeText(host,e.message ?: "Check quantities",Toast.LENGTH_LONG).show();return}
+        val fields=mapOf("month" to p.month.toString(),"revision" to p.revision,"draftRevision" to p.draftRevision,"counts" to counts)
+        val id=UUID.randomUUID().toString()
+        fun send(){
+            writeJob=host.lifecycleScope.launch{
+                try{verifyWrite();store.purchase(if(close)"CLOSE" else "SAVE_DRAFT",id,fields)
+                    if(isAttachedToWindow&&section=="Purchase"&&purchaseMode=="Stock")loadStock()
+                }catch(e:Exception){
+                    if(e is CancellationException)throw e
+                    Toast.makeText(host,e.message?.take(160) ?: "Not confirmed",Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        if(close){val d=AlertDialog.Builder(host).setTitle("Close ${p.month}?")
+            .setMessage("Approve the physical counts and carry them into the next month.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Close month"){_,_->send()}.create()
+            dialog=d;d.show()
+        }else send()
+    }
+
     private fun renderCatalog() {
         val card=card()
         val mode=spinner(listOf("Expense categories & types","Purchase items"))
@@ -457,7 +898,7 @@ internal class PmsFinanceWorkspace(
                     catch(e:Exception) {
                         if(e is CancellationException)throw e
                         if(d.isShowing) {
-                            Toast.makeText(host,"Not confirmed. Retry or refresh.",Toast.LENGTH_LONG).show()
+                            Toast.makeText(host,(e.message ?: "Not confirmed. Retry or refresh.").take(160),Toast.LENGTH_LONG).show()
                             save.isEnabled=true; d.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled=true; d.setCancelable(true)
                         }
                     }

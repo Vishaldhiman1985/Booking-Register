@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.tasks.await
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -99,6 +100,32 @@ internal class PmsFinanceStore(
         )
     }
 
+    /** Server-only new purchase states; order and stock invalidation listeners are property scoped. */
+    fun observePurchasing(onOrders:(List<PmsPurchaseOrder>?,Boolean)->Unit,onStockRevision:(Long)->Unit):List<ListenerRegistration> {
+        checkSession()
+        return listOf(
+            property.collection("orders").addSnapshotListener(MetadataChanges.INCLUDE) { snap,error ->
+                if(auth.currentUser?.uid!=uid||error!=null) onOrders(null,true)
+                else if(snap==null||snap.metadata.isFromCache||snap.metadata.hasPendingWrites()) onOrders(null,false)
+                else try {
+                    onOrders(snap.documents.map { doc -> scope(doc); PmsPurchaseDecode.order(doc.id,requireNotNull(doc.data)) }
+                        .sortedByDescending { it.serial },false)
+                } catch(_:Exception) { onOrders(null,true) }
+            },
+            property.collection("stockControl").document("main").addSnapshotListener(MetadataChanges.INCLUDE) { snap,error ->
+                if(auth.currentUser?.uid==uid&&error==null&&snap!=null&&!snap.metadata.isFromCache)
+                    onStockRevision(snap.getLong("revision") ?: 0L)
+            }
+        )
+    }
+
+    suspend fun purchase(action:String,operationId:String?,fields:Map<String,Any?>):Any? {
+        checkSession()
+        val call=mapOf("hotelId" to hotelId,"propertyKey" to propertyKey,"action" to action) +
+            (if(operationId==null) emptyMap() else mapOf("operationId" to operationId)) + fields
+        return FirebaseFunctions.getInstance("asia-south1").getHttpsCallable("pmsFinancePurchaseServer").call(call).await().data
+    }
+
     suspend fun saveVendor(id: String, previous: PmsVendor?, name: String, phone: String,
                            types: Set<String>, archived: Boolean, reason: String) {
         checkSession()
@@ -137,6 +164,16 @@ internal class PmsFinanceStore(
         require(selected.vendorId != RANDOM_PURCHASE || selected.paid == selected.amount)
         require(selected.date <= LocalDate.now() && selected.date.year >= 2020)
         require(method in PmsFinanceLedger.methods && reference.length <= 240 && selected.notes.length <= 500)
+        // Stockable bills use the same server transaction lock as month approval.
+        if(selected.stockPending){
+            purchase("CREATE_STOCK_BILL",id,mapOf("bill" to mapOf(
+                "vendorId" to selected.vendorId,"vendorName" to selected.vendorName,
+                "categoryCode" to selected.categoryCode,"typeCode" to selected.typeCode,
+                "department" to selected.department,"amount" to selected.amount,"paid" to selected.paid,
+                "date" to selected.date.toString(),"gst" to selected.gstBill,"notes" to selected.notes,"method" to method,"reference" to reference
+            )))
+            return
+        }
         val ref = bills.document(id)
         firestore.runTransaction { tx ->
             checkSession()
