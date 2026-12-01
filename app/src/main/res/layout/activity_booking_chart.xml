@@ -7,6 +7,7 @@
     android:fitsSystemWindows="true">
 
     <LinearLayout
+        android:id="@+id/pmsNavigationRoot"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
@@ -50,6 +51,7 @@
             android:background="#E0E0E0" />
 
         <FrameLayout
+            android:id="@+id/pmsContentFrame"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">

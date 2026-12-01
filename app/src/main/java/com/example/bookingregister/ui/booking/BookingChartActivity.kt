@@ -64,6 +64,7 @@ import com.example.bookingregister.ui.food.FoodBillingActivity
 import com.example.bookingregister.ui.payments.PaymentsActivity
 import com.example.bookingregister.ui.reporting.RevenueReportActivity
 import com.example.bookingregister.ui.login.LoginActivity
+import com.example.bookingregister.ui.navigation.PmsFooterNavigation
 import com.example.bookingregister.ui.views.BookingChartView
 import com.example.bookingregister.ui.views.BookingDaysProvider
 import com.example.bookingregister.room.domain.RoomLifecycleStatus
@@ -217,6 +218,13 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                 )
             })
         }
+        PmsFooterNavigation.installIfEnabled(
+            activity = this,
+            openRevenue = { revenueSummaryButton.performClick() },
+            openOccupancy = { occupancySummaryButton.performClick() },
+            openBalance = { balanceSummaryButton.performClick() },
+            openMore = { findViewById<MaterialButton>(R.id.btnMenu).performClick() }
+        )
         observeLocalData()
         repository.startRealtimeSync()
         foodBillingRepository.startRealtimeSync()

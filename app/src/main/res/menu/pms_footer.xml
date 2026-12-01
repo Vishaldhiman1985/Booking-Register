@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/pms_nav_bookings" android:icon="@drawable/ic_calendar_24" android:title="Bookings" />
+    <item android:id="@+id/pms_nav_finance" android:icon="@drawable/ic_wallet_24" android:title="Finance" />
+    <item android:id="@+id/pms_nav_reports" android:icon="@drawable/ic_pms_reports_24" android:title="Reports" />
+    <item android:id="@+id/pms_nav_more" android:icon="@drawable/ic_pms_more_24" android:title="More" />
+</menu>

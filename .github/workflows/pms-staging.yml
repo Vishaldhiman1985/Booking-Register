@@ -1,0 +1,50 @@
+name: PMS development - staging verification
+
+on:
+  push:
+    branches: [PMS-Versio-Development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/PMS-Versio-Development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Verify Booking Register and native navigation tests
+        run: |
+          bash gradlew --no-daemon -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false \
+            :app:testDebugUnitTest :app:testStagingUnitTest
+      - name: Build staging and verify release compilation
+        run: |
+          bash gradlew --no-daemon :app:assembleStaging :app:compileReleaseKotlin
+      - name: Verify staging package and launcher
+        run: |
+          apk=app/build/outputs/apk/staging/app-staging.apk
+          test -f "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > staging-badging.txt
+          grep -F "package: name='com.bookingregister.app.staging'" staging-badging.txt
+          grep -F "launchable-activity: name='com.example.bookingregister.ui.login.LoginActivity'" staging-badging.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: booking-register-pms-staging
+          path: app/build/outputs/apk/staging/app-staging.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pms-test-results
+          path: app/build/test-results/
+          if-no-files-found: ignore
