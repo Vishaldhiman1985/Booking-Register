@@ -158,7 +158,7 @@ internal class PmsFooterNavigation(
             addView(reportButton("Revenue", "#ECF7F0", "#1F2A22", openRevenue))
             addView(reportButton("Occupancy", "#FFF6DF", "#2E2A17", openOccupancy))
             addView(reportButton("Balance", "#FFF0EF", "#371F1F", openBalance))
-        }, ScrollView.LayoutParams(-1, -2))
+        }, FrameLayout.LayoutParams(-1, -2))
     }
 
     private fun reportButton(title: String, fill: String, foreground: String, action: () -> Unit) =
