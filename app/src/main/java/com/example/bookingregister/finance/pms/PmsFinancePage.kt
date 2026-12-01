@@ -55,16 +55,12 @@ internal class PmsFinancePage(
         setPadding(dp(16), dp(16), dp(16), dp(20))
     }
     private var loadJob: Job? = null
-    private var writeJob: Job? = null
-    private var vendorListener: ListenerRegistration? = null
-    private var vendorDialog: AlertDialog? = null
-    private var vendorStore: PmsFinanceVendorStore? = null
     private var activeProperty: PmsFinanceProperty? = null
     private var choices: List<PmsFinanceProperty> = emptyList()
     private var raw: PropertyReportRawData? = null
     private var generation = 0
     private var accessUntil = 0L
-    private var confirmed = false
+    private var section = "Expenses"
     private val authListener = FirebaseAuth.AuthStateListener {
         if (it.currentUser?.uid != uid) {
             stopContent()
@@ -92,16 +88,10 @@ internal class PmsFinancePage(
 
     private fun stopContent() {
         generation++
-        vendorListener?.remove()
-        vendorListener = null
-        vendorDialog?.dismiss()
-        vendorDialog = null
         loadJob?.cancel()
-        writeJob?.cancel()
-        vendorStore = null
+        body.removeAllViews()
         raw = null
         activeProperty = null
-        confirmed = false
         accessUntil = 0L
     }
 
@@ -151,7 +141,6 @@ internal class PmsFinancePage(
                 }
                 raw = snapshot
                 choices = properties
-                vendorStore = PmsFinanceVendorStore(hotelId, uid)
                 render()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -197,10 +186,7 @@ internal class PmsFinancePage(
     }
 
     private fun showProperty(detail: LinearLayout, property: PmsFinanceProperty) {
-        vendorListener?.remove()
-        vendorDialog?.dismiss()
         activeProperty = property
-        confirmed = false
         detail.removeAllViews()
         val snapshot = raw ?: return
         val now = Calendar.getInstance()
@@ -215,106 +201,24 @@ internal class PmsFinancePage(
         financialCard.addView(label("Booking Register · Full month", 12f, muted))
         detail.addView(financialCard)
 
-        val vendorCard = card()
-        vendorCard.addView(label("Vendors", 20f, ink, true))
-        val syncStatus = label("Connecting…", 13f, muted)
-        vendorCard.addView(syncStatus)
         val writable = property.remoteId != null || choices.none { it.remoteId != null }
-        val add = button("+ Add vendor").apply {
-            isEnabled = false
-            visibility = if (writable) View.VISIBLE else View.GONE
-        }
-        vendorCard.addView(add)
-        val list = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
-        vendorCard.addView(list)
-        detail.addView(vendorCard)
-        val store = vendorStore ?: return
-        add.setOnClickListener {
-            if (confirmed && sessionValid() && activeProperty == property) addVendor(property, store)
-        }
-        val token = generation
-        vendorListener = store.observe(property.key) { state ->
-            if (generation != token || activeProperty != property || !isAttachedToWindow) return@observe
-            if (!sessionValid()) {
-                stopContent()
-                showStatus("Finance access expired. Reconnect.", true)
-                return@observe
-            }
-            confirmed = state.confirmed
-            add.isEnabled = state.confirmed && writable
-            syncStatus.text = when {
-                state.error -> "Sync unavailable · Retry"
-                !state.confirmed -> "Waiting for server…"
-                else -> "Synced · ${state.vendors.size} vendors"
-            }
-            list.removeAllViews()
-            if (state.confirmed && state.vendors.isEmpty()) list.addView(label("No vendors yet", 14f, muted))
-            state.vendors.forEach { vendor ->
-                list.addView(label(vendor.name, 16f, ink).apply {
-                    setPadding(0, dp(8), 0, dp(8))
-                })
-            }
-            if (state.error) {
-                // A permission failure may reflect account revocation. Remove local
-                // financial facts too, and require a fresh access check on retry.
-                add.isEnabled = false
-                vendorDialog?.dismiss()
-                host.lifecycleScope.launch {
-                    val access = runCatching { BackendAccessManager().getMyAccess() }.getOrNull()
-                    if (generation == token && (!sessionValid() || access == null ||
-                            !PmsFinanceScope.canAccess(access, hotelId))) {
-                        stopContent()
-                        showStatus("Finance access unavailable. Reconnect to continue.", true)
-                    }
+        val user = uid ?: return
+        detail.addView(PmsFinanceWorkspace(
+            host = host,
+            propertyLabel = property.label,
+            store = PmsFinanceStore(hotelId, property.key, user),
+            writable = writable,
+            initialSection = section,
+            onSection = { section = it },
+            verifyWrite = {
+                check(sessionValid() && activeProperty == property)
+                check(serverPropertyKeys() == choices.mapNotNull { it.remoteId }.toSet()) {
+                    "Properties changed. Refresh Finance."
                 }
-            }
-        }
-    }
-
-    private fun addVendor(property: PmsFinanceProperty, store: PmsFinanceVendorStore) {
-        val input = EditText(host).apply {
-            hint = "Vendor name"
-            isSingleLine = true
-            filters = arrayOf(android.text.InputFilter.LengthFilter(120))
-        }
-        val id = UUID.randomUUID().toString()
-        val dialog = AlertDialog.Builder(host).setTitle("Add vendor · ${property.label}")
-            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
-        vendorDialog = dialog
-        dialog.setOnShowListener {
-            val save = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            save.setOnClickListener {
-                val name = input.text.toString().trim()
-                if (name.isEmpty()) { input.error = "Enter vendor name"; return@setOnClickListener }
-                if (!sessionValid() || !confirmed || activeProperty != property) {
-                    input.error = "Reconnect to Finance"
-                    return@setOnClickListener
-                }
-                save.isEnabled = false
-                input.isEnabled = false
-                dialog.setCancelable(false)
-                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = false
-                writeJob = host.lifecycleScope.launch {
-                    try {
-                        // Do not interpret a not-yet-synced property list as a single hotel.
-                        check(serverPropertyKeys() == choices.mapNotNull { it.remoteId }.toSet())
-                        check(sessionValid() && confirmed && activeProperty == property)
-                        store.create(property.key, id, name)
-                        dialog.dismiss()
-                    } catch (error: Exception) {
-                        if (error is CancellationException) throw error
-                        if (dialog.isShowing) {
-                            input.error = "Not confirmed. Retry the same save."
-                            save.isEnabled = true
-                            // Keep the same name and ID if the first result was interrupted.
-                            dialog.setCancelable(true)
-                            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = true
-                        }
-                    }
-                }
-            }
-        }
-        dialog.show()
+            },
+            sessionValid = { sessionValid() && activeProperty == property },
+            retry = { load() }
+        ))
     }
 
     private fun card() = LinearLayout(host).apply {

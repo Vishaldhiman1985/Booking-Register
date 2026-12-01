@@ -1,0 +1,79 @@
+package com.example.bookingregister.finance.pms
+
+import com.bookingregister.finance.domain.CurrencyCode
+import com.bookingregister.finance.domain.Money
+import java.time.LocalDate
+
+internal const val RANDOM_PURCHASE = "no_payee"
+internal const val MAX_BILL_PAISE = 100_000_000_000L
+internal data class PmsVendor(
+    val id: String, val name: String, val phone: String = "", val typeCodes: Set<String> = emptySet(),
+    val archived: Boolean = false, val revision: Long = 1
+)
+internal data class PmsBill(
+    val id: String, val vendorId: String, val vendorName: String,
+    val categoryCode: String, val typeCode: String, val department: String,
+    val amount: Long, val paid: Long, val date: LocalDate, val gstBill: Boolean,
+    val notes: String, val stockPending: Boolean
+) {
+    val due: Long get() = Math.subtractExact(amount, paid)
+}
+internal data class PmsPayment(
+    val id: String, val billId: String, val vendorId: String, val amount: Long,
+    val date: LocalDate, val method: String, val reference: String
+)
+internal data class PmsLedgerSnapshot(
+    val vendors: List<PmsVendor>, val bills: List<PmsBill>, val payments: List<PmsPayment>
+) {
+    /** Never show a partially received atomic transaction as a settled balance. */
+    fun reconciles(): Boolean {
+        val byBill = bills.associateBy { it.id }
+        if (payments.any {
+                val bill = byBill[it.billId]
+                bill == null || bill.vendorId != it.vendorId || it.amount <= 0L || it.date < bill.date
+            }) return false
+        val totals = payments.groupBy { it.billId }.mapValues { (_, p) -> p.fold(0L) { total, payment -> Math.addExact(total, payment.amount) } }
+        return bills.all {
+            it.amount in 1..MAX_BILL_PAISE && it.paid in 0..it.amount &&
+                (totals[it.id] ?: 0L) == it.paid &&
+                (it.vendorId != RANDOM_PURCHASE || it.paid == it.amount)
+        }
+    }
+}
+
+internal object PmsFinanceLedger {
+    enum class Status(val label: String) { NOT_PAID("Not paid"), PARTIAL("Partially paid"), PAID("Paid") }
+    val methods = listOf("Cash", "UPI", "Bank transfer", "Card", "Other")
+    fun parseMoney(text: String): Long = Money.parseMajorUnits(CurrencyCode.INR, text).minorUnits
+        .also { require(it in 1..MAX_BILL_PAISE) { "Enter a valid positive amount" } }
+    fun initialPaid(total: Long, status: Status, partial: Long, random: Boolean): Long {
+        require(total in 1..MAX_BILL_PAISE)
+        if (random) return total
+        return when (status) {
+            Status.NOT_PAID -> 0L
+            Status.PAID -> total
+            Status.PARTIAL -> partial.also { require(it in 1 until total) { "Partial payment must be less than bill amount" } }
+        }
+    }
+    fun money(paise: Long): String {
+        val text = Money(CurrencyCode.INR, paise).toMajorUnitsText()
+        val digits = text.removePrefix("-").substringBefore('.')
+        val prefix = digits.dropLast(3)
+        val indian = if (prefix.isEmpty()) digits else prefix.reversed().chunked(2)
+            .map { it.reversed() }.asReversed().joinToString(",") + "," + digits.takeLast(3)
+        return (if (paise < 0) "−" else "") + "₹" + indian +
+            if (paise % 100 != 0L) "." + text.substringAfter('.') else ""
+    }
+    data class Entry(val id: String, val date: LocalDate, val title: String, val amount: Long, val balance: Long)
+    fun statement(snapshot: PmsLedgerSnapshot, vendorId: String): List<Entry> {
+        require(vendorId != RANDOM_PURCHASE)
+        val movements = snapshot.bills.filter { it.vendorId == vendorId }.map {
+            Entry(it.id, it.date, "Bill · ${it.typeCode}", it.amount, 0L)
+        } + snapshot.payments.filter { it.vendorId == vendorId }.map {
+            Entry(it.id, it.date, "Payment · ${it.method}", -it.amount, 0L)
+        }
+        var balance = 0L
+        return movements.sortedWith(compareBy<Entry> { it.date }.thenBy { it.amount < 0 }.thenBy { it.id })
+            .map { balance = Math.addExact(balance, it.amount); it.copy(balance = balance) }
+    }
+}

@@ -2,9 +2,13 @@
 // hotels/{hotelId}/financeProperties/{propertyKey}/vendors/{vendorId}
 // propertyKey is Booking Register's managed property document ID, or reserved
 // __MAIN_PROPERTY__ for the original single-property hotel.
-// Immutable fields: hotelRemoteId, propertyKey, name (1..120), createdByUid,
-// createdAt (server timestamp), revision (integer 1). Vendor directory only;
-// later financial document types will require their own explicit rules.
+// Vendors: scoped identity + business name/phone, canonical expense type codes,
+// archived, immutable createdAt/creator; updatedAt/editor/revision/change reason.
+// Bills: scoped immutable amount, vendor, canonical category/type, department,
+// invoice date, GST invoice flag, notes, mandatory stock-pending flag. Only paid
+// total and payment revision may change atomically with a new payment.
+// Payments: immutable positive paise, bill/vendor ID, business date, method/ref,
+// server creation timestamp/creator. No arbitrary writable finance collection.
 // No generic writable document collections or change to booking paths.
 rules_version = '2';
 
@@ -126,29 +130,199 @@ service cloud.firestore {
               && get(propertyPath).data.get('isDeleted', false) == false));
       }
 
+      // Generated from the frozen global expense master, excluding payroll (HC01).
+      function financeTypeCodes() {
+        return ['HE0201', 'HE0202', 'HE0203', 'HE0204', 'HE0205', 'HE0206', 'HE0207', 'HE0301', 'HE0302', 'HE0303', 'HE0304', 'HE0305', 'HE0306', 'HE0307', 'HE0309', 'HE0310', 'HE0401', 'HE0402', 'HE0403', 'HE0404', 'HE0405', 'HE0406', 'HE0407', 'HE0408', 'HE0409', 'HE0410', 'HE0411', 'HE0501', 'HE0502', 'HE0503', 'HE0504', 'HE0505', 'HE0506', 'HE0601', 'HE0602', 'HE0603', 'HE0604', 'HE0605', 'HE0606', 'HE0607', 'HE0608', 'HE0609', 'HE0610', 'HE0701', 'HE0702', 'HE0703', 'HE0704', 'HE0705', 'HE0706', 'HE0707', 'HE0708', 'HE0709', 'HE0710', 'HE0711', 'HE0712', 'HE0713', 'HE0714', 'HE0715', 'HE0716', 'HE0801', 'HE0802', 'HE0803', 'HE0804', 'HE0805', 'HE0806', 'HE0807', 'HE0808', 'HE0901', 'HE0902', 'HE0903', 'HE0904', 'HE0905', 'HE0906', 'HE0907', 'HE0908', 'HE0909', 'HE0910', 'HE0911', 'HE1001', 'HE1002', 'HE1003', 'HE1004', 'HE1005', 'HE1006', 'HE1007', 'HE1008', 'HE1009', 'HE1010', 'HE1011', 'HE1012', 'HE1101', 'HE1102', 'HE1103', 'HE1104', 'HE1105', 'HE1106', 'HE1107', 'HE1108', 'HE1109', 'HE1110', 'HE1111', 'HE1112', 'HE1201', 'HE1202', 'HE1203', 'HE1204', 'HE1205', 'HE1206', 'HE1207', 'HE1208', 'HE1209', 'HE1301', 'HE1302', 'HE1303', 'HE1304', 'HE1305', 'HE1306', 'HE1307', 'HE1308', 'HE1309', 'HE1310', 'HE1401', 'HE1402', 'HE1403', 'HE1404', 'HE1405', 'HE1406', 'HE1407', 'HE1408', 'HE1409', 'HE1501', 'HE1502', 'HE1503', 'HE1504', 'HE1505', 'HE1506', 'HE1507', 'HE1508', 'HE1601', 'HE1602', 'HE1603', 'HE1604', 'HE1605', 'HE1606', 'HE1607', 'HE1608', 'HE1701', 'HE1702', 'HE1703', 'HE1704', 'HE1705', 'HE1706', 'HE1707', 'HE1708', 'HE1709', 'HE1710', 'HE1801', 'HE1802', 'HE1803', 'HE1804', 'HE1805', 'HE1806'];
+      }
+
+      function validFinanceClassification(category, type) {
+        return (category == 'HC02' && type in ['HE0201', 'HE0202', 'HE0203', 'HE0204', 'HE0205', 'HE0206', 'HE0207'])
+          || (category == 'HC03' && type in ['HE0301', 'HE0302', 'HE0303', 'HE0304', 'HE0305', 'HE0306', 'HE0307', 'HE0309', 'HE0310'])
+          || (category == 'HC04' && type in ['HE0401', 'HE0402', 'HE0403', 'HE0404', 'HE0405', 'HE0406', 'HE0407', 'HE0408', 'HE0409', 'HE0410', 'HE0411'])
+          || (category == 'HC05' && type in ['HE0501', 'HE0502', 'HE0503', 'HE0504', 'HE0505', 'HE0506'])
+          || (category == 'HC06' && type in ['HE0601', 'HE0602', 'HE0603', 'HE0604', 'HE0605', 'HE0606', 'HE0607', 'HE0608', 'HE0609', 'HE0610'])
+          || (category == 'HC07' && type in ['HE0701', 'HE0702', 'HE0703', 'HE0704', 'HE0705', 'HE0706', 'HE0707', 'HE0708', 'HE0709', 'HE0710', 'HE0711', 'HE0712', 'HE0713', 'HE0714', 'HE0715', 'HE0716'])
+          || (category == 'HC08' && type in ['HE0801', 'HE0802', 'HE0803', 'HE0804', 'HE0805', 'HE0806', 'HE0807', 'HE0808'])
+          || (category == 'HC09' && type in ['HE0901', 'HE0902', 'HE0903', 'HE0904', 'HE0905', 'HE0906', 'HE0907', 'HE0908', 'HE0909', 'HE0910', 'HE0911'])
+          || (category == 'HC10' && type in ['HE1001', 'HE1002', 'HE1003', 'HE1004', 'HE1005', 'HE1006', 'HE1007', 'HE1008', 'HE1009', 'HE1010', 'HE1011', 'HE1012'])
+          || (category == 'HC11' && type in ['HE1101', 'HE1102', 'HE1103', 'HE1104', 'HE1105', 'HE1106', 'HE1107', 'HE1108', 'HE1109', 'HE1110', 'HE1111', 'HE1112'])
+          || (category == 'HC12' && type in ['HE1201', 'HE1202', 'HE1203', 'HE1204', 'HE1205', 'HE1206', 'HE1207', 'HE1208', 'HE1209'])
+          || (category == 'HC13' && type in ['HE1301', 'HE1302', 'HE1303', 'HE1304', 'HE1305', 'HE1306', 'HE1307', 'HE1308', 'HE1309', 'HE1310'])
+          || (category == 'HC14' && type in ['HE1401', 'HE1402', 'HE1403', 'HE1404', 'HE1405', 'HE1406', 'HE1407', 'HE1408', 'HE1409'])
+          || (category == 'HC15' && type in ['HE1501', 'HE1502', 'HE1503', 'HE1504', 'HE1505', 'HE1506', 'HE1507', 'HE1508'])
+          || (category == 'HC16' && type in ['HE1601', 'HE1602', 'HE1603', 'HE1604', 'HE1605', 'HE1606', 'HE1607', 'HE1608'])
+          || (category == 'HC17' && type in ['HE1701', 'HE1702', 'HE1703', 'HE1704', 'HE1705', 'HE1706', 'HE1707', 'HE1708', 'HE1709', 'HE1710'])
+          || (category == 'HC18' && type in ['HE1801', 'HE1802', 'HE1803', 'HE1804', 'HE1805', 'HE1806']);
+      }
+
+      function mandatoryStockType(type) {
+        return type in ['HE0201', 'HE0202', 'HE0203', 'HE0204', 'HE0302', 'HE0303', 'HE0402', 'HE0403', 'HE0404', 'HE0405', 'HE0407', 'HE0604', 'HE0605', 'HE0606', 'HE0610', 'HE1708'];
+      }
+
+      function financeId(id) {
+        return id is string && id.matches('^[a-f0-9-]{36}$');
+      }
+
+      function financeScope(data, propertyKey) {
+        return data.hotelRemoteId is string && data.hotelRemoteId.size() <= 128
+          && data.hotelRemoteId == hotelId && data.propertyKey is string
+          && data.propertyKey.size() > 0 && data.propertyKey.size() <= 128
+          && data.propertyKey == propertyKey;
+      }
+
+      function financeCreator(data) {
+        return data.createdByUid is string && data.createdByUid.size() > 0
+          && data.createdByUid.size() <= 128 && data.createdAt is timestamp
+          && data.createdAt <= request.time;
+      }
+
+      function financeEditor(data) {
+        return data.updatedByUid == request.auth.uid && data.updatedAt == request.time
+          && data.revision is int && data.revision >= 1 && data.revision <= 1000000000;
+      }
+
       function validFinanceVendor(data, propertyKey, vendorId) {
-        return data.keys().hasAll(['hotelRemoteId', 'propertyKey', 'name',
-            'createdByUid', 'createdAt', 'revision'])
-          && data.keys().hasOnly(['hotelRemoteId', 'propertyKey', 'name',
-            'createdByUid', 'createdAt', 'revision'])
-          && data.hotelRemoteId is string && data.hotelRemoteId.size() > 0
-          && data.hotelRemoteId.size() <= 128 && data.hotelRemoteId == hotelId
-          && data.propertyKey is string && data.propertyKey.size() > 0
-          && data.propertyKey.size() <= 128 && data.propertyKey == propertyKey
-          && vendorId.matches('^[a-f0-9-]{36}$')
+        let fields = ['hotelRemoteId', 'propertyKey', 'name', 'phone', 'typeCodes',
+          'archived', 'createdByUid', 'createdAt', 'updatedByUid', 'updatedAt', 'revision', 'changeReason'];
+        return data.keys().hasAll(fields) && data.keys().hasOnly(fields)
+          && financeScope(data, propertyKey) && financeCreator(data) && financeEditor(data)
+          && financeId(vendorId)
           && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-          && data.name.matches('.*[^ ].*')
-          && data.createdByUid is string && data.createdByUid.size() <= 128
-          && data.createdByUid == request.auth.uid
-          && data.createdAt is timestamp && data.createdAt == request.time
-          && data.revision is int && data.revision == 1;
+          && data.name.matches('.*[^ ].*') && data.phone is string && data.phone.size() <= 40
+          && data.typeCodes is list && data.typeCodes.size() > 0
+          && data.typeCodes.size() <= 175 && data.typeCodes.toSet().size() == data.typeCodes.size()
+          && data.typeCodes.toSet().hasOnly(financeTypeCodes())
+          && data.archived is bool && data.changeReason is string && data.changeReason.size() <= 240;
+      }
+
+      function financeBillPath(propertyKey, billId) {
+        return /databases/$(database)/documents/hotels/$(hotelId)/financeProperties/$(propertyKey)/bills/$(billId);
+      }
+
+      function financePaymentPath(propertyKey, paymentId) {
+        return /databases/$(database)/documents/hotels/$(hotelId)/financeProperties/$(propertyKey)/payments/$(paymentId);
+      }
+
+      function financeVendorPath(propertyKey, vendorId) {
+        return /databases/$(database)/documents/hotels/$(hotelId)/financeProperties/$(propertyKey)/vendors/$(vendorId);
+      }
+
+      function validBusinessDate(value) {
+        return value is timestamp && value >= timestamp.date(2020, 1, 1)
+          && value <= request.time + duration.value(330, 'm')
+          && value == timestamp.date(value.year(), value.month(), value.day());
+      }
+
+      function validPaise(value) {
+        return value is int && value > 0 && value <= 100000000000;
+      }
+
+      function validBill(data, propertyKey, billId) {
+        let fields = ['hotelRemoteId', 'propertyKey', 'vendorId', 'vendorName',
+          'categoryCode', 'typeCode', 'department', 'amountPaise', 'paidPaise',
+          'date', 'gstBill', 'notes', 'stockPending', 'lastPaymentId', 'revision',
+          'createdAt', 'createdByUid', 'updatedAt', 'updatedByUid'];
+        return data.keys().hasAll(fields) && data.keys().hasOnly(fields)
+          && financeScope(data, propertyKey) && financeCreator(data) && financeEditor(data)
+          && financeId(billId) && (data.vendorId == 'no_payee' || financeId(data.vendorId))
+          && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 120
+          && validFinanceClassification(data.categoryCode, data.typeCode)
+          && data.department in ['Kitchen', 'F&B', 'Bar', 'Housekeeping', 'Rooms', 'Maintenance',
+            'Administration', 'Sales & Marketing', 'Services', 'Shared Operations']
+          && validPaise(data.amountPaise) && data.paidPaise is int && data.paidPaise >= 0
+          && data.paidPaise <= data.amountPaise && validBusinessDate(data.date)
+          && data.gstBill is bool && data.notes is string && data.notes.size() <= 500
+          && data.stockPending == mandatoryStockType(data.typeCode)
+          && (data.paidPaise == 0 && data.lastPaymentId == ''
+            || data.paidPaise > 0 && financeId(data.lastPaymentId));
+      }
+
+      function billVendorAllowed(data, propertyKey) {
+        let path = financeVendorPath(propertyKey, data.vendorId);
+        return data.vendorId == 'no_payee'
+          ? data.vendorName == 'Random Purchase' && data.paidPaise == data.amountPaise
+          : exists(path) && get(path).data.get('archived', false) == false
+              && get(path).data.get('typeCodes', []).hasAny([data.typeCode])
+              && get(path).data.name == data.vendorName;
+      }
+
+      function hasMatchingNewPayment(data, propertyKey, billId, amount) {
+        let path = financePaymentPath(propertyKey, data.lastPaymentId);
+        return !exists(path) && existsAfter(path)
+          && getAfter(path).data.billId == billId
+          && getAfter(path).data.vendorId == data.vendorId
+          && getAfter(path).data.amountPaise == amount;
+      }
+
+      function validPayment(data, propertyKey, paymentId) {
+        let fields = ['hotelRemoteId', 'propertyKey', 'billId', 'vendorId',
+          'amountPaise', 'date', 'method', 'reference', 'createdAt', 'createdByUid'];
+        return data.keys().hasAll(fields) && data.keys().hasOnly(fields)
+          && financeScope(data, propertyKey) && financeCreator(data)
+          && data.createdAt == request.time && data.createdByUid == request.auth.uid
+          && financeId(paymentId) && financeId(data.billId)
+          && (data.vendorId == 'no_payee' || financeId(data.vendorId))
+          && validPaise(data.amountPaise) && validBusinessDate(data.date)
+          && data.method in ['Cash', 'UPI', 'Bank transfer', 'Card', 'Other']
+          && data.reference is string && data.reference.size() <= 240;
+      }
+
+      function paymentMatchesBill(data, propertyKey, paymentId) {
+        let path = financeBillPath(propertyKey, data.billId);
+        let previousPaid = exists(path) ? get(path).data.paidPaise : 0;
+        return existsAfter(path) && getAfter(path).data.vendorId == data.vendorId
+          && getAfter(path).data.lastPaymentId == paymentId
+          && getAfter(path).data.paidPaise == previousPaid + data.amountPaise
+          && data.date >= getAfter(path).data.date;
       }
 
       match /financeProperties/{propertyKey}/vendors/{vendorId} {
         allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
         allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
-          && validFinanceVendor(request.resource.data, propertyKey, vendorId);
-        // Immutable until the full vendor master/ledger audit policy is implemented.
+          && validFinanceVendor(request.resource.data, propertyKey, vendorId)
+          && request.resource.data.createdByUid == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.revision == 1 && request.resource.data.archived == false
+          && request.resource.data.changeReason == '';
+        // Legacy phase-2 vendor identity can be configured in place, never duplicated.
+        allow update: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+          && validFinanceVendor(request.resource.data, propertyKey, vendorId)
+          && request.resource.data.createdByUid == resource.data.createdByUid
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.revision == resource.data.revision + 1
+          && request.resource.data.changeReason.size() >= 5
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+            ['name', 'phone', 'typeCodes', 'archived', 'revision', 'updatedAt', 'updatedByUid', 'changeReason']);
+        allow delete: if false;
+      }
+
+      match /financeProperties/{propertyKey}/bills/{billId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+          && validBill(request.resource.data, propertyKey, billId)
+          && billVendorAllowed(request.resource.data, propertyKey)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.createdByUid == request.auth.uid
+          && request.resource.data.revision == 1
+          && (request.resource.data.paidPaise == 0 ||
+            hasMatchingNewPayment(request.resource.data, propertyKey, billId, request.resource.data.paidPaise));
+        allow update: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+          && validBill(request.resource.data, propertyKey, billId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+            ['paidPaise', 'lastPaymentId', 'revision', 'updatedAt', 'updatedByUid'])
+          && request.resource.data.revision == resource.data.revision + 1
+          && resource.data.vendorId != 'no_payee'
+          && request.resource.data.paidPaise > resource.data.paidPaise
+          && hasMatchingNewPayment(request.resource.data, propertyKey, billId,
+            request.resource.data.paidPaise - resource.data.paidPaise);
+        allow delete: if false;
+      }
+
+      match /financeProperties/{propertyKey}/payments/{paymentId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+          && validPayment(request.resource.data, propertyKey, paymentId)
+          && paymentMatchesBill(request.resource.data, propertyKey, paymentId);
         allow update, delete: if false;
       }
 

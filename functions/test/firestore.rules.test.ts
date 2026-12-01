@@ -6,7 +6,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { Timestamp, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
+import { Timestamp, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, writeBatch } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, test } from "vitest";
 
 const PROJECT_ID = "demo-booking-register";
@@ -78,6 +78,8 @@ describe("firestore.rules", () => {
     const payload = {
       hotelRemoteId: "hotel-a", propertyKey: "property-a", name: "Metro",
       createdByUid: "owner-a", createdAt: serverTimestamp(), revision: 1,
+      phone: "", typeCodes: ["HE0201"], archived: false, updatedByUid: "owner-a",
+      updatedAt: serverTimestamp(), changeReason: "",
     };
     await assertSucceeds(setDoc(vendor(owner, "property-a"), payload));
     const sameProperty = await assertSucceeds(getDoc(vendor(manager, "property-a")));
@@ -105,6 +107,85 @@ describe("firestore.rules", () => {
     await assertFails(deleteDoc(vendor(owner, "property-a")));
     await assertFails(setDoc(vendor(env.authenticatedContext("staff-a").firestore(), "property-b"), validSecond));
     await assertFails(setDoc(doc(owner, "hotels", "hotel-a", "financeProperties", "property-a", "expenses", id), { amount: 100 }));
+  });
+
+  test("Finance bill and payment transactions reconcile and reject orphan or excessive payments", async () => {
+    await seedHotel("hotel-a", "owner-a", { role: "OWNER" });
+    await seedHotel("hotel-a", "manager-a", { role: "MANAGER" });
+    await seedHotel("hotel-a", "staff-a");
+    await seedHotel("hotel-b", "owner-b", { role: "OWNER" });
+    await env.withSecurityRulesDisabled(async context => {
+      const db=context.firestore();
+      for (const property of ["property-a","property-b"]) {
+        await setDoc(doc(db,"hotels","hotel-a","managedProperties",property),{
+          hotelRemoteId:"hotel-a",propertyName:property,isDeleted:false,
+        });
+      }
+    });
+    const db=env.authenticatedContext("owner-a").firestore();
+    const manager=env.authenticatedContext("manager-a").firestore();
+    const vendorId="01234567-89ab-4cde-8f01-23456789abcd";
+    const billId="11234567-89ab-4cde-8f01-23456789abcd";
+    const p1="21234567-89ab-4cde-8f01-23456789abcd";
+    const p2="31234567-89ab-4cde-8f01-23456789abcd";
+    const path=["hotels","hotel-a","financeProperties","property-a"];
+    const vr=doc(db,...path,"vendors",vendorId);
+    const br=doc(db,...path,"bills",billId);
+    const scope={hotelRemoteId:"hotel-a",propertyKey:"property-a"};
+    const actor={createdByUid:"owner-a",createdAt:serverTimestamp(),updatedByUid:"owner-a",updatedAt:serverTimestamp(),revision:1};
+    const date=Timestamp.fromDate(new Date("2026-01-01T00:00:00Z"));
+    await assertSucceeds(setDoc(vr,{...scope,...actor,name:"Metro",phone:"",typeCodes:["HE0201"],archived:false,changeReason:""}));
+    await assertFails(updateDoc(vr,{typeCodes:["HE0101"],revision:2,updatedByUid:"owner-a",updatedAt:serverTimestamp(),changeReason:"Invalid payroll"}));
+    await assertSucceeds(updateDoc(vr,{phone:"1234",revision:2,updatedByUid:"owner-a",updatedAt:serverTimestamp(),changeReason:"Phone updated"}));
+    const bill={...scope,...actor,vendorId,vendorName:"Metro",categoryCode:"HC02",typeCode:"HE0201",
+      department:"Kitchen",amountPaise:100000,paidPaise:0,date,gstBill:false,notes:"",stockPending:true,lastPaymentId:""};
+    await assertFails(setDoc(br,{...bill,stockPending:false}));
+    await assertFails(setDoc(br,{...bill,typeCode:"HE0202"}));
+    await assertFails(setDoc(br,{...bill,categoryCode:"HC03"}));
+    await assertFails(setDoc(br,{...bill,vendorId:"no_payee",vendorName:"Random Purchase"}));
+    await assertFails(setDoc(br,{...bill,paidPaise:50000,lastPaymentId:p1}));
+    await assertSucceeds(setDoc(br,bill));
+    const pay=(amountPaise:number)=>({...scope,billId,vendorId,amountPaise,date,method:"UPI",reference:"",
+      createdByUid:"owner-a",createdAt:serverTimestamp()});
+    const patch=(paidPaise:number,lastPaymentId:string,revision:number)=>({
+      paidPaise,lastPaymentId,revision,updatedByUid:"owner-a",updatedAt:serverTimestamp()});
+    await assertFails(setDoc(doc(db,...path,"payments",p1),pay(50000)));
+    await assertFails(updateDoc(br,patch(50000,p1,2)));
+    const first=writeBatch(db);
+    first.update(br,patch(40000,p1,2));
+    first.set(doc(db,...path,"payments",p1),pay(40000));
+    await assertSucceeds(first.commit());
+    const other=await assertSucceeds(getDoc(doc(manager,...path,"bills",billId)));
+    if(other.get("paidPaise")!==40000)throw Error("Partial payment did not sync");
+    const tooMuch=writeBatch(db);
+    tooMuch.update(br,patch(110000,p2,3));
+    tooMuch.set(doc(db,...path,"payments",p2),pay(70000));
+    await assertFails(tooMuch.commit());
+    const mismatch=writeBatch(db);
+    mismatch.update(br,patch(100000,p2,3));
+    mismatch.set(doc(db,...path,"payments",p2),pay(50000));
+    await assertFails(mismatch.commit());
+    // A bill stays payable when vendor is archived; new bills are blocked.
+    await assertSucceeds(updateDoc(vr,{archived:true,revision:3,updatedByUid:"owner-a",updatedAt:serverTimestamp(),changeReason:"Supplier closed"}));
+    const second=writeBatch(db);
+    second.update(br,patch(100000,p2,3));
+    second.set(doc(db,...path,"payments",p2),pay(60000));
+    await assertSucceeds(second.commit());
+    await assertFails(updateDoc(br,{amountPaise:200000}));
+    await assertFails(deleteDoc(doc(db,...path,"payments",p2)));
+    await assertFails(deleteDoc(br));
+    const rId="41234567-89ab-4cde-8f01-23456789abcd";
+    const random={...bill,vendorId:"no_payee",vendorName:"Random Purchase",paidPaise:100000,lastPaymentId:rId};
+    const randomBatch=writeBatch(db);
+    randomBatch.set(doc(db,...path,"bills",rId),random);
+    randomBatch.set(doc(db,...path,"payments",rId),{...pay(100000),billId:rId,vendorId:"no_payee"});
+    await assertSucceeds(randomBatch.commit());
+    const staff=env.authenticatedContext("staff-a").firestore();
+    const outsider=env.authenticatedContext("owner-b").firestore();
+    await assertFails(getDoc(doc(staff,...path,"bills",billId)));
+    await assertFails(getDoc(doc(outsider,...path,"payments",p1)));
+    const otherProperty=await assertSucceeds(getDocs(collection(manager,"hotels","hotel-a","financeProperties","property-b","bills")));
+    if(!otherProperty.empty)throw Error("Bill leaked to another property");
   });
 
   test("unauthenticated access is denied", async () => {

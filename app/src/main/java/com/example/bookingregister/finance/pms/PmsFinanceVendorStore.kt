@@ -1,79 +1,206 @@
 package com.example.bookingregister.finance.pms
 
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import kotlinx.coroutines.tasks.await
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.Date
 
-/** First typed collection on the native Finance sync foundation.
- * Firestore is authoritative; server acknowledgement is required for creation.
- * No SharedPreferences ledger and no duplicate booking/account database. */
-internal class PmsFinanceVendorStore(
+/** Single property-scoped Firestore store. Bills are expenses; payments are cash movements,
+ * never additional expenses. Atomic transactions keep the bill's paid total and statement in sync. */
+internal class PmsFinanceStore(
     private val hotelId: String,
+    private val propertyKey: String,
     private val uid: String,
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
     init {
         check(firestore.app.options.projectId == "booking-register-staging")
-        require(hotelId.isNotBlank() && '/' !in hotelId)
+        require(hotelId.isNotBlank() && '/' !in hotelId && propertyKey.isNotBlank() && '/' !in propertyKey)
+    }
+    private val property = firestore.collection("hotels").document(hotelId)
+        .collection("financeProperties").document(propertyKey)
+    private val vendors = property.collection("vendors")
+    private val bills = property.collection("bills")
+    private val payments = property.collection("payments")
+    private fun checkSession() = check(auth.currentUser?.uid == uid) { "Sign in again" }
+    private fun base() = mapOf("hotelRemoteId" to hotelId, "propertyKey" to propertyKey)
+    private fun timestamp(date: LocalDate) = Timestamp(Date.from(date.atStartOfDay().toInstant(ZoneOffset.UTC)))
+    private fun date(doc: DocumentSnapshot) = requireNotNull(doc.getTimestamp("date")).toDate().toInstant()
+        .atOffset(ZoneOffset.UTC).toLocalDate()
+    private fun scope(doc: DocumentSnapshot) {
+        check(doc.getString("hotelRemoteId") == hotelId && doc.getString("propertyKey") == propertyKey)
+    }
+    private fun vendor(doc: DocumentSnapshot): PmsVendor {
+        scope(doc)
+        return PmsVendor(doc.id, requireNotNull(doc.getString("name")), doc.getString("phone").orEmpty(),
+            (doc.get("typeCodes") as? List<*>)?.map { it as String }?.toSet().orEmpty(),
+            doc.getBoolean("archived") ?: false, requireNotNull(doc.getLong("revision")))
+    }
+    private fun bill(doc: DocumentSnapshot): PmsBill {
+        scope(doc)
+        return PmsBill(doc.id, requireNotNull(doc.getString("vendorId")), requireNotNull(doc.getString("vendorName")),
+            requireNotNull(doc.getString("categoryCode")), requireNotNull(doc.getString("typeCode")),
+            requireNotNull(doc.getString("department")), requireNotNull(doc.getLong("amountPaise")),
+            requireNotNull(doc.getLong("paidPaise")), date(doc), requireNotNull(doc.getBoolean("gstBill")),
+            doc.getString("notes").orEmpty(), requireNotNull(doc.getBoolean("stockPending")))
+    }
+    private fun payment(doc: DocumentSnapshot): PmsPayment {
+        scope(doc)
+        return PmsPayment(doc.id, requireNotNull(doc.getString("billId")), requireNotNull(doc.getString("vendorId")),
+            requireNotNull(doc.getLong("amountPaise")), date(doc), requireNotNull(doc.getString("method")),
+            doc.getString("reference").orEmpty())
     }
 
-    data class Vendor(val id: String, val name: String)
-    data class State(val vendors: List<Vendor>, val confirmed: Boolean, val error: Boolean = false)
-
-    private fun collection(propertyKey: String) = firestore.collection("hotels")
-        .document(hotelId).collection("financeProperties").document(propertyKey).collection("vendors")
-
-    fun observe(propertyKey: String, onChange: (State) -> Unit): ListenerRegistration {
-        check(auth.currentUser?.uid == uid)
-        return collection(propertyKey).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            // Do not reveal persistent Firestore cache from another session or
-            // represent an offline snapshot as a confirmed empty directory.
-            if (auth.currentUser?.uid != uid || error != null || snapshot == null) {
-                onChange(State(emptyList(), false, true))
-            } else if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()) {
-                onChange(State(emptyList(), false))
-            } else {
-                val records = snapshot.documents.mapNotNull { doc ->
-                    val name = doc.getString("name")
-                    if (doc.getString("hotelRemoteId") != hotelId ||
-                        doc.getString("propertyKey") != propertyKey || name.isNullOrBlank()) null
-                    else Vendor(doc.id, name)
-                }.sortedBy { it.name.lowercase() }
-                onChange(State(records, true))
-            }
+    fun observe(onChange: (PmsLedgerSnapshot?, Boolean) -> Unit): List<ListenerRegistration> {
+        checkSession()
+        var a: List<PmsVendor>? = null
+        var b: List<PmsBill>? = null
+        var c: List<PmsPayment>? = null
+        var failed = false
+        fun publish() {
+            if (auth.currentUser?.uid != uid || failed) { onChange(null, true); return }
+            val snapshot = PmsLedgerSnapshot(a ?: return onChange(null, false),
+                b ?: return onChange(null, false), c ?: return onChange(null, false))
+            onChange(snapshot.takeIf { runCatching { it.reconciles() }.getOrDefault(false) }, false)
         }
+        return listOf(
+            vendors.addSnapshotListener(MetadataChanges.INCLUDE) { s, e ->
+                if (e != null) failed = true
+                a = try {
+                    if (s == null || s.metadata.isFromCache || s.metadata.hasPendingWrites()) null
+                    else s.documents.map(::vendor).sortedBy { it.name.lowercase() }
+                } catch (_: Exception) { failed = true; null }
+                publish()
+            },
+            bills.addSnapshotListener(MetadataChanges.INCLUDE) { s, e ->
+                if (e != null) failed = true
+                b = try {
+                    if (s == null || s.metadata.isFromCache || s.metadata.hasPendingWrites()) null
+                    else s.documents.map(::bill)
+                } catch (_: Exception) { failed = true; null }
+                publish()
+            },
+            payments.addSnapshotListener(MetadataChanges.INCLUDE) { s, e ->
+                if (e != null) failed = true
+                c = try {
+                    if (s == null || s.metadata.isFromCache || s.metadata.hasPendingWrites()) null
+                    else s.documents.map(::payment)
+                } catch (_: Exception) { failed = true; null }
+                publish()
+            }
+        )
     }
 
-    suspend fun create(propertyKey: String, id: String, name: String) {
-        check(auth.currentUser?.uid == uid)
-        val displayName = name.trim()
-        require(displayName.length in 1..120)
-        require(id.matches(Regex("[a-f0-9-]{36}")))
-        val reference = collection(propertyKey).document(id)
-        // Online transaction; retries use the same immutable ID, never overwrite
-        // a vendor. No pending offline writes can leak into a different session.
-        firestore.runTransaction { transaction ->
-            check(auth.currentUser?.uid == uid)
-            val existing = transaction.get(reference)
+    suspend fun saveVendor(id: String, previous: PmsVendor?, name: String, phone: String,
+                           types: Set<String>, archived: Boolean, reason: String) {
+        checkSession()
+        require(name.trim().length in 1..120 && phone.trim().length <= 40 && types.isNotEmpty())
+        require(previous == null && !archived || previous != null && reason.trim().length in 5..240)
+        val ref = vendors.document(id)
+        firestore.runTransaction { tx ->
+            checkSession()
+            val existing = tx.get(ref)
+            val revision = (previous?.revision ?: 0L) + 1L
+            val fields = base() + mapOf(
+                "name" to name.trim(), "phone" to phone.trim(), "typeCodes" to types.sorted(),
+                "archived" to archived, "revision" to revision, "updatedAt" to FieldValue.serverTimestamp(),
+                "updatedByUid" to uid, "changeReason" to reason.trim()
+            )
             if (existing.exists()) {
-                check(existing.getString("name") == displayName &&
-                    existing.getString("createdByUid") == uid &&
-                    existing.getString("propertyKey") == propertyKey &&
-                    existing.getString("hotelRemoteId") == hotelId)
+                val old = vendor(existing)
+                if (old.revision == revision && old.name == name.trim() && old.phone == phone.trim() &&
+                    old.typeCodes == types && old.archived == archived) {
+                    // Acknowledgement retry of the same immutable revision.
+                } else {
+                    check(previous != null && old.revision == previous.revision) { "Vendor changed on another device. Refresh." }
+                    tx.update(ref, fields)
+                }
             } else {
-                transaction.set(reference, mapOf(
-                    "hotelRemoteId" to hotelId,
-                    "propertyKey" to propertyKey,
-                    "name" to displayName,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "createdByUid" to uid,
-                    "revision" to 1L
-                ))
+                check(previous == null) { "Vendor no longer exists" }
+                tx.set(ref, fields + mapOf("createdAt" to FieldValue.serverTimestamp(), "createdByUid" to uid))
             }
+            Unit
+        }.await()
+    }
+
+    suspend fun createBill(id: String, selected: PmsBill, method: String, reference: String) {
+        checkSession()
+        require(selected.amount in 1..MAX_BILL_PAISE && selected.paid in 0..selected.amount)
+        require(selected.vendorId != RANDOM_PURCHASE || selected.paid == selected.amount)
+        require(selected.date <= LocalDate.now() && selected.date.year >= 2020)
+        require(method in PmsFinanceLedger.methods && reference.length <= 240 && selected.notes.length <= 500)
+        val ref = bills.document(id)
+        firestore.runTransaction { tx ->
+            checkSession()
+            val existing = tx.get(ref)
+            if (existing.exists()) {
+                val prior = bill(existing)
+                check(prior.copy(paid = selected.paid) == selected.copy(id = id) && prior.paid >= selected.paid) {
+                    "Expense ID already used"
+                }
+                return@runTransaction Unit
+            }
+            if (selected.vendorId != RANDOM_PURCHASE) {
+                val supplier = vendor(tx.get(vendors.document(selected.vendorId)))
+                check(!supplier.archived && selected.typeCode in supplier.typeCodes && supplier.name == selected.vendorName) {
+                    "Vendor changed. Refresh."
+                }
+            }
+            val initialId = if (selected.paid > 0L) id else ""
+            tx.set(ref, base() + mapOf(
+                "vendorId" to selected.vendorId, "vendorName" to selected.vendorName,
+                "categoryCode" to selected.categoryCode, "typeCode" to selected.typeCode,
+                "department" to selected.department, "amountPaise" to selected.amount, "paidPaise" to selected.paid,
+                "date" to timestamp(selected.date), "gstBill" to selected.gstBill, "notes" to selected.notes,
+                "stockPending" to selected.stockPending, "lastPaymentId" to initialId, "revision" to 1L,
+                "createdAt" to FieldValue.serverTimestamp(), "createdByUid" to uid,
+                "updatedAt" to FieldValue.serverTimestamp(), "updatedByUid" to uid
+            ))
+            if (initialId.isNotEmpty()) tx.set(payments.document(initialId),
+                paymentFields(id, selected.vendorId, selected.paid, selected.date, method, reference))
+            Unit
+        }.await()
+    }
+
+    private fun paymentFields(billId: String, vendorId: String, amount: Long, date: LocalDate,
+                              method: String, reference: String) = base() + mapOf(
+        "billId" to billId, "vendorId" to vendorId, "amountPaise" to amount,
+        "date" to timestamp(date), "method" to method, "reference" to reference,
+        "createdAt" to FieldValue.serverTimestamp(), "createdByUid" to uid
+    )
+
+    suspend fun payBill(id: String, billId: String, amount: Long, date: LocalDate, method: String, reference: String) {
+        checkSession()
+        require(amount in 1..MAX_BILL_PAISE && date <= LocalDate.now() && method in PmsFinanceLedger.methods)
+        require(reference.length <= 240)
+        val paymentRef = payments.document(id)
+        val billRef = bills.document(billId)
+        firestore.runTransaction { tx ->
+            checkSession()
+            val current = tx.get(billRef)
+            val prior = tx.get(paymentRef)
+            if (prior.exists()) {
+                check(payment(prior) == PmsPayment(id, billId, bill(current).vendorId, amount, date, method, reference))
+                return@runTransaction Unit
+            }
+            val selected = bill(current)
+            check(selected.vendorId != RANDOM_PURCHASE && amount <= selected.due && date >= selected.date) {
+                "Payment exceeds outstanding or predates bill"
+            }
+            tx.update(billRef, mapOf(
+                "paidPaise" to Math.addExact(selected.paid, amount), "lastPaymentId" to id,
+                "revision" to Math.addExact(requireNotNull(current.getLong("revision")), 1L),
+                "updatedAt" to FieldValue.serverTimestamp(), "updatedByUid" to uid
+            ))
+            tx.set(paymentRef, paymentFields(billId, selected.vendorId, amount, date, method, reference))
             Unit
         }.await()
     }

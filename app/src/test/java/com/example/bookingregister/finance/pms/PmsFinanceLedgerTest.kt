@@ -1,0 +1,34 @@
+package com.example.bookingregister.finance.pms
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+
+class PmsFinanceLedgerTest {
+    private val date=LocalDate.of(2026,11,28)
+    private fun bill(id:String,paid:Long,vendor:String="v")=PmsBill(id,vendor,"Vendor","HC02","HE0201",
+        "Kitchen",100000,paid,date,true,"",true)
+    private fun pay(id:String,bill:String,amount:Long,vendor:String="v")=PmsPayment(id,bill,vendor,amount,date,
+        "UPI","")
+    @Test fun moneyAndOldPaymentRulesAreExact() {
+        assertEquals(245_67L,PmsFinanceLedger.parseMoney("245.67"))
+        assertEquals("₹1,23,456.78",PmsFinanceLedger.money(12345678))
+        assertEquals(10000L,PmsFinanceLedger.initialPaid(10000,PmsFinanceLedger.Status.NOT_PAID,0,true))
+        assertEquals(4500L,PmsFinanceLedger.initialPaid(10000,PmsFinanceLedger.Status.PARTIAL,4500,false))
+        assertThrows(IllegalArgumentException::class.java) {
+            PmsFinanceLedger.initialPaid(10000,PmsFinanceLedger.Status.PARTIAL,10000,false)
+        }
+        assertThrows(IllegalArgumentException::class.java) { PmsFinanceLedger.parseMoney("12.001") }
+    }
+    @Test fun bankStyleStatementCountsEachBillAndPaymentOnlyOnce() {
+        val snapshot=PmsLedgerSnapshot(emptyList(),listOf(bill("a",40000),bill("b",0),bill("r",100000,RANDOM_PURCHASE)),
+            listOf(pay("p","a",40000),pay("r","r",100000,RANDOM_PURCHASE)))
+        assertTrue(snapshot.reconciles())
+        val statement=PmsFinanceLedger.statement(snapshot,"v")
+        assertEquals(listOf(100000L,100000L,-40000L),statement.map { it.amount })
+        assertEquals(160000L,statement.last().balance)
+        assertFalse(snapshot.copy(payments=snapshot.payments.drop(1)).reconciles())
+        assertFalse(snapshot.copy(payments=snapshot.payments+pay("extra","a",1000)).reconciles())
+        assertFalse(snapshot.copy(payments=snapshot.payments+pay("orphan","missing",1000)).reconciles())
+    }
+}
