@@ -8,7 +8,7 @@ import org.junit.Test
 class RecordedLedgerTest {
     private val today=LocalDate.of(2026,5,20)
     private fun bill(id:String,date:String,month:String,amount:Long,source:String="MANUAL",type:String?="HE0401",dept:String="Housekeeping")=
-        RecordedBill(id,LocalDate.parse(date),YearMonth.parse(month),amount,source,dept,type,type,"Category")
+        RecordedBill(id,LocalDate.parse(date),YearMonth.parse(month),amount,source,dept,type,type,type?.let{"Category"})
     @Test fun monthlyUsesAccountingPeriodAndWeeklyUsesBillDate(){
         val b=bill("1","2026-04-02","2026-03",20000)
         val e=RecordedLedger(listOf(b),today)
@@ -39,3 +39,4 @@ class RecordedLedgerTest {
         RecordedLedger(listOf(b,b),today)
     }
 }
+

@@ -228,8 +228,8 @@ internal class UnifiedReportsDashboard(
         add(base,button("Investigate kitchen expenses  ›"){
             scrollY=scroll.scrollY;investigate(property,YearMonth.from(range.end),grain,true)
         },0)
-        if(!verified&&snapshot.recorded!=null&&snapshot.recorded.unclassified>0)
-            add(base,text("Some bills have no expense classification.",11f,false,p.muted),0)
+        if(!verified&&total.expenseSplit.keys.any{it=="Purchase invoices · allocation pending"||it=="Classification pending"})
+            add(base,text("Some recorded bills still need their original invoice classification.",11f,false,p.muted),0)
         if(restore)scroll.post{scroll.scrollTo(0,scrollY)}
     }
     private fun breakdown(parent:LinearLayout,values:Map<String,Long>,total:Long?){

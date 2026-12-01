@@ -27,17 +27,17 @@ class RecordedLedger(bills:List<RecordedBill>, val asOf:LocalDate, val propertyN
         put("HE1402",ControlGroup.STAFF_WELFARE)
         (1..16).filter{it!=11}.forEach{put("HE07"+it.toString().padStart(2,'0'),ControlGroup.MAINTENANCE)}
     }
-    // Existing stable catalog classifications only. Ambiguous fuel, unlinked PO and fixed
-    // records stay unclassified rather than guessing expense type from titles/vendor names.
+    // Control groups are a subset of the expense master, not the definition of a
+    // classified expense. Lease and other fixed costs may have no control group.
+    // No classification is inferred from a vendor, purchase title or current item group.
     fun group(b:RecordedBill):ControlGroup?=when {
         b.source=="PAYROLL"->ControlGroup.STAFF_WELFARE
-        b.source!="MANUAL"->null
         b.typeId=="HE0604" && b.department!="Kitchen"->null
         else->b.typeId?.let{lookup[it]}
     }
     fun type(b:RecordedBill):RecordedType?=when {
-        b.source=="PAYROLL"->RecordedType("payroll:"+b.department, "Payroll · "+b.department.ifBlank{"Unassigned"}, "Payroll and benefits")
         b.typeId!=null && b.typeLabel!=null && b.category!=null->RecordedType(b.typeId,b.typeLabel,b.category)
+        b.source=="PAYROLL"->RecordedType("payroll:"+b.department, "Payroll · "+b.department.ifBlank{"Unassigned"}, "Staff Expenses")
         else->null
     }
     private val valid=rows.filter{!it.billDate.isAfter(asOf)&&it.accountingMonth<=YearMonth.from(asOf)}
@@ -47,7 +47,11 @@ class RecordedLedger(bills:List<RecordedBill>, val asOf:LocalDate, val propertyN
             (if(byBillDate) b.billDate in start..end
             else b.accountingMonth in YearMonth.from(start)..YearMonth.from(end)) }
     val firstMonth:YearMonth? get()=valid.minOfOrNull{it.accountingMonth}
-    val unclassified:Int get()=valid.count{group(it)==null}
+    fun hasCategory(b:RecordedBill):Boolean = !b.category.isNullOrBlank() || type(b)!=null
+    fun expenseCategory(b:RecordedBill):String = b.category?.takeIf{it.isNotBlank()} ?: type(b)?.category ?:
+        if(b.source=="PO") "Purchase invoices · allocation pending" else "Classification pending"
+    val unclassified:Int get()=valid.count{!hasCategory(it)}
+    val outsideControlGroups:Int get()=valid.count{group(it)==null}
     val hasRows:Boolean get()=valid.isNotEmpty()
     internal fun dashboardKitchen(b:RecordedBill):Boolean =
         b.department.equals("Kitchen",true) || (b.department.isBlank() && group(b)==ControlGroup.KITCHEN)
@@ -56,7 +60,8 @@ class RecordedLedger(bills:List<RecordedBill>, val asOf:LocalDate, val propertyN
     fun types(g:ControlGroup?=null,propertyId:String?=null,dashboardScope:Boolean=false):List<RecordedType> =
         valid.filter{(propertyId==null||it.propertyId==propertyId)&&matchesGroup(it,g,dashboardScope)}.mapNotNull(::type).distinctBy{it.id}.sortedBy{it.label}
     fun categories(g:ControlGroup?=null,propertyId:String?=null,dashboardScope:Boolean=false):List<String> =
-        types(g,propertyId,dashboardScope).map{it.category}.distinct().sorted()
+        valid.filter{(propertyId==null||it.propertyId==propertyId)&&matchesGroup(it,g,dashboardScope)&&hasCategory(it)}
+            .map(::expenseCategory).distinct().sorted()
     fun periods(grain:Grain, month:YearMonth=YearMonth.from(asOf), group:ControlGroup?=null,
                 typeId:String?=null, category:String?=null, count:Int=6, propertyId:String?=null, dashboardScope:Boolean=false):List<RecordedPeriod> {
         require(count in 1..120 && month<=YearMonth.from(asOf))
@@ -67,7 +72,7 @@ class RecordedLedger(bills:List<RecordedBill>, val asOf:LocalDate, val propertyN
             Grain.YEAR->LocalDate.of(if(month.monthValue>=4)month.year else month.year-1,4,1)
             Grain.LIFETIME->firstMonth?.atDay(1)?:anchor
         }
-        val filtered=valid.filter{(propertyId==null||it.propertyId==propertyId)&&matchesGroup(it,group,dashboardScope)&&(typeId==null||type(it)?.id==typeId)&&(category==null||type(it)?.category==category)}
+        val filtered=valid.filter{(propertyId==null||it.propertyId==propertyId)&&matchesGroup(it,group,dashboardScope)&&(typeId==null||type(it)?.id==typeId)&&(category==null||expenseCategory(it)==category)}
         return (if(grain==Grain.LIFETIME)listOf(0)else(count-1 downTo 0).toList()).map{offset->
             val start=when(grain){Grain.WEEK->endStart.minusWeeks(offset.toLong());Grain.MONTH->endStart.minusMonths(offset.toLong());Grain.YEAR->endStart.minusYears(offset.toLong());Grain.LIFETIME->endStart}
             val end=minOf(anchor,when(grain){Grain.WEEK->start.plusDays(6);Grain.MONTH->start.plusMonths(1).minusDays(1);Grain.YEAR->start.plusYears(1).minusDays(1);Grain.LIFETIME->anchor})

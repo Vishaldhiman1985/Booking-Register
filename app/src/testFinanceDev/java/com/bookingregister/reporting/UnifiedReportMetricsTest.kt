@@ -75,6 +75,32 @@ class UnifiedReportMetricsTest {
         assertEquals(20000L,model.totals(range(may),"Q").expenses)
         assertEquals(15000L,ledger.periods(Grain.MONTH,may,ControlGroup.KITCHEN,count=1,dashboardScope=true).last().amount)
     }
+    @Test fun classificationUsesSavedCategoryNotControlGroup(){
+        val bills=listOf(
+            RecordedBill("rent",may.atDay(1),may,10500000,"FIXED","Shared Operations",
+                "HE0501","Rent","Rent & Lease"),
+            RecordedBill("power",may.atDay(4),may,1500000,"FIXED","Shared Operations",
+                "HE0601","Electricity","Electricity, Water & Fuel"),
+            RecordedBill("salary",may.atDay(5),may,6000000,"PAYROLL","Kitchen",
+                "HE0101","Staff Salaries","Staff Expenses"),
+            RecordedBill("linked",may.atDay(6),may,2000000,"PO","Kitchen",
+                "HE0201","Food Ingredients","Food & Beverage Cost"),
+            RecordedBill("old",may.atDay(7),may,3000000,"PO","Unassigned")
+        )
+        val ledger=RecordedLedger(bills,may.atEndOfMonth())
+        val model=UnifiedReportMetrics(ReportingScreen.Snapshot(emptyList(),emptyList(),emptyMap(),recorded=ledger))
+        val total=model.totals(range(may),null)
+        assertEquals(1,ledger.unclassified)
+        assertEquals(10500000L,total.expenseSplit.getValue("Rent & Lease"))
+        assertEquals(1500000L,total.expenseSplit.getValue("Electricity, Water & Fuel"))
+        assertEquals(6000000L,total.expenseSplit.getValue("Staff Expenses"))
+        assertEquals(2000000L,total.expenseSplit.getValue("Food & Beverage Cost"))
+        assertEquals(3000000L,total.expenseSplit.getValue("Purchase invoices · allocation pending"))
+        assertEquals(total.expenses!!,total.expenseSplit.values.checkedSum())
+        assertNull(ledger.group(bills.first())) // No cost-control group is not missing classification.
+        assertEquals(ControlGroup.KITCHEN,ledger.group(bills[3]))
+        assertEquals(8000000L,total.kitchenCosts!!)
+    }
     @Test fun fiscalAndWeeklyNavigation(){
         val march=LocalDate.of(2025,3,31)
         val april=LocalDate.of(2025,4,1)

@@ -419,7 +419,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         }
         val g=group
         if(g==null&&!recordedAll){
-            if(ledger.unclassified>0)add(body,label("${ledger.unclassified} bills are outside these cost groups or need classification.",12f,false,muted))
+            if(ledger.outsideControlGroups>0)add(body,label("${ledger.outsideControlGroups} bills are outside these cost groups.",12f,false,muted))
             ControlGroup.values().forEach{item->
                 val rows=totalTrend(item,null,null)
                 add(body,card().apply{

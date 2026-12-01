@@ -71,7 +71,7 @@ internal class UnifiedReportMetrics(private val snapshot:ReportingScreen.Snapsho
             val kitchen=rows.filter(ledger::dashboardKitchen)
             return DashboardTotals(expenses=rows.takeIf{it.isNotEmpty()}?.map{it.paise}?.checkedSum(),
                 kitchenCosts=kitchen.takeIf{it.isNotEmpty()}?.map{it.paise}?.checkedSum(),
-                expenseSplit=rows.groupBy{it.category ?: ledger.type(it)?.category ?: "Unclassified / other bills"}.mapValues{it.value.map{b->b.paise}.checkedSum()},
+                expenseSplit=rows.groupBy(ledger::expenseCategory).mapValues{it.value.map{b->b.paise}.checkedSum()},
                 kitchenSplit=kitchen.groupBy{it.typeLabel ?: ledger.type(it)?.label ?: "Other kitchen bills"}.mapValues{it.value.map{b->b.paise}.checkedSum()})
         }
         val ids=property?.let{setOf(it)}?:properties.keys
