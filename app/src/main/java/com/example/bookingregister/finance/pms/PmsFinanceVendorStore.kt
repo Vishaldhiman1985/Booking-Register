@@ -126,6 +126,13 @@ internal class PmsFinanceStore(
         return FirebaseFunctions.getInstance("asia-south1").getHttpsCallable("pmsFinancePurchaseServer").call(call).await().data
     }
 
+    suspend fun people(action:String,operationId:String?,fields:Map<String,Any?> = emptyMap()):Any? {
+        checkSession()
+        val call=mapOf("hotelId" to hotelId,"propertyKey" to propertyKey,"action" to action) +
+            (if(operationId==null) emptyMap() else mapOf("operationId" to operationId)) + fields
+        return FirebaseFunctions.getInstance("asia-south1").getHttpsCallable("pmsFinancePeopleServer").call(call).await().data
+    }
+
     suspend fun saveVendor(id: String, previous: PmsVendor?, name: String, phone: String,
                            types: Set<String>, archived: Boolean, reason: String) {
         checkSession()

@@ -1,0 +1,199 @@
+import {getApp} from "firebase-admin/app";
+import {FieldValue, Firestore, getFirestore} from "firebase-admin/firestore";
+import {HttpsError,onCall} from "firebase-functions/v2/https";
+import {createHash} from "node:crypto";
+import {checkedScope} from "./pmsFinancePurchase";
+import {typeCategories} from "./pmsFinanceMaster";
+
+type Bag=Record<string,unknown>;
+const fail=(message:string):never=>{throw new HttpsError("invalid-argument",message);};
+const conflict=(message:string):never=>{throw new HttpsError("failed-precondition",message);};
+const object=(v:unknown):Bag=>v&&typeof v==="object"&&!Array.isArray(v)?v as Bag:fail("Invalid request");
+const string=(v:unknown,max=120,min=1):string=>typeof v==="string"&&v.trim().length>=min&&v.length<=max?v.trim():fail("Invalid text");
+const id=(v:unknown):string=>{const s=string(v,150);return /^[A-Za-z0-9_-]+$/.test(s)?s:fail("Invalid ID");};
+const uuid=(v:unknown):string=>{const s=id(v);return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)?s:fail("Invalid operation ID");};
+const number=(v:unknown,min=0,max=100_000_000_000):number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min&&v<=max?v:fail("Invalid amount or number");
+const today=()=>new Date(Date.now()+330*60_000).toISOString().slice(0,10);
+const month=(v:unknown):string=>{const s=string(v,7);return /^20[2-9][0-9]-(0[1-9]|1[0-2])$/.test(s)?s:fail("Invalid month");};
+const date=(v:unknown):string=>{const s=string(v,10),d=new Date(s+"T00:00:00Z");return /^20[2-9][0-9]-\d\d-\d\d$/.test(s)&&Number.isFinite(+d)&&d.toISOString().slice(0,10)===s?s:fail("Invalid date");};
+const pastDate=(v:unknown):string=>{const d=date(v);return d<=today()?d:fail("Date cannot be in the future");};
+const methods=["Cash","UPI","Bank transfer","Card","Other"];
+const departments=["Kitchen","Housekeeping","Maintenance","Bar","Administration","Services","F&B","Rooms","Sales & Marketing","Shared Operations"];
+const department=(v:unknown)=>{const s=string(v,30);return departments.includes(s)?s:fail("Invalid department");};
+const end=(m:string)=>{const d=new Date(m+"-01T00:00:00Z");d.setUTCMonth(d.getUTCMonth()+1);d.setUTCDate(0);return d.toISOString().slice(0,10);};
+const canonical=(v:unknown):unknown=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,canonical(x)])):v;
+export function salaryPreview(period:string,join:string,exit:string,monthly:number,rest:number,absence:number,extra:number,adjustment:number){
+    month(period);date(join);if(exit)date(exit);
+    number(monthly,1);number(rest,0,10);number(absence,0,31);number(extra,0,31);number(adjustment,-100_000_000_000);
+    const last=end(period), first=period+"-01";
+    const start=join>first?join:first, stop=exit&&exit<last?exit:last;
+    if(start>stop)return fail("Employee not employed in this month");
+    const days=Number(last.slice(-2)),covered=(Date.parse(stop)-Date.parse(start))/86400000+1;
+    if(absence>covered)return fail("Absence exceeds employment days");
+    const credit=Math.floor(rest*covered/days), used=Math.min(credit,absence);
+    if(extra>absence-used)return fail("Extra paid leave exceeds uncovered days");
+    const base=Math.floor((monthly*covered+days/2)/days),gross=number(base+adjustment);
+    return {days,covered,credit,used,absence,extra,unused:credit-used,unresolved:absence-used-extra,base,adjustment,gross};
+}
+export function leaseSplit(amount:number,mode:string,rate:number){
+    number(amount,1);number(rate,0,10000);
+    if(!["NONE","LANDLORD_GST","RCM"].includes(mode)||mode!=="NONE"&&rate===0)return fail("Invalid declared tax treatment");
+    const tax=mode==="NONE"?0:Math.floor((amount*rate+5000)/10000);
+    return {base:amount,tax,payee:amount+(mode==="LANDLORD_GST"?tax:0),government:mode==="RCM"?tax:0};
+}
+export function advancePlan(period:string,due:number,advances:{id:string;date:string;amount:number;available:number}[]){
+    let remaining=number(due);
+    return advances.filter(a=>a.available>0&&(a.date.slice(0,7)===period||(a.date.slice(0,7)<period&&a.available<a.amount)))
+        .sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id)).flatMap(a=>{
+            const amount=Math.min(number(a.available,0,a.amount),remaining);remaining-=amount;return amount?[{id:a.id,amount}]:[];
+        });
+}
+/** Private server-owned paths. Existing client rules deliberately grant no access. */
+export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Promise<unknown>{
+    const input=object(raw),hotel=id(input.hotelId),property=id(input.propertyKey),action=string(input.action,30);
+    const read=action==="LIST",op=read?"":uuid(input.operationId);
+    const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
+    return db.runTransaction(async tx=>{
+        const root=await checkedScope(tx,db,uid,hotel,property);
+        const employees=root.collection("peopleEmployees"), plans=root.collection("peopleContracts"),
+            charges=root.collection("peopleCharges"), advances=root.collection("peopleAdvances"), payments=root.collection("peoplePayments");
+        const opRef=root.collection("peopleOperations").doc(op||"read");
+        const all=async (c:FirebaseFirestore.CollectionReference)=>{
+            const docs=(await tx.get(c.limit(5001))).docs;
+            if(docs.length>5000)return conflict("Too many records for this view; contact support");
+            return docs.map(d=>({id:d.id,...d.data()}));
+        };
+        if(read){
+            const [e,p,c,a,m]=await Promise.all([all(employees),all(plans),all(charges),all(advances),all(payments)]);
+            const clean=(rows:Record<string,unknown>[])=>rows.map(({createdAt,updatedAt,createdByUid,updatedByUid,...rest})=>rest);
+            const food=(await tx.get(root.parent.parent!.collection("foodBills").where("propertyRemoteId","==",property==="__MAIN_PROPERTY__"?null:property).limit(10001))).docs;
+            if(food.length>10000)return conflict("Too many food bills for this report");
+            const foodByDate:Record<string,number>={};
+            for(const f of food){
+                if(f.get("hotelRemoteId")!==hotel||f.get("isDeleted")===true||f.get("status")!=="ISSUED")continue;
+                const millis=f.get("billMillis"),taxable=f.get("taxableAmount");
+                if(typeof millis!=="number"||!Number.isFinite(millis)||typeof taxable!=="number"||!Number.isFinite(taxable)||taxable<0)return conflict("Food bill has invalid report data");
+                const key=new Date(millis+330*60_000).toISOString().slice(0,10);
+                foodByDate[key]=(foodByDate[key]||0)+Math.round(taxable*100);
+            }
+            return {employees:clean(e),contracts:clean(p),charges:clean(c),advances:clean(a),payments:clean(m),foodByDate};
+        }
+        const existing=await tx.get(opRef);
+        if(existing.exists){if(existing.get("hash")!==hash||existing.get("uid")!==uid)return conflict("Operation ID reused");return existing.get("result");}
+        const stamp=FieldValue.serverTimestamp(),audit={createdAt:stamp,createdByUid:uid},edit={updatedAt:stamp,updatedByUid:uid};
+        const complete=(result:Bag)=>{tx.create(opRef,{hash,uid,result,...audit});return result;};
+        const target=async(c:FirebaseFirestore.CollectionReference,value:unknown)=>{
+            const ref=c.doc(uuid(value)),snap=await tx.get(ref);if(!snap.exists)return conflict("Record unavailable");return {ref,data:snap.data()!};
+        };
+        if(action==="ADD_EMPLOYEE"){
+            const joined=pastDate(input.joined),name=string(input.name),role=string(input.role,80),dept=department(input.department),
+                monthly=number(input.monthly,1),rest=number(input.rest,0,10),payDay=number(input.payDay,1,28);
+            tx.create(employees.doc(op),{name,role,department:dept,joined,exit:"",terms:[{effective:joined.slice(0,7),monthly,rest,payDay}],revision:1,...audit});
+            return complete({id:op});
+        }
+        if(action==="EMPLOYEE_TERMS"||action==="EMPLOYEE_EXIT"){
+            const e=await target(employees,input.employeeId),rev=number(input.revision,1);
+            if(e.data.revision!==rev)return conflict("Employee changed; refresh");
+            const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
+            if(issued.size>1000)return conflict("Too many salary records");
+            const latest=issued.docs.map(x=>String(x.get("period"))).sort().pop()||"";
+            if(action==="EMPLOYEE_EXIT"){
+                const exit=pastDate(input.exit);
+                if(e.data.exit||exit<e.data.joined||exit.slice(0,7)<=latest)return conflict("Exit would change issued salary or employment history");
+                tx.update(e.ref,{exit,revision:rev+1,...edit});
+            }else{
+                const effective=month(input.effective),terms=e.data.terms as Bag[];
+                if(e.data.exit||terms.length>=120||effective<=String(terms[terms.length-1].effective)||effective<=latest)return conflict("Choose a future unissued salary month");
+                tx.update(e.ref,{terms:[...terms,{effective,monthly:number(input.monthly,1),rest:number(input.rest,0,10),payDay:number(input.payDay,1,28)}],revision:rev+1,...edit});
+            }
+            return complete({id:e.ref.id});
+        }
+        if(action==="ADVANCE"){
+            const e=await target(employees,input.employeeId),d=pastDate(input.date),amount=number(input.amount,1),method=string(input.method,30);
+            if(!methods.includes(method)||d<e.data.joined||(e.data.exit&&d>e.data.exit))return fail("Invalid advance date or payment method");
+            const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
+            if(issued.size>1000||issued.docs.some(x=>String(x.get("period"))>=d.slice(0,7)))return conflict("Salary already issued for advance month or later");
+            tx.create(advances.doc(op),{sourceId:e.ref.id,name:e.data.name,date:d,amount,available:amount,method,reference:string(input.reference,120,0),...audit});
+            return complete({id:op});
+        }
+        if(action==="ISSUE_SALARY"){
+            const e=await target(employees,input.employeeId),period=month(input.period);
+            if(period>today().slice(0,7)||today()<end(period)&&!(e.data.exit&&e.data.exit<=today()&&e.data.exit.slice(0,7)===period))return conflict("Salary can be issued after month end or confirmed exit");
+            if(e.data.revision!==number(input.revision,1))return conflict("Employee changed; refresh");
+            const terms=(e.data.terms as Bag[]).filter(t=>String(t.effective)<=period).pop();
+            if(!terms)return conflict("No salary terms for month");
+            const ref=charges.doc("salary_"+e.ref.id+"_"+period);
+            const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
+            if(issued.size>1000||issued.docs.some(x=>String(x.get("period"))>=period))return conflict("Salary already issued for this or later month");
+            const calc=salaryPreview(period,e.data.joined,e.data.exit,Number(terms.monthly),Number(terms.rest),number(input.absence,0,31),number(input.extra,0,31),number(input.adjustment,-100_000_000_000));
+            const reason=string(input.reason,240,0);if(calc.adjustment!==0&&reason.length<5)return fail("Enter adjustment reason");
+            const a=await tx.get(advances.where("sourceId","==",e.ref.id).limit(1001));
+            if(a.size>1000)return conflict("Too many advances");
+            const plan=advancePlan(period,calc.gross,a.docs.map(d=>({id:d.id,date:d.get("date"),amount:d.get("amount"),available:d.get("available")})));
+            if(plan.length>200)return conflict("Too many advance allocations for one salary");
+            const allocated=plan.reduce((t,x)=>t+x.amount,0);
+            for(const x of plan){const d=a.docs.find(v=>v.id===x.id)!;tx.update(d.ref,{available:d.get("available")-x.amount,...edit});}
+            tx.create(ref,{kind:"SALARY",sourceId:e.ref.id,name:e.data.name,department:e.data.department,typeCode:"HE0101",period,date:end(period),amount:calc.gross,paid:allocated,government:0,governmentPaid:0,allocated,allocations:plan,calculation:calc,reason,...audit});
+            return complete({id:ref.id});
+        }
+        if(action==="CONTRACT_END"){
+            const c=await target(plans,input.contractId),rev=number(input.revision,1),last=month(input.lastMonth);
+            const issued=await tx.get(charges.where("sourceId","==",c.ref.id).limit(1001));
+            if(c.data.revision!==rev||c.data.lastMonth||issued.size>1000||issued.docs.some(x=>String(x.get("period"))>last)||last<String(c.data.terms[0].effective))return conflict("Contract changed or end would invalidate issued costs");
+            tx.update(c.ref,{lastMonth:last,revision:rev+1,...edit});return complete({id:c.ref.id});
+        }
+        if(action==="ADD_CONTRACT"||action==="CONTRACT_TERMS"){
+            const e=action==="CONTRACT_TERMS"?await target(plans,input.contractId):null;
+            const effective=month(input.effective),amount=number(input.amount,1),mode=string(input.mode,20),rate=number(input.rate,0,10000),day=number(input.day,1,31);
+            const type=e?String(e.data.typeCode):string(input.typeCode,12);
+            if(!["HE0501","HE0502","HE0503","HE0505","HE1001","HE1002","HE1003","HE1004"].includes(type)||!typeCategories[type])return fail("Select a supported fixed expense type");
+            if(!["HE0501","HE0502","HE0503"].includes(type)&&mode!=="NONE")return fail("Lease tax declaration applies to lease/rent only");
+            leaseSplit(amount,mode,rate);
+            const propertyGst=string(input.propertyGst,20),landlordStatus=string(input.landlordStatus,20);
+            if(!["REGISTERED","UNREGISTERED","UNKNOWN"].includes(propertyGst)||!["REGISTERED","UNREGISTERED","UNKNOWN"].includes(landlordStatus))return fail("Invalid GST declaration");
+            if(mode==="RCM"&&(propertyGst!=="REGISTERED"||landlordStatus!=="UNREGISTERED"))return fail("RCM selection requires confirmed registered property and unregistered landlord");
+            if(mode==="LANDLORD_GST"&&landlordStatus!=="REGISTERED")return fail("Confirm landlord registration for landlord GST");
+            const term={effective,amount,mode,rate,day,propertyGst,landlordStatus};
+            if(e){
+                const rev=number(input.revision,1),terms=e.data.terms as Bag[];
+                const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
+                if(issued.size>1000)return conflict("Too many issued records");
+                const latest=issued.docs.map(x=>String(x.get("period"))).sort().pop()||"";
+                if(e.data.revision!==rev||e.data.lastMonth||terms.length>=120||effective<=String(terms[terms.length-1].effective)||effective<=latest)return conflict("Choose a later unissued month");
+                tx.update(e.ref,{terms:[...terms,term],revision:rev+1,...edit});return complete({id:e.ref.id});
+            }
+            tx.create(plans.doc(op),{name:string(input.name),department:department(input.department),typeCode:type,lastMonth:"",terms:[term],revision:1,...audit});
+            return complete({id:op});
+        }
+        if(action==="ISSUE_FIXED"){
+            const c=await target(plans,input.contractId),period=month(input.period);
+            if(period>today().slice(0,7)||c.data.lastMonth&&period>c.data.lastMonth||c.data.revision!==number(input.revision,1))return conflict("Invalid month or contract changed");
+            const term=(c.data.terms as Bag[]).filter(t=>String(t.effective)<=period).pop();
+            if(!term)return conflict("No contract terms for month");
+            const ref=charges.doc("fixed_"+c.ref.id+"_"+period);
+            if((await tx.get(ref)).exists)return conflict("Fixed expense already issued");
+            const split=leaseSplit(Number(term.amount),String(term.mode),Number(term.rate));
+            const due=period+"-"+String(Math.min(Number(term.day),Number(end(period).slice(-2)))).padStart(2,"0");
+            tx.create(ref,{kind:"FIXED",sourceId:c.ref.id,name:c.data.name,department:c.data.department,typeCode:c.data.typeCode,period,date:due,amount:split.payee,paid:0,government:split.government,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,propertyGst:term.propertyGst,landlordStatus:term.landlordStatus,...audit});
+            return complete({id:ref.id});
+        }
+        if(action==="PAY"){
+            const chargeId=id(input.chargeId),ref=charges.doc(chargeId),snap=await tx.get(ref);
+            if(!snap.exists)return conflict("Charge not found");
+            const c=snap.data()!,amount=number(input.amount,1),d=pastDate(input.date),method=string(input.method,30),party=string(input.party,20);
+            if(!methods.includes(method)||!["PAYEE","GOVERNMENT"].includes(party)||d<c.period+"-01")return fail("Invalid payment");
+            const gov=party==="GOVERNMENT",total=gov?c.government:c.amount,paid=gov?c.governmentPaid:c.paid;
+            if(amount>total-paid)return conflict("Payment exceeds outstanding balance");
+            tx.update(ref,{[gov?"governmentPaid":"paid"]:paid+amount,...edit});
+            tx.create(payments.doc(op),{chargeId,sourceId:c.sourceId,name:c.name,party,amount,date:d,method,reference:string(input.reference,120,0),...audit});
+            return complete({id:op});
+        }
+        return fail("Unknown action");
+    });
+}
+export const pmsFinancePeopleServer=onCall({region:"asia-south1",invoker:"public",timeoutSeconds:60},async request=>{
+    const project=getApp().options.projectId||process.env.GCLOUD_PROJECT||"";
+    if(project!=="booking-register-staging"&&!(project==="demo-booking-register"&&process.env.FUNCTIONS_EMULATOR==="true"))throw new HttpsError("permission-denied","Staging only");
+    if(!request.auth)throw new HttpsError("unauthenticated","Sign in again");
+    return executePmsPeople(getFirestore(),request.auth.uid,request.data);
+});

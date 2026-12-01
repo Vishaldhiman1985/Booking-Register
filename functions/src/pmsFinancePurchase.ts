@@ -124,7 +124,7 @@ function openMonth(c:Control,m:string) {
 }
 function scopeFields(hotel:string,property:string){return {hotelRemoteId:hotel,propertyKey:property};}
 function minMonth(...values:string[]):string {return values.filter(Boolean).sort()[0]||"";}
-async function checkedScope(tx:Transaction,db:Firestore,uid:string,hotel:string,property:string){
+export async function checkedScope(tx:Transaction,db:Firestore,uid:string,hotel:string,property:string){
     const a=db.collection("hotelAccounts").doc(hotel), h=db.collection("hotels").doc(hotel);
     const [account,member,hotelDoc]=await Promise.all([tx.get(a),tx.get(a.collection("members").doc(uid)),tx.get(h)]);
     if(!hotelDoc.exists||!member.exists||member.get("active")!==true||!["OWNER","MANAGER"].includes(member.get("role")))return denied("Only an active owner or manager may use Finance");

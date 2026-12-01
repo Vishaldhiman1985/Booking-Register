@@ -1,0 +1,68 @@
+import {initializeApp,deleteApp} from "firebase-admin/app";
+import {Timestamp,getFirestore} from "firebase-admin/firestore";
+import {randomUUID} from "node:crypto";
+import {beforeAll,afterAll,describe,expect,test} from "vitest";
+import {executePmsPeople,salaryPreview,advancePlan,leaseSplit} from "../src/pmsFinancePeople";
+
+const projectId="demo-booking-register",hotelId="people-test",propertyKey="p1";
+const app=initializeApp({projectId},"pms-people-tests"),db=getFirestore(app);
+const d=new Date(Date.now()+330*60_000);
+d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-1);
+const m=d.toISOString().slice(0,7),date=m+"-01";
+const invoke=(action:string,fields:Record<string,unknown>={},operationId=randomUUID(),uid="owner",property=propertyKey)=>
+    executePmsPeople(db,uid,{hotelId,propertyKey:property,action,operationId,...fields}) as Promise<any>;
+
+describe("native payroll and recurring costs",()=>{
+    beforeAll(async()=>{
+        if(process.env.GCLOUD_PROJECT!==projectId||!process.env.FIRESTORE_EMULATOR_HOST)throw Error("Emulator only");
+        await db.doc("hotelAccounts/"+hotelId).set({status:"ACTIVE",accessUntil:Timestamp.fromMillis(Date.now()+86400000)});
+        for(const [uid,role] of [["owner","OWNER"],["manager","MANAGER"],["staff","STAFF"]])
+            await db.doc("hotelAccounts/"+hotelId+"/members/"+uid).set({active:true,role});
+        await db.doc("hotels/"+hotelId).set({hotelRemoteId:hotelId});
+        for(const p of ["p1","p2"])await db.doc("hotels/"+hotelId+"/managedProperties/"+p).set({hotelRemoteId:hotelId,isDeleted:false});
+        const food=(id:string,p:string,status:string,taxableAmount:number)=>db.doc("hotels/"+hotelId+"/foodBills/"+id).set({hotelRemoteId:hotelId,propertyRemoteId:p,status,taxableAmount,billMillis:Date.parse(date),isDeleted:false});
+        await food("f1","p1","ISSUED",100);await food("f2","p2","ISSUED",999);await food("f3","p1","CANCELLED",444);
+    });
+    afterAll(async()=>{await deleteApp(app)});
+    test("pure parity: calendar proration, credits not deductions, tax split, advance allocation",()=>{
+        expect(salaryPreview("2024-02","2024-02-15","",2900000,4,3,0,0)).toMatchObject({covered:15,base:1500000,gross:1500000,credit:2,unresolved:1});
+        expect(()=>salaryPreview("2024-02","2024-02-30","",2900000,4,3,0,0)).toThrow();
+        expect(leaseSplit(10000000,"RCM",1800)).toEqual({base:10000000,tax:1800000,payee:10000000,government:1800000});
+        expect(leaseSplit(10000000,"LANDLORD_GST",1800)).toMatchObject({payee:11800000,government:0});
+        expect(advancePlan("2024-02",900,[{id:"a",date:"2024-01-01",amount:1000,available:1000},{id:"b",date:"2024-01-01",amount:1000,available:500},{id:"c",date:"2024-02-01",amount:1000,available:1000}])).toEqual([{id:"b",amount:500},{id:"c",amount:400}]);
+    });
+    test("property isolation, replay, partial salary payment and recurring RCM settlement",async()=>{
+        const fields={name:"Employee",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:7};
+        await expect(invoke("ADD_EMPLOYEE",fields,randomUUID(),"staff")).rejects.toThrow();
+        await expect(invoke("LIST",{},randomUUID(),"outside")).rejects.toThrow();
+        await expect(invoke("LIST",{},randomUUID(),"owner","__MAIN_PROPERTY__")).rejects.toThrow();
+        const id=randomUUID(),created=await invoke("ADD_EMPLOYEE",fields,id);
+        expect(await invoke("ADD_EMPLOYEE",fields,id)).toEqual(created);
+        await expect(invoke("ADD_EMPLOYEE",{...fields,monthly:1},id)).rejects.toThrow();
+        const advance={employeeId:id,date,amount:500000,method:"Cash",reference:""};
+        await expect(invoke("ADVANCE",advance,randomUUID(),"owner","p2")).rejects.toThrow();
+        await invoke("ADVANCE",advance);
+        const salary={employeeId:id,period:m,revision:1,absence:5,extra:0,adjustment:0,reason:""};
+        const charge=(await invoke("ISSUE_SALARY",salary)).id;
+        await expect(invoke("ISSUE_SALARY",salary)).rejects.toThrow();
+        await expect(invoke("ADVANCE",advance)).rejects.toThrow();
+        const pay={chargeId:charge,party:"PAYEE",amount:400000,date,method:"Cash",reference:""};
+        const payId=randomUUID();await invoke("PAY",pay,payId);await invoke("PAY",pay,payId);
+        await expect(invoke("PAY",{...pay,amount:600001})).rejects.toThrow();
+        await expect(invoke("PAY",{...pay,party:"GOVERNMENT"})).rejects.toThrow();
+        await invoke("PAY",{...pay,amount:600000});
+        const fixed=(await invoke("ADD_CONTRACT",{name:"Lease",department:"Administration",typeCode:"HE0501",effective:m,amount:10000000,mode:"RCM",rate:1800,day:31,propertyGst:"REGISTERED",landlordStatus:"UNREGISTERED"})).id;
+        const fixedCharge=(await invoke("ISSUE_FIXED",{contractId:fixed,period:m,revision:1})).id;
+        await expect(invoke("ISSUE_FIXED",{contractId:fixed,period:m,revision:1})).rejects.toThrow();
+        const fixedPay={chargeId:fixedCharge,party:"GOVERNMENT",amount:1800000,date,method:"Bank transfer",reference:""};
+        await invoke("PAY",fixedPay);await expect(invoke("PAY",fixedPay)).rejects.toThrow();
+        const list=await invoke("LIST",{},randomUUID(),"manager");
+        expect(list.charges.find((c:any)=>c.id===charge)).toMatchObject({amount:1500000,paid:1500000,allocated:500000});
+        expect(list.charges.find((c:any)=>c.id===fixedCharge)).toMatchObject({amount:10000000,paid:0,government:1800000,governmentPaid:1800000});
+        expect(list.advances[0].available).toBe(0);
+        expect(list.foodByDate[date]).toBe(10000);
+        expect((await invoke("LIST",{},randomUUID(),"owner","p2")).employees).toEqual([]);
+        await invoke("CONTRACT_END",{contractId:fixed,revision:1,lastMonth:m});
+        await expect(invoke("ISSUE_FIXED",{contractId:fixed,period:new Date(Date.now()+330*60000).toISOString().slice(0,7),revision:2})).rejects.toThrow();
+    },30000);
+});

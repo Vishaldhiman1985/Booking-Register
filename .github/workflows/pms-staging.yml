@@ -90,4 +90,4 @@ jobs:
         run: |
           npx --yes firebase-tools@latest emulators:exec --project demo-booking-register \
             --config firebase.json --only firestore \
-            "cd functions && npx vitest run test/firestore.rules.test.ts test/pmsFinancePurchase.test.ts --reporter=verbose --fileParallelism=false"
+            "cd functions && npx vitest run test/firestore.rules.test.ts test/pmsFinancePurchase.test.ts test/pmsFinancePeople.test.ts --reporter=verbose --fileParallelism=false"

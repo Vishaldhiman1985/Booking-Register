@@ -48,7 +48,7 @@ class PmsFooterNavigationTest {
             var balance = 0
             var more = 0
             val host = PmsFooterNavigation(activity, root, frame,
-                { revenue++ }, { occupancy++ }, { balance++ }, { more++ }, { TextView(activity).apply { text = "Native Finance" } })
+                { revenue++ }, { occupancy++ }, { balance++ }, { more++ }, { TextView(activity).apply { text = "Native Finance" } }, { TextView(activity).apply { text = "Native Business health" } })
             host.install()
             assertEquals(listOf("Bookings","Finance","Reports","More"),
                 (0 until host.footer.menu.size()).map { host.footer.menu.getItem(it).title.toString() })
@@ -69,6 +69,8 @@ class PmsFooterNavigationTest {
             assertEquals(1, revenue)
             assertEquals(1, occupancy)
             assertEquals(1, balance)
+            descendants(frame).filterIsInstance<TextView>().first { it.text.toString()=="Business health" }.performClick()
+            assertEquals("Native Business health", (frame.getChildAt(1) as FrameLayout).getChildAt(0).let { (it as TextView).text.toString() })
             host.footer.selectedItemId = R.id.pms_nav_more
             assertEquals(1, more)
             assertEquals(R.id.pms_nav_reports, host.footer.selectedItemId)

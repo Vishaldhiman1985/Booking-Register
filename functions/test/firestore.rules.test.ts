@@ -57,6 +57,28 @@ describe("firestore.rules", () => {
   beforeEach(async () => env.clearFirestore());
   afterAll(async () => env.cleanup());
 
+  test("payroll and recurring-cost documents can only be accessed through authenticated callable", async () => {
+    await seedHotel("hotel-a","owner-a",{role:"OWNER"});
+    await env.withSecurityRulesDisabled(async context=>{
+      const db=context.firestore();
+      await setDoc(doc(db,"hotels","hotel-a","managedProperties","p1"),{hotelRemoteId:"hotel-a",isDeleted:false});
+      for(const name of ["peopleEmployees","peopleContracts","peopleCharges","peopleAdvances","peoplePayments","peopleOperations"])
+        await setDoc(doc(db,"hotels","hotel-a","financeProperties","p1",name,"record"),{amount:100});
+    });
+    for(const user of [env.authenticatedContext("owner-a"),env.unauthenticatedContext()]){
+      const db=user.firestore();
+      for(const name of ["peopleEmployees","peopleContracts","peopleCharges","peopleAdvances","peoplePayments","peopleOperations"]){
+        const path=["hotels","hotel-a","financeProperties","p1",name];
+        await assertFails(getDocs(collection(db,path.join("/"))));
+        const ref=doc(db,path.join("/")+"/record");
+        await assertFails(getDoc(ref));
+        await assertFails(updateDoc(ref,{amount:-1}));
+        await assertFails(deleteDoc(ref));
+        await assertFails(setDoc(doc(db,path.join("/")+"/new"),{amount:100,role:"OWNER"}));
+      }
+    }
+  });
+
   test("native Finance vendors sync within a property and deny cross-account and staff access", async () => {
     await seedHotel("hotel-a", "owner-a", { role: "OWNER" });
     await seedHotel("hotel-a", "manager-a", { role: "MANAGER" });

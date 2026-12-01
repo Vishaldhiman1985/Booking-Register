@@ -234,6 +234,16 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                     selectedKey = { financePropertyKey },
                     rememberKey = { financePropertyKey = it }
                 )
+            },
+            openBusinessHealth = {
+                PmsFinancePage(
+                    host = this,
+                    hotelId = repository.hotelRemoteId,
+                    hotelName = { currentHotel?.hotelName.orEmpty() },
+                    selectedKey = { financePropertyKey },
+                    rememberKey = { financePropertyKey = it },
+                    initialSection = "Business health"
+                )
             }
         )
         observeLocalData()

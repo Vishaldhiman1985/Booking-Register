@@ -3105,3 +3105,4 @@ export const reserveInvoiceNumber = onCall({ invoker: "public" }, async (request
 });
 
 export { pmsFinancePurchaseServer } from "./pmsFinancePurchase";
+export { pmsFinancePeopleServer } from "./pmsFinancePeople";

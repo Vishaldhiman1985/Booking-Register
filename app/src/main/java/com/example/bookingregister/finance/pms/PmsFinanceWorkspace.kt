@@ -51,7 +51,9 @@ internal class PmsFinanceWorkspace(
     private val onSection: (String) -> Unit,
     private val verifyWrite: suspend () -> Unit,
     private val sessionValid: () -> Boolean,
-    private val retry: () -> Unit
+    private val retry: () -> Unit,
+    private val bookingFacts: (LocalDate,LocalDate) -> PmsFinanceBookingFacts.Snapshot,
+    private val firstBookingDate:LocalDate?
 ) : LinearLayout(host) {
     private val teal = Color.parseColor("#278C83")
     private val ink = Color.parseColor("#202B39")
@@ -60,7 +62,17 @@ internal class PmsFinanceWorkspace(
     private val red = Color.parseColor("#D36459")
     private val catalog by lazy { PmsFinanceCatalog(host.applicationContext) }
     private val views = col()
-    private val nav = row()
+    private val nav = col()
+    private var people: PmsPeopleSnapshot? = null
+    private var peopleLoading=false
+    private var peopleError:String?=null
+    private var peopleJob:Job?=null
+    private var peopleMonth=YearMonth.now().minusMonths(1)
+    private var reportMonth=YearMonth.now()
+    private var reportBase:YearMonth?=null
+    private var reportGroup="Department"
+    private var reportPeriod="Month"
+    private var peopleMode="Employees"
     private var section = initialSection
     private var snapshot: PmsLedgerSnapshot? = null
     private var listeners: List<ListenerRegistration> = emptyList()
@@ -106,6 +118,7 @@ internal class PmsFinanceWorkspace(
             if (syncError) dialog?.dismiss()
             if (section != "Catalog" && (syncError || !(section=="Purchase" && purchaseMode=="Stock" && stockPreview!=null))) render()
         }
+        if(section in listOf("Manpower","Fixed costs","Business health"))loadPeople()
         listeners += store.observePurchasing({ orders,error ->
             if(!isAttachedToWindow)return@observePurchasing
             purchaseOrders=orders.takeIf { sessionValid() };purchaseError=error
@@ -126,6 +139,8 @@ internal class PmsFinanceWorkspace(
         listeners = emptyList()
         writeJob?.cancel()
         stockJob?.cancel()
+        peopleJob?.cancel()
+        people=null
         dialog?.dismiss()
         dialog = null
         snapshot = null
@@ -134,16 +149,32 @@ internal class PmsFinanceWorkspace(
 
     private fun renderNav() {
         nav.removeAllViews()
-        for (name in listOf("Expenses", "Purchase", "Vendors", "Catalog")) {
-            nav.addView(button(name, section == name) {
-                section = name
-                statementVendor = null
-                pendingOnly=false
-                if(name=="Purchase"){purchaseMode="Orders"}
-                onSection(name)
-                renderNav()
-                render()
-            }.apply { textSize=11f;setPadding(dp(3),paddingTop,dp(3),paddingBottom);minWidth=0 }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(2) })
+        for (names in listOf(listOf("Expenses","Purchase","Vendors","Catalog"), listOf("Manpower","Fixed costs","Business health"))) {
+            val group=row()
+            for(name in names) group.addView(button(name, section == name) {
+                section=name;statementVendor=null;pendingOnly=false
+                if(name=="Purchase")purchaseMode="Orders"
+                onSection(name);renderNav()
+                if(name in listOf("Manpower","Fixed costs","Business health"))loadPeople() else render()
+            }.apply { textSize=11f;setPadding(dp(3),paddingTop,dp(3),paddingBottom);minWidth=0 }, LinearLayout.LayoutParams(0,-2,1f))
+            nav.addView(group)
+        }
+    }
+
+    private fun loadPeople() {
+        if(!isAttachedToWindow||!sessionValid()||peopleLoading)return
+        peopleLoading=true;people=null;peopleError=null;render()
+        peopleJob=host.lifecycleScope.launch {
+            try {
+                val result=PmsPeopleSnapshot.decode(store.people("LIST",null))
+                if(isAttachedToWindow&&sessionValid())people=result
+            } catch(e:Exception) {
+                if(e is CancellationException)throw e
+                peopleError=e.message?.take(150) ?: "Finance sync failed"
+            } finally {
+                peopleLoading=false
+                if(isAttachedToWindow&&sessionValid())render()
+            }
         }
     }
     private fun render() {
@@ -162,10 +193,282 @@ internal class PmsFinanceWorkspace(
             return
         }
         when(section){
+            "Manpower","Fixed costs","Business health" -> {
+                val p=people
+                if(p==null)views.addView(card().apply {
+                    addView(label(if(peopleLoading)"Syncing property accounts…" else peopleError?:"Load property accounts",15f))
+                    if(!peopleLoading)addView(button("Refresh"){loadPeople()})
+                }) else if(section=="Business health")renderBusiness(data,p) else renderPeople(p)
+            }
             "Vendors" -> renderVendors(data)
             "Purchase" -> if(purchaseMode=="Stock")renderStock() else renderPurchases(data)
             else -> renderExpenses(data)
         }
+    }
+
+    private fun peopleAction(action:String,fields:Map<String,Any?>):suspend ()->Unit {
+        val op=UUID.randomUUID().toString()
+        return { store.people(action,op,fields);loadPeople() }
+    }
+
+    private fun monthSelector(value:YearMonth,change:(YearMonth)->Unit)=row().apply {
+        addView(button("‹",false){change(value.minusMonths(1))})
+        addView(label(value.toString(),17f,true).apply { gravity=Gravity.CENTER },LinearLayout.LayoutParams(0,-2,1f))
+        addView(button("›",false){change(value.plusMonths(1).coerceAtMost(YearMonth.now()))})
+    }
+
+    private fun renderPeople(p:PmsPeopleSnapshot) {
+        val staff=section=="Manpower"
+        views.addView(card().apply {
+            addView(label(if(staff)"Manpower & salary" else "Fixed recurring expenses",19f,true))
+            addView(monthSelector(peopleMonth){peopleMonth=it;render()})
+            addView(button("Refresh accounts",false){loadPeople()})
+            if(staff){
+                val tabs=row()
+                listOf("Employees","Salary ledger","Advances").forEach { t->tabs.addView(button(t,peopleMode==t){peopleMode=t;render()},LinearLayout.LayoutParams(0,-2,1f)) }
+                addView(tabs)
+                if(writable&&peopleMode=="Employees")addView(button("+ Add employee"){employeeForm(null)})
+            }else if(writable)addView(button("+ Add recurring expense"){contractForm(null)})
+        })
+        if(staff&&peopleMode=="Advances"){
+            for(a in p.advances.sortedByDescending{it.date})views.addView(card().apply {
+                addView(label(a.name+" · "+money(a.amount),16f,true));addView(label("${a.date} · ${a.method} · Unallocated ${money(a.available)}",13f))
+            })
+            if(p.advances.isEmpty())views.addView(label("No advances recorded",14f,color=muted))
+            return
+        }
+        if(staff&&peopleMode=="Employees"){
+            for(e in p.employees.sortedBy{it.name.lowercase()})views.addView(card().apply {
+                val term=e.term(peopleMonth)
+                addView(label(e.name,18f,true));addView(label("${e.role} · ${e.department} · Joined ${e.joined}",13f))
+                if(e.exit!=null)addView(label("Last working day ${e.exit}",13f))
+                if(term!=null)addView(label("Monthly salary ${money(term.monthly)} · Pay day ${term.payDay} · Credits ${term.rest}",14f))
+                if(writable){
+                    if(e.exit==null){
+                        addView(button("Revise salary terms",false){employeeForm(e)})
+                        addView(button("Record last working day",false){exitForm(e)})
+                    }
+                    addView(button("Record salary advance",false){advanceForm(e)})
+                    if(term!=null&&p.charges.none{it.sourceId==e.id&&it.period==peopleMonth})addView(button("Review & issue salary"){salaryForm(e,term)})
+                }
+                val issued=p.charges.filter{it.sourceId==e.id}
+                val due=issued.sumOf{it.due}
+                addView(label("Outstanding salary ${money(due)}",14f,true))
+                addView(label("Company leave bank · unused ${issued.sumOf{it.unusedCredits}} · unresolved ${issued.sumOf{it.unresolvedDays}} days",13f))
+                addView(label("Only issued months count; statutory leave is separate.",12f,color=muted))
+                addView(button("Employee statement",false){personStatement(p,e.id,e.name)})
+            })
+        }
+        if(!staff){
+            for(c in p.contracts.sortedBy{it.name.lowercase()})views.addView(card().apply{
+                val t=c.term(peopleMonth)
+                addView(label(c.name,17f,true));addView(label(catalog.expense.findType(c.typeCode)?.second?.name ?: c.typeCode,13f))
+                if(t!=null)addView(label("${money(t.amount)} / month · Due day ${t.day} · ${t.mode}",14f))
+                if(c.lastMonth!=null)addView(label("Ends after ${c.lastMonth}",13f))
+                if(writable){if(c.lastMonth==null){
+                    addView(button("Revise future terms",false){contractForm(c)})
+                    addView(button("End recurring expense",false){contractEnd(c)})
+                }
+                    if(t!=null&&p.charges.none{it.sourceId==c.id&&it.period==peopleMonth})addView(button("Issue monthly expense"){fixedIssue(c,t)})}
+                addView(button("Expense statement",false){personStatement(p,c.id,c.name)})
+            })
+        }
+        if(!staff||peopleMode=="Salary ledger"){
+            val charges=p.charges.filter { it.kind==(if(staff)"SALARY" else "FIXED")&&it.period==peopleMonth }
+            views.addView(card().apply {
+                addView(label("Issued ${money(charges.sumOf{it.gross})}",18f,true))
+                addView(label("Outstanding ${money(charges.sumOf{it.due+it.governmentDue})}",15f,true,red))
+            })
+            for(c in charges.sortedBy{it.name.lowercase()}) views.addView(card().apply {
+                addView(label(c.name+" · "+money(c.gross),17f,true))
+                addView(label("Payee due ${money(c.due)} · Settled ${money(c.paid)}",14f))
+                if(c.allocated>0)addView(label("Advance applied ${money(c.allocated)}",13f))
+                if(c.government>0)addView(label("RCM due ${money(c.governmentDue)}",14f,true))
+                if(writable&&c.due>0)addView(button("Record payment"){peoplePayment(c,false)})
+                if(writable&&c.governmentDue>0)addView(button("Record RCM payment",false){peoplePayment(c,true)})
+            })
+        }
+    }
+
+    private fun employeeForm(e:PmsPerson?) {
+        val form=col()
+        val name=edit("Employee name",e?.name.orEmpty(),120)
+        val role=edit("Designation",e?.role.orEmpty(),80)
+        val dept=spinner(FinanceGlobalCatalogDefaults.departments)
+        val joined=dateField(LocalDate.now())
+        val effective=edit("Effective month (YYYY-MM)",YearMonth.now().plusMonths(1).toString(),7)
+        val last=e?.terms?.lastOrNull()
+        val salary=edit("Monthly salary (₹)",last?.let{java.math.BigDecimal.valueOf(it.monthly,2).toPlainString()}.orEmpty(),18,true)
+        val rest=edit("Monthly company leave credits",last?.rest?.toString()?:"4",2,true)
+        val day=edit("Salary payment day next month (1–28)",last?.payDay?.toString()?:"7",2,true)
+        if(e==null)listOf(name,role,dept,joined).forEach{form.addView(it)}else form.addView(effective)
+        listOf(salary,rest,day).forEach{form.addView(it)}
+        saveDialog(if(e==null)"Add employee" else "Revise salary terms",form){
+            val terms=mapOf("monthly" to PmsFinanceLedger.parseMoney(salary.text.toString()),"rest" to rest.text.toString().toInt(),"payDay" to day.text.toString().toInt())
+            if(e==null)peopleAction("ADD_EMPLOYEE",terms+mapOf("name" to name.text.toString(),"role" to role.text.toString(),"department" to dept.selectedItem.toString(),"joined" to joined.text.toString()))
+            else peopleAction("EMPLOYEE_TERMS",terms+mapOf("employeeId" to e.id,"revision" to e.revision,"effective" to effective.text.toString()))
+        }
+    }
+    private fun exitForm(e:PmsPerson){
+        val f=col();val date=dateField(LocalDate.now());f.addView(label("Issued salary cannot be changed by recording departure.",13f));f.addView(date)
+        saveDialog("Last working day",f){peopleAction("EMPLOYEE_EXIT",mapOf("employeeId" to e.id,"revision" to e.revision,"exit" to date.text.toString()))}
+    }
+    private fun advanceForm(e:PmsPerson){
+        val f=col();val amount=edit("Advance paid (₹)","",18,true);val date=dateField(LocalDate.now());val method=spinner(PmsFinanceLedger.methods);val ref=edit("Reference","",120)
+        listOf(amount,date,method,ref).forEach{f.addView(it)}
+        saveDialog("Record salary advance",f){peopleAction("ADVANCE",mapOf("employeeId" to e.id,"amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"date" to date.text.toString(),"method" to method.selectedItem.toString(),"reference" to ref.text.toString()))}
+    }
+    private fun salaryForm(e:PmsPerson,t:PmsPersonTerm){
+        val period=peopleMonth
+        val f=col();val absence=edit("Non-working days","0",2,true);val extra=edit("Additional approved paid days","0",2,true)
+        val adjust=edit("Signed salary adjustment (₹)","0",18);val reason=edit("Adjustment reason","",240)
+        val preview=label("",15f,true)
+        fun calc()=FinancePayrollPolicy.calculate(period,t.monthly,e.joined,e.exit,absence.text.toString().toInt(),t.rest,extra.text.toString().toInt(),java.math.BigDecimal(adjust.text.toString()).movePointRight(2).longValueExact())
+        f.addView(label("Company leave credits do not automatically reduce monthly salary.",13f))
+        listOf(absence,extra,adjust,reason).forEach{f.addView(it)}
+        f.addView(preview)
+        fun update(){preview.text=runCatching{val c=calc();"Gross ${money(c.grossPayPaise)} · Unresolved days ${c.unpaidDays}\nEligible advances applied by server"}.getOrElse{"Check salary inputs"}}
+        listOf(absence,extra,adjust).forEach{ v->v.addTextChangedListener(object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int)=update()
+            override fun afterTextChanged(s:Editable?)=Unit
+        })}
+        update()
+        saveDialog("Issue salary · "+e.name,f){
+            val c=calc()
+            peopleAction("ISSUE_SALARY",mapOf("employeeId" to e.id,"revision" to e.revision,"period" to period.toString(),"absence" to c.nonWorkingDays,"extra" to c.additionalApprovedPaidDays,"adjustment" to c.adjustmentPaise,"reason" to reason.text.toString()))
+        }
+    }
+    private fun contractForm(c:PmsContract?){
+        val f=col();val name=edit("Payee or contract name",c?.name.orEmpty(),120)
+        val codes=listOf("HE0501","HE0502","HE0503","HE0505","HE1001","HE1002","HE1003","HE1004")
+        val type=spinner(codes.map{catalog.expense.findType(it)?.second?.name ?: it})
+        val dept=spinner(FinanceGlobalCatalogDefaults.departments)
+        val t=c?.terms?.lastOrNull();val amount=edit("Monthly base cost (₹)",t?.let{java.math.BigDecimal.valueOf(it.amount,2).toPlainString()}.orEmpty(),18,true)
+        val effective=edit("Effective month (YYYY-MM)",(if(c==null)peopleMonth else YearMonth.now().plusMonths(1)).toString(),7)
+        val day=edit("Payment day (1–31)",t?.day?.toString()?:"1",2,true)
+        val modes=listOf("NONE","LANDLORD_GST","RCM")
+        val tax=spinner(listOf("No tax declared","Landlord GST","Reverse charge (RCM)")).apply{setSelection(modes.indexOf(t?.mode).coerceAtLeast(0))}
+        val statuses=listOf("UNKNOWN","REGISTERED","UNREGISTERED")
+        val propertyGst=spinner(listOf("Property GST status: Unknown","Property GST registered","Property not GST registered")).apply{setSelection(statuses.indexOf(t?.propertyGst).coerceAtLeast(0))}
+        val landlord=spinner(listOf("Landlord GST status: Unknown","Landlord GST registered","Landlord not GST registered")).apply{setSelection(statuses.indexOf(t?.landlordStatus).coerceAtLeast(0))}
+        val rate=edit("Declared GST rate (%)",t?.let{java.math.BigDecimal.valueOf(it.rate.toLong(),2).toPlainString()}?:"18",6,true)
+        if(c==null)listOf(name,type,dept).forEach{f.addView(it)}
+        listOf(amount,effective,day,propertyGst,landlord,tax,rate).forEach{f.addView(it)}
+        f.addView(label("Use only an approved tax declaration. Do not duplicate this expense in Add expense.",13f))
+        saveDialog(if(c==null)"New recurring expense" else "Revise recurring cost",f){
+            val term=mapOf("amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"effective" to effective.text.toString(),"day" to day.text.toString().toInt(),"mode" to modes[tax.selectedItemPosition],"propertyGst" to statuses[propertyGst.selectedItemPosition],"landlordStatus" to statuses[landlord.selectedItemPosition],"rate" to FinanceLeaseTaxPolicy.rateBasisPoints(rate.text.toString()))
+            if(c==null)peopleAction("ADD_CONTRACT",term+mapOf("name" to name.text.toString(),"typeCode" to codes[type.selectedItemPosition],"department" to dept.selectedItem.toString()))
+            else peopleAction("CONTRACT_TERMS",term+mapOf("contractId" to c.id,"revision" to c.revision))
+        }
+    }
+    private fun contractEnd(c:PmsContract){
+        val f=col();val m=edit("Last month (YYYY-MM)",peopleMonth.toString(),7);f.addView(m)
+        saveDialog("End recurring expense",f){peopleAction("CONTRACT_END",mapOf("contractId" to c.id,"revision" to c.revision,"lastMonth" to m.text.toString()))}
+    }
+    private fun fixedIssue(c:PmsContract,t:PmsContractTerm){
+        val period=peopleMonth;val f=col();val split=FinanceLeaseTaxPolicy.split(t.amount,t.mode,t.rate)
+        f.addView(label("Payee ${money(split.landlordPaise)} · Government ${money(split.governmentPaise)}",16f,true))
+        f.addView(label("Posting this contract creates one liability for ${period}. Do not create a second manual bill.",13f))
+        saveDialog("Issue recurring expense",f){peopleAction("ISSUE_FIXED",mapOf("contractId" to c.id,"revision" to c.revision,"period" to period.toString()))}
+    }
+    private fun peoplePayment(c:PmsCharge,gov:Boolean){
+        val f=col();val due=if(gov)c.governmentDue else c.due
+        val amt=edit("Amount (₹)",java.math.BigDecimal.valueOf(due,2).toPlainString(),18,true);val date=dateField(LocalDate.now());val method=spinner(PmsFinanceLedger.methods);val ref=edit("Reference","",120)
+        listOf(amt,date,method,ref).forEach{f.addView(it)}
+        saveDialog("Record payment",f){peopleAction("PAY",mapOf("chargeId" to c.id,"party" to if(gov)"GOVERNMENT" else "PAYEE","amount" to PmsFinanceLedger.parseMoney(amt.text.toString()),"date" to date.text.toString(),"method" to method.selectedItem.toString(),"reference" to ref.text.toString()))}
+    }
+    private fun personStatement(p:PmsPeopleSnapshot,id:String,name:String){
+        val rows=mutableListOf<Triple<LocalDate,String,Long>>()
+        p.charges.filter{it.sourceId==id}.forEach{rows.add(Triple(it.date,"Issued "+it.kind,it.gross))}
+        p.advances.filter{it.sourceId==id}.forEach{rows.add(Triple(it.date,"Advance paid",-it.amount))}
+        p.payments.filter{it.sourceId==id}.forEach{rows.add(Triple(it.date,"Payment · "+it.party,-it.amount))}
+        var balance=0L
+        val lines=rows.sortedWith(compareBy<Triple<LocalDate,String,Long>>{it.first}.thenBy{it.third<0}).map{balance+=it.third;"${it.first}  ${it.second}  ${money(it.third)}  ·  Balance ${money(balance)}"}
+        AlertDialog.Builder(host).setTitle(name+" · Statement").setMessage(lines.joinToString("\n\n").ifEmpty{"No entries"}).setPositiveButton("Close",null).show()
+    }
+
+    private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
+        val base=reportBase?.coerceAtMost(reportMonth) ?: YearMonth.of(if(reportMonth.monthValue>=4)reportMonth.year else reportMonth.year-1,4)
+        fun monthFacts(m:YearMonth)=bookingFacts(m.atDay(1),m.atEndOfMonth())
+        val current=PmsBusinessMetrics.month(reportMonth,monthFacts(reportMonth),data,p)
+        val prior=PmsBusinessMetrics.month(reportMonth.minusMonths(1),monthFacts(reportMonth.minusMonths(1)),data,p)
+        val baseline=PmsBusinessMetrics.month(base,monthFacts(base),data,p)
+        val asOf=reportMonth.atEndOfMonth().coerceAtMost(LocalDate.now())
+        val start=when(reportPeriod){
+            "Week"->asOf.minusDays(6)
+            "FY"->LocalDate.of(if(reportMonth.monthValue>=4)reportMonth.year else reportMonth.year-1,4,1)
+            "Lifetime"->listOfNotNull(firstBookingDate,data.bills.minOfOrNull{it.date},p.charges.minOfOrNull{it.date},p.food.keys.minOrNull()).minOrNull()?.coerceAtMost(asOf)?:asOf
+            else->reportMonth.atDay(1)
+        }
+        val periodEnd=if(reportPeriod=="Month")reportMonth.atEndOfMonth() else asOf
+        val totals=PmsBusinessMetrics.range(start,periodEnd,bookingFacts(start,periodEnd),data,p)
+        fun value(n:Long?)=n?.let{money(it)}?:"—"
+        fun metric(title:String,now:Long?,previous:Long?,initial:Long?)=card().apply{
+            addView(label(title,15f,true))
+            addView(label(value(now),23f,true,teal))
+            addView(label("Last month ${value(previous)} · Base ${value(initial)}",13f,color=muted))
+        }
+        views.addView(card().apply{
+            addView(label("Business health",20f,true))
+            addView(monthSelector(reportMonth){reportMonth=it;render()})
+            addView(button("Base month: $base",false){
+                val f=col();val field=edit("Base month (YYYY-MM)",base.toString(),7);f.addView(field)
+                val d=AlertDialog.Builder(host).setTitle("Comparison base month").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create()
+                d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                    val selected=runCatching{YearMonth.parse(field.text.toString())}.getOrNull()
+                    if(selected!=null&&selected<=reportMonth){reportBase=selected;d.dismiss();render()}else Toast.makeText(host,"Enter a valid earlier month",Toast.LENGTH_SHORT).show()
+                }}
+                d.show()
+            })
+            addView(button("Refresh accounts",false){loadPeople()})
+            addView(label("Booked room revenue + issued food bills (ex GST). Bill-based costs include purchased stock, not valued consumption; this is not statutory profit.",13f,color=muted))
+            val periods=row()
+            listOf("Week","Month","FY","Lifetime").forEach{mode->periods.addView(button(mode,reportPeriod==mode){reportPeriod=mode;render()},LinearLayout.LayoutParams(0,-2,1f))}
+            addView(periods)
+            addView(label("Period: $start – $periodEnd",13f))
+            addView(label("Revenue ${money(totals.roomRevenue+totals.foodRevenue)}",18f,true))
+            addView(label("Recorded costs ${money(totals.cost)} · Difference ${money(totals.surplus)}",15f,true))
+            addView(label("Occupancy ${totals.nights}/${totals.available} occupied room nights",15f,true))
+            addView(label("Monthly comparisons below",13f,color=muted))
+        })
+        views.addView(metric("Room revenue",current.roomRevenue,prior.roomRevenue,baseline.roomRevenue))
+        views.addView(metric("Food revenue",current.foodRevenue,prior.foodRevenue,baseline.foodRevenue))
+        val booked=monthFacts(reportMonth)
+        views.addView(card().apply{
+            addView(label("Booking deductions · reference only",15f,true))
+            addView(label("Commission ₹${"%.2f".format(booked.commission)} · Commission GST ₹${"%.2f".format(booked.commissionGst)} · Source fees ₹${"%.2f".format(booked.sourceFees)}",13f))
+            addView(label("Not added as a second expense; reconcile against recorded bills.",12f,color=muted))
+        })
+        views.addView(metric("Recorded costs",current.cost,prior.cost,baseline.cost))
+        views.addView(metric("Revenue less recorded costs",current.surplus,prior.surplus,baseline.surplus))
+        views.addView(metric("Kitchen cost per ₹100 food revenue",current.kitchenPerHundred,prior.kitchenPerHundred,baseline.kitchenPerHundred))
+        views.addView(metric("Housekeeping expense per occupied room per night",current.housekeepingPerNight,prior.housekeepingPerNight,baseline.housekeepingPerNight))
+        views.addView(metric("Electricity & water per occupied room night",current.utilitiesPerNight,prior.utilitiesPerNight,baseline.utilitiesPerNight))
+        views.addView(metric("Staff salary per occupied room night",current.salaryPerNight,prior.salaryPerNight,baseline.salaryPerNight))
+        views.addView(card().apply{
+            addView(label("Expense analysis",18f,true))
+            val tabs=row()
+            listOf("Department","Category","Expense type").forEach{g->tabs.addView(button(g,g==reportGroup){reportGroup=g;render()},LinearLayout.LayoutParams(0,-2,1f))}
+            addView(tabs)
+            fun groups(m:PmsBusinessMetrics.Month)=when(reportGroup){"Category"->m.category;"Expense type"->m.type;else->m.department}
+            for((k,v) in groups(current).entries.sortedByDescending{it.value}){
+                val name=when(reportGroup){"Category"->catalog.expense.categories.firstOrNull{it.code==k}?.name?:k;"Expense type"->catalog.expense.findType(k)?.second?.name?:k;else->k}
+                addView(label(name+" · "+money(v),15f,true))
+                addView(label("Last month ${money(groups(prior)[k]?:0L)} · Base ${money(groups(baseline)[k]?:0L)}",12f,color=muted))
+            }
+        })
+        views.addView(card().apply{
+            addView(label("Monthly trend · last 6 months",18f,true))
+            val trend=(5 downTo 0).map{i->val m=reportMonth.minusMonths(i.toLong());m to PmsBusinessMetrics.month(m,monthFacts(m),data,p)}
+            addView(label("Food revenue (teal) · Occupied nights (orange)",12f,color=muted))
+            addView(PmsBusinessTrendView(host,trend),LinearLayout.LayoutParams(-1,-2))
+            addView(label("Separate relative scales; exact values below.",12f,color=muted))
+            for((m,v) in trend){
+                addView(label("$m · ${v.nights} occupied nights",15f,true))
+                addView(label("Food ${money(v.foodRevenue)} · Costs ${money(v.cost)} · Difference ${money(v.surplus)}",13f))
+            }
+        })
     }
 
     private fun range(): Pair<LocalDate, LocalDate> = when (periodMode) {
@@ -213,6 +516,7 @@ internal class PmsFinanceWorkspace(
             }, LinearLayout.LayoutParams(0,-2,1f))
         }
         controls.addView(summary)
+        controls.addView(label("Supplier bills only. Payroll and fixed liabilities are included in Business health.",12f,color=muted))
         val pending = data.bills.count { it.stockPending }
         if (pending > 0) controls.addView(button(if(pendingOnly)"‹ All expenses" else "Stock pending · $pending",false) {
             pendingOnly=!pendingOnly;render()
@@ -295,6 +599,18 @@ internal class PmsFinanceWorkspace(
         })
         val opening=statementFrom?.let { start -> entries.lastOrNull { it.date < start }?.balance } ?: 0L
         if (statementFrom!=null) views.addView(card().apply { addView(label("Opening balance · ${money(opening)}",14f,true)) })
+        views.addView(row().apply {
+            val exportRows=listOf(PmsStatementExport.Row(from?.toString().orEmpty(),"Opening balance",0L,opening))+
+                selected.map { e->
+                    val bill=data.bills.firstOrNull{it.id==e.id&&e.amount>0}
+                    val title=bill?.let{catalog.expense.findType(it.typeCode)?.second?.name} ?: e.title
+                    PmsStatementExport.Row(e.date.toString(),title,e.amount,e.balance)
+                }
+            listOf("PDF","Excel").forEach{kind->addView(button("Export "+kind,false){
+                if(sessionValid())runCatching{PmsStatementExport.share(host,propertyLabel+" · "+vendor.name,if(from==null)"All dates" else "$from – $to",exportRows,kind=="Excel")}.onFailure{Toast.makeText(host,"Could not create statement",Toast.LENGTH_LONG).show()}
+            },LinearLayout.LayoutParams(0,-2,1f))}
+        })
+
         for (entry in selected) {
             val bill = data.bills.firstOrNull { it.id==entry.id && entry.amount>0 }
             val desc = bill?.let { catalog.expense.findType(it.typeCode)?.second?.name } ?: entry.title

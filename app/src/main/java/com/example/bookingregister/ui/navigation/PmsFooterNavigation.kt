@@ -30,7 +30,8 @@ internal class PmsFooterNavigation(
     private val openOccupancy: () -> Unit,
     private val openBalance: () -> Unit,
     private val openMore: () -> Unit,
-    private val openFinance: () -> View
+    private val openFinance: () -> View,
+    private val openBusinessHealth: () -> View
 ) {
     companion object {
         private const val STAGING_PACKAGE = "com.bookingregister.app.staging"
@@ -42,14 +43,15 @@ internal class PmsFooterNavigation(
             openOccupancy: () -> Unit,
             openBalance: () -> Unit,
             openMore: () -> Unit,
-            openFinance: () -> View
+            openFinance: () -> View,
+            openBusinessHealth: () -> View
         ) {
             if (!isEnabled(activity.packageName)) return
             PmsFooterNavigation(
                 activity,
                 activity.findViewById(R.id.pmsNavigationRoot),
                 activity.findViewById(R.id.pmsContentFrame),
-                openRevenue, openOccupancy, openBalance, openMore, openFinance
+                openRevenue, openOccupancy, openBalance, openMore, openFinance, openBusinessHealth
             ).install()
         }
     }
@@ -133,6 +135,7 @@ internal class PmsFooterNavigation(
                 setTypeface(null, Typeface.BOLD)
                 setPadding(0, 0, 0, dp(18))
             })
+            addView(reportButton("Business health", "#ECF7F0", "#1F2A22") { showPage(openBusinessHealth()) })
             addView(reportButton("Revenue", "#ECF7F0", "#1F2A22", openRevenue))
             addView(reportButton("Occupancy", "#FFF6DF", "#2E2A17", openOccupancy))
             addView(reportButton("Balance", "#FFF0EF", "#371F1F", openBalance))

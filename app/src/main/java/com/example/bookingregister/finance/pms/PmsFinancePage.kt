@@ -34,6 +34,10 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
+import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
+import com.example.bookingregister.common.domain.DateRange
 
 /** Native page mounted inside the existing Booking Register footer host.
  * Nothing is loaded until the user opens Finance, and closing the tab removes its listeners. */
@@ -42,7 +46,8 @@ internal class PmsFinancePage(
     private val hotelId: String,
     private val hotelName: () -> String,
     private val selectedKey: () -> String?,
-    private val rememberKey: (String) -> Unit
+    private val rememberKey: (String) -> Unit,
+    private val initialSection:String="Expenses"
 ) : ScrollView(host) {
     private val teal = Color.parseColor("#278C83")
     private val ink = Color.parseColor("#202B39")
@@ -60,7 +65,7 @@ internal class PmsFinancePage(
     private var raw: PropertyReportRawData? = null
     private var generation = 0
     private var accessUntil = 0L
-    private var section = "Expenses"
+    private var section = initialSection
     private val authListener = FirebaseAuth.AuthStateListener {
         if (it.currentUser?.uid != uid) {
             stopContent()
@@ -217,7 +222,12 @@ internal class PmsFinancePage(
                 }
             },
             sessionValid = { sessionValid() && activeProperty == property },
-            retry = { load() }
+            retry = { load() },
+            bookingFacts = { from,to ->
+                val zone=ZoneId.systemDefault()
+                PmsFinanceBookingFacts.read(snapshot,hotelId,property,DateRange(from.atStartOfDay(zone).toInstant().toEpochMilli(),to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()))
+            },
+            firstBookingDate = snapshot.bookings.filter{!it.isDeleted&&it.hotelRemoteId==hotelId&&it.propertyRemoteId.orEmpty()==property.remoteId.orEmpty()}.minOfOrNull{it.checkInMillis}?.let{Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()}
         ))
     }
 

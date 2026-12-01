@@ -37,7 +37,7 @@ android {
         create("staging") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".staging"
-            versionNameSuffix = "-staging-pms-4"
+            versionNameSuffix = "-staging-pms-5"
         }
     }
 
