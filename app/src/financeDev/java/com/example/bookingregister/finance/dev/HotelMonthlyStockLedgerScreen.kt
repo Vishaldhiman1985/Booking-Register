@@ -58,9 +58,9 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         // FINANCE_STOCK_LEDGER_DIRECT_V18: always open the actual current month.
         var period = initial ?: YearMonth.now()
         runCatching { FinanceStockMonthEndReminderWorker.schedule(activity.applicationContext) }
-        val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
+        val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar)
         val root = col().apply {
-            setPadding(dp(14), dp(12), dp(14), dp(22))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             setBackgroundColor(Color.WHITE)
         }
         val header = row()
@@ -70,8 +70,8 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             setOnClickListener { dialog.dismiss() }
         }, LinearLayout.LayoutParams(dp(43), dp(53)))
         val titles = col().apply {
-            addView(text("Stock Ledger", 22f, true))
-            addView(text("Monthly movement & consumption", 12f, color = muted))
+            addView(text("Monthly Stock", 22f, true))
+            addView(text("Count stock by department", 12f, color = muted))
         }
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val more = text("⋮", 25f, true, ink).apply {
@@ -93,6 +93,12 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         root.addView(status)
         val firstMonthArea = col()
         root.addView(firstMonthArea)
+        val departmentPicker = android.widget.Spinner(activity).apply {
+            contentDescription = "Choose department"
+            adapter = android.widget.ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
+                listOf(HotelStockDepartmentPolicy.ALL) + HotelStockDepartmentPolicy.order)
+        }
+        root.addView(departmentPicker, LinearLayout.LayoutParams(-1, dp(48)))
         val search = EditText(activity).apply {
             hint = "Search stock item"
             setSingleLine(true)
@@ -108,7 +114,7 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         }
         headerCell("Item", 2.3f, Gravity.START)
         headerCell("Open", 1f, Gravity.CENTER)
-        headerCell("In", 0.8f, Gravity.CENTER)
+        headerCell("Received", 1f, Gravity.CENTER)
         headerCell("Close", 1f, Gravity.CENTER)
         headerCell("Used", 1f, Gravity.CENTER)
         root.addView(tableHead)
@@ -116,14 +122,14 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
         val content = col()
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val note = text("Used = Opening + Received − Closing. Quantities only; wastage and transfers require separate adjustments.",
+        val note = text("Used = Opening + Received − Closing. Departments follow item groups; shared items counted once. Includes waste.",
             11f, color = muted).apply { setPadding(dp(5), dp(12), dp(5), dp(4)) }
         root.addView(note)
         fun information(value: String) {
             content.addView(text(value, 13f, color = muted).apply { setPadding(dp(8), dp(13), dp(8), dp(13)) })
         }
-        fun tableRow(name: String, unit: String, opening: Double, received: Double, closing: Double?) {
-            val result = closing?.let { opening + received - it }
+        fun tableRow(name: String, unit: String, opening: Double?, received: Double, closing: Double?) {
+            val result = if (opening != null && closing != null) opening + received - closing else null
             val r = row().apply { setPadding(dp(7), dp(11), dp(7), dp(11)) }
             val names = col().apply {
                 addView(text(name, 12f, true))
@@ -135,8 +141,8 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                     gravity = Gravity.CENTER
                 }, LinearLayout.LayoutParams(0, -2, weight))
             }
-            figure(number(opening), 1f)
-            figure(number(received), 0.8f)
+            figure(opening?.let(::number) ?: "—", 1f)
+            figure(number(received), 1f)
             figure(closing?.let(::number) ?: "—", 1f)
             figure(result?.let(::number) ?: "—", 1f, result != null && result >= 0)
             content.addView(r)
@@ -148,60 +154,53 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             monthText.text = period.format(format) + "  ▾"
             content.removeAllViews()
             val closed = stock.all().firstOrNull { it.month == key }
-            val opening = closed?.opening ?: stock.opening(key).orEmpty()
+            val savedOpening = closed?.opening ?: stock.opening(key)
+            val opening = savedOpening.orEmpty()
             val purchased = closed?.purchased ?: stock.purchased(key).first
             val closing = closed?.closing.orEmpty()
             status.text = if (closed != null) "APPROVED · ${closed.approvedBy}"
-                else if (stock.opening(key) != null) "OPENING SAVED · MONTH NOT CLOSED"
-                else "NO OPENING STOCK SAVED"
+                else if (savedOpening != null) "Opening stock ready · Month open"
+                else "Opening stock not available"
             status.setTextColor(if (closed != null) green else muted)
             // FINANCE_STOCK_LEDGER_DIRECT_V18: setup once, otherwise chronological carry-forward.
             firstMonthArea.removeAllViews()
             val initialMonths = stock.savedInitialMonths()
             if (initialMonths.isEmpty() && stock.all().isEmpty()) {
-                firstMonthArea.addView(text("FIRST-TIME STOCK SETUP", 12f, true, green).apply {
-                    setPadding(dp(8), dp(12), dp(8), dp(3))
+                val firstReceipt = stock.firstReceiptMonth()
+                if (firstReceipt != null && firstReceipt < period) {
+                    firstMonthArea.addView(FinanceUi.action(activity, "Start with ${firstReceipt.format(format)} ›") {
+                        period = firstReceipt; refresh()
+                    })
+                }
+                firstMonthArea.addView(text("First month? Enter actual stock on the first day of ${period.format(format)}.", 12f, color = muted))
+                firstMonthArea.addView(FinanceUi.action(activity, "Set opening stock", true) {
+                    dialog.dismiss(); HotelMonthlyStockScreen(activity).editOpening(key)
                 })
-                val check = CheckBox(activity).apply {
-                    text = "This is our first stock month (${period.format(format)})"
-                    textSize = 13f
+            } else if (closed == null && savedOpening == null) {
+                val required = stock.all().lastOrNull()?.let { YearMonth.parse(it.month).plusMonths(1) }
+                    ?: initialMonths.firstOrNull()?.let(YearMonth::parse)
+                if (required != null && required < period) {
+                    firstMonthArea.addView(FinanceUi.action(activity, "Close ${required.format(format)} first ›") {
+                        period = required; refresh()
+                    })
+                } else {
+                    firstMonthArea.addView(text("Set opening stock for the first stock month.", 12f, true, FinanceUi.amber))
                 }
-                firstMonthArea.addView(check)
-                val enter = text("Enter first opening stock  ›", 15f, true, green).apply {
-                    setPadding(dp(12), dp(8), dp(12), dp(14))
-                    isEnabled = false
-                    alpha = .40f
-                    setOnClickListener {
-                        if (check.isChecked) {
-                            dialog.dismiss()
-                            HotelMonthlyStockScreen(activity).editOpening(key)
-                        }
-                    }
-                }
-                check.setOnCheckedChangeListener { _, checked ->
-                    enter.isEnabled = checked
-                    enter.alpha = if (checked) 1f else .40f
-                }
-                firstMonthArea.addView(enter)
-            } else {
-                val first = initialMonths.firstOrNull()?.let(YearMonth::parse)
-                if (first != null && period > first && stock.opening(key) == null && closed == null) {
-                    val previousPeriod = period.minusMonths(1)
-                    firstMonthArea.addView(text("Close ${previousPeriod.format(format)} to carry opening stock into this month.",
-                        12f, true, Color.rgb(166, 77, 33)).apply { setPadding(dp(7), dp(9), dp(7), dp(12)) })
-                }
-                if (closed == null && stock.opening(key) != null) {
-                    val due = period < YearMonth.now() ||
-                        (period == YearMonth.now() && LocalDate.now().dayOfMonth == period.lengthOfMonth())
-                    if (due) {
-                        val message = if (period < YearMonth.now()) "CLOSING OVERDUE · Complete the physical stock count"
-                            else "CLOSING DUE TODAY · Count remaining stock at the end of the day"
-                        firstMonthArea.addView(text(message, 12f, true, Color.rgb(168, 65, 45)).apply {
-                            setPadding(dp(7), dp(8), dp(7), dp(12))
-                            setOnClickListener { dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(key) }
-                        })
-                    }
-                }
+            } else if (closed == null && savedOpening != null) {
+                val due = period < YearMonth.now() ||
+                    (period == YearMonth.now() && LocalDate.now().dayOfMonth == period.lengthOfMonth())
+                if (due) {
+                    val pending = stock.pendingCount(key)
+                    if (pending > 0) firstMonthArea.addView(text("$pending expense(s) need stock quantities. Complete Stock Pending in Expenses before closing.", 12f, true, FinanceUi.amber))
+                    firstMonthArea.addView(FinanceUi.action(activity, "Count & close ${period.format(format)}", true) {
+                        if (pending > 0) toast("Complete Stock Pending in Expenses first.")
+                        else { dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(key) }
+                    })
+                } else firstMonthArea.addView(text("Closing opens on ${period.atEndOfMonth().format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))}.", 12f, color = muted))
+            } else if (closed != null) {
+                firstMonthArea.addView(FinanceUi.action(activity, "View approved count ›") {
+                    dialog.dismiss(); HotelMonthlyStockScreen(activity).editClosing(key)
+                })
             }
             val changes = stock.corrections(key)
             if (changes.isNotEmpty()) information("CORRECTION HISTORY · ${changes.size} change(s)\n" + changes.joinToString("\n"))
@@ -213,24 +212,29 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             val ends = policy.merge(closing).associateBy(policy::key)
             val ids = (begins.keys + receipts.keys + ends.keys).distinct()
             val catalog = HotelPurchaseCustomItemStore(activity).catalogItems(includeArchived = true).associateBy { it.id }
-            val categories = HotelPurchaseCategoryStore(activity).allIncludingArchived().associate { it.first.id to it.first.name }
             val query = search.text.toString().trim()
+            val selectedDepartment = departmentPicker.selectedItem?.toString() ?: HotelStockDepartmentPolicy.ALL
             val groups = ids.map { id ->
                 val snap = begins[id] ?: receipts[id] ?: ends.getValue(id)
-                val category = catalog[snap.itemId]?.categoryId?.let { categories[it] } ?: "Other / historical items"
+                val category = HotelStockDepartmentPolicy.department(catalog[snap.itemId]?.categoryId)
                 Triple(id, category, snap)
-            }.filter { query.isBlank() || it.third.name.contains(query, true) }
-                .groupBy { it.second }
+            }.filter {
+                (selectedDepartment == HotelStockDepartmentPolicy.ALL || it.second == selectedDepartment) &&
+                    (query.isBlank() || it.third.name.contains(query, true) ||
+                        catalog[it.third.itemId]?.synonyms?.any { alias -> alias.contains(query, true) } == true)
+            }.groupBy { it.second }
             if (groups.isEmpty()) {
                 information(if (ids.isEmpty()) "No saved opening or received stock for this month."
                     else "No matching items.")
             }
-            groups.toSortedMap().forEach { (category, entries) ->
-                content.addView(text("$category · ${entries.size} items", 13f, true).apply {
-                    setPadding(dp(9), dp(17), dp(8), dp(9))
-                })
+            HotelStockDepartmentPolicy.sorted(groups.keys).forEach { category ->
+                val entries = groups.getValue(category)
+                content.addView(text("$category · ${entries.size} stock lines", 14f, true, green).apply {
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    background = FinanceUi.shape(activity, FinanceUi.mint, FinanceUi.mint)
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
                 entries.sortedBy { it.third.name.lowercase(Locale.ROOT) }.forEach { (id, _, item) ->
-                    tableRow(item.name, item.unit, begins[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
+                    tableRow(item.name, item.unit, if (savedOpening == null) null else begins[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
                         receipts[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0,
                         ends[id]?.let { policy.quantityIn(it, item.unit) })
                 }
@@ -284,7 +288,13 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
                 show()
             }
         }
-        val refreshTask = Runnable { refresh() }
+        departmentPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                refresh(); scroll.scrollTo(0, 0)
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        val refreshTask = Runnable { refresh(); scroll.scrollTo(0, 0) }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -294,8 +304,6 @@ class HotelMonthlyStockLedgerScreen(private val activity: Activity) {
             override fun afterTextChanged(s: Editable?) {}
         })
         refresh()
-        dialog.setContentView(root)
-        dialog.show()
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        HotelStockWindow.show(dialog, root)
     }
 }

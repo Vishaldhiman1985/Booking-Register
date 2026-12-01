@@ -51,4 +51,25 @@ class HotelMonthlyStockPolicyTest {
         assertEquals(1.0, result.single { it.unit == "piece" }.quantity, 0.000001)
         assertEquals(3.0, result.single { it.unit == "kg" }.quantity, 0.000001)
     }
+
+    @Test fun closeCannotSilentlyZeroMissingStock() {
+        try {
+            HotelMonthlyStockPolicy.completeClosing(emptyList(), listOf(q("rice", 10.0)), emptyList())
+            fail("missing physical count must fail")
+        } catch (_: IllegalArgumentException) { }
+    }
+    @Test fun explicitZeroIsAcceptedAndEmptyCarryForwardNeedsNoCount() {
+        val opening = listOf(q("old", 0.0), q("rice", 2.0))
+        val received = listOf(q("dal", 1.0))
+        assertEquals(setOf("rice", "dal"), HotelMonthlyStockPolicy.requiredCounts(opening, received).map { it.itemId }.toSet())
+        val close = HotelMonthlyStockPolicy.completeClosing(opening, received, listOf(q("rice", 0.0), q("dal", 1.0)))
+        assertEquals(0.0, close.single { it.itemId == "rice" }.quantity, 0.0)
+    }
+    @Test fun departmentGroupingUsesStableCatalogKeysAndKeepsSharedItemsTogether() {
+        assertEquals("Kitchen", HotelStockDepartmentPolicy.department("grocery"))
+        assertEquals("Housekeeping", HotelStockDepartmentPolicy.department("linen"))
+        assertEquals(HotelStockDepartmentPolicy.SHARED, HotelStockDepartmentPolicy.department("fuel"))
+        assertEquals(HotelStockDepartmentPolicy.SHARED, HotelStockDepartmentPolicy.department("cleaning"))
+        assertEquals(HotelStockDepartmentPolicy.REVIEW, HotelStockDepartmentPolicy.department(null))
+    }
 }

@@ -50,7 +50,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
             setBackgroundColor(surface)
             setPadding(dp(16), dp(12), dp(16), dp(18))
         }
-        val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
+        val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar)
         val heading = linear(false).apply { gravity = Gravity.CENTER_VERTICAL }
         heading.addView(label("‹", 30f, true).apply {
             gravity = Gravity.CENTER
@@ -58,7 +58,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
             setOnClickListener { dialog.dismiss() }
         }, LinearLayout.LayoutParams(dp(42), dp(52)))
         val title = linear().apply {
-            addView(label("Kitchen Inventory", 23f, true))
+            addView(label("Monthly Stock", 23f, true))
             addView(label("Monthly stock management", 12f, false, muted))
         }
         heading.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
@@ -134,7 +134,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
                 start(month, true)
             })
             body.addView(action("Month-end count", if (closed == null)
-                "Record remaining quantities · blanks become zero" else "View approved closing or correct with reason") {
+                "Record remaining quantities · enter 0 when none remain" else "View approved closing or correct with reason") {
                 dialog.dismiss()
                 start(month, false)
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
@@ -151,9 +151,7 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
             }, selected.year, selected.monthValue - 1, 1).show()
         }
         render()
-        dialog.setContentView(root)
-        dialog.show()
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        HotelStockWindow.show(dialog, root)
     }
 
     // FINANCE_STOCK_LEDGER_DIRECT_V18: entry points for the Stock Ledger menu.
@@ -172,7 +170,8 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
             } else {
                 require(period < YearMonth.now() || (period == YearMonth.now() && LocalDate.now().dayOfMonth == period.lengthOfMonth())) { "Close stock on the final calendar day, or afterward if overdue." }
                 if (store.all().any { it.month == month }) { showSummary(month); return }
-                require(store.opening(month) != null) { "First set opening stock for your initial month." }
+                require(store.opening(month) != null) { "First set opening stock or close the previous month." }
+                require(store.pendingCount(month) == 0) { "Complete Stock Pending in Expenses before closing this month." }
             }
             showEditor(month, initial)
         } catch (e: Exception) { toast(e.message ?: "Unable to open stock") }
@@ -196,11 +195,11 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         month: String, title: String, lines: List<HotelStockQuantity>, subheading: String,
         canEdit: Boolean, opening: Boolean
     ) {
-        val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
+        val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar)
         val root = linear().apply { setPadding(dp(16), dp(12), dp(16), dp(24)); setBackgroundColor(Color.WHITE) }
         val top = linear(false).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(label("‹", 30f, true).apply {
-            gravity = Gravity.CENTER; setOnClickListener { dialog.dismiss() }
+            gravity = Gravity.CENTER; setOnClickListener { dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }
         }, LinearLayout.LayoutParams(dp(40), dp(48)))
         val titles = linear().apply {
             addView(label(title, 21f, true))
@@ -213,13 +212,12 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val catalog = HotelPurchaseCustomItemStore(activity).catalogItems(true).associateBy { it.id }
-        val categoryNames = HotelPurchaseCategoryStore(activity).allIncludingArchived()
-            .associate { it.first.id to it.first.name }
         val groups = lines.groupBy { item ->
-            catalog[item.itemId]?.categoryId?.let { categoryNames[it] } ?: "Historical / other items"
+            HotelStockDepartmentPolicy.department(catalog[item.itemId]?.categoryId)
         }
         if (lines.isEmpty()) content.addView(label("No saved quantities", 14f, false, muted))
-        groups.toSortedMap().forEach { (category, items) ->
+        HotelStockDepartmentPolicy.sorted(groups.keys).forEach { category ->
+            val items = groups.getValue(category)
             content.addView(label("$category · ${items.size}", 14f, true).apply {
                 setPadding(dp(5), dp(20), dp(5), dp(10))
             })
@@ -255,328 +253,231 @@ class HotelMonthlyStockScreen(private val activity: Activity) {
         }
         foot.addView(edit, LinearLayout.LayoutParams(0, dp(52), 1.3f).apply { leftMargin = dp(8) })
         root.addView(foot)
-        dialog.setContentView(root)
-        dialog.show()
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        HotelStockWindow.show(dialog, root)
     }
 
     private fun showEditor(month: String, initial: Boolean, correction: Boolean = false) {
-        val opening = if (initial) emptyList() else store.opening(month).orEmpty()
-        val purchased = if (initial) emptyList() else store.purchased(month).first
-        val stockPolicy = HotelMonthlyStockPolicy
-        val required = stockPolicy.merge(opening + purchased).associateBy(stockPolicy::key)
+        val approved = if (correction && !initial) store.all().firstOrNull { it.month == month } else null
+        val opening = if (initial) emptyList() else approved?.opening ?: store.opening(month).orEmpty()
+        val receiptSnapshot = if (initial) emptyList<HotelStockQuantity>() to emptyList<String>() else store.purchased(month)
+        val purchased = approved?.purchased ?: receiptSnapshot.first
+        val policy = HotelMonthlyStockPolicy
+        val required = policy.requiredCounts(opening, purchased).associateBy(policy::key)
+        val starts = policy.merge(opening).associateBy(policy::key)
+        val receipts = policy.merge(purchased).associateBy(policy::key)
         val counts = mutableMapOf<Pair<String, String>, String>()
         val saved = if (!correction) emptyList() else if (initial) store.initialOpening(month).orEmpty()
-            else store.all().firstOrNull { it.month == month }?.closing.orEmpty()
-
-        // Same live, customizable catalog used by Create Purchase Order.
+            else approved?.closing.orEmpty()
         val catalogStore = HotelPurchaseCustomItemStore(activity)
-        val activeCatalog = catalogStore.catalogItems()
-        val activeIds = activeCatalog.map { it.id }.toSet()
-        val requiredIds = required.values.map { it.itemId }.toSet()
-        val savedIds = saved.map { it.itemId }.toSet()
-        val archivedRequired = catalogStore.catalogItems(true).filter { it.id in (requiredIds + savedIds) && it.id !in activeIds }
-        val purchaseItems = activeCatalog + archivedRequired
-        val byId = purchaseItems.associateBy { it.id }
+        val catalog = catalogStore.catalogItems(true).associateBy { it.id }
         val allStock = linkedMapOf<Pair<String, String>, HotelStockQuantity>()
         required.forEach { (id, item) -> allStock[id] = item }
-        stockPolicy.merge(saved).forEach {
-            val id = stockPolicy.key(it)
-            val row = allStock.getOrPut(id) { it }
-            counts[id] = qty(stockPolicy.quantityIn(it, row.unit))
+        policy.merge(saved).forEach { item ->
+            val id = policy.key(item)
+            // Historical positive stock and saved opening items remain visible even if archived.
+            if (initial || id in required || item.quantity > 0.0) {
+                val row = allStock.getOrPut(id) { item }
+                counts[id] = java.math.BigDecimal.valueOf(policy.quantityIn(item, row.unit)).stripTrailingZeros().toPlainString()
+            }
         }
-        purchaseItems.forEach {
-            val row = HotelStockQuantity(it.id, it.name, it.unit, 0.0)
-            allStock.putIfAbsent(stockPolicy.key(row), row)
+        if (initial) catalogStore.catalogItems().forEach { item ->
+            val line = HotelStockQuantity(item.id, item.name, item.unit, 0.0)
+            allStock.putIfAbsent(policy.key(line), line)
         }
 
-        val categoryList = HotelPurchaseCategoryStore(activity).allIncludingArchived().map { it.first }
-        val categoryIds = purchaseItems.map { it.categoryId }.toSet()
-        val selectableCategories = categoryList.filter { it.id in categoryIds }
-        var selectedCategoryId = selectableCategories.firstOrNull()?.id
-        var searchQuery = ""
-        var pageSize = 24
-        // Show the actual stock ledger items first; the full shared Purchase catalog is optional.
-        var showAllCatalog = initial
+        fun department(item: HotelStockQuantity) = HotelStockDepartmentPolicy.department(catalog[item.itemId]?.categoryId)
+        val departments = listOf(HotelStockDepartmentPolicy.ALL) +
+            HotelStockDepartmentPolicy.sorted(allStock.values.map(::department).toSet())
+        val dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar)
         val root = linear().apply {
-            setPadding(dp(12), dp(14), dp(12), dp(34))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             setBackgroundColor(Color.WHITE)
+            isFocusableInTouchMode = true
         }
-        lateinit var dialog: android.app.Dialog
-
-        // Same catalog navigation layout as Create Order: search above, 32%/68% dual rails.
         val header = linear(false).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(label("‹", 30f, true).apply {
-            gravity = Gravity.CENTER
-            setOnClickListener { dialog.dismiss() }
-            contentDescription = "Close stock entry"
-        }, LinearLayout.LayoutParams(dp(44), dp(52)))
+            gravity = Gravity.CENTER; contentDescription = "Back to stock ledger"
+            setOnClickListener { dialog.onBackPressed() }
+        }, LinearLayout.LayoutParams(dp(44), dp(50)))
         val heading = linear().apply {
-            addView(label(if (correction) "Correct Stock" else if (initial) "Opening Stock" else "Month-End Count", 19f, true))
-            addView(label(month + " · " + (if (correction) "Correction with audit" else "Physical stock"), 11f, false, muted))
+            addView(label(if (correction) "Correct Stock" else if (initial) "Opening Stock" else "Close Monthly Stock", 19f, true))
+            addView(label(YearMonth.parse(month).format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)), 13f, false, muted))
         }
-        header.addView(heading, LinearLayout.LayoutParams(0, dp(52), 1f))
+        header.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(header)
+        root.addView(label(if (initial) "Enter the physical stock at the start of this month. Enter only what you have."
+            else "Count what remains at month end. Only stock carried forward or received this month is listed. Tap 0 if nothing remains.",
+            13f, false, muted).apply { padding(this, 4, 8) })
+        val departmentPicker = Spinner(activity).apply {
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, departments)
+            contentDescription = "Choose department"
+        }
+        root.addView(departmentPicker, LinearLayout.LayoutParams(-1, dp(48)))
         val search = EditText(activity).apply {
-            hint = "Search items"
-            textSize = 14f
-            setSingleLine(true)
-            inputType = InputType.TYPE_CLASS_TEXT
-            setPadding(dp(14), 0, dp(14), 0)
-            setBackgroundColor(Color.rgb(247, 247, 251))
+            hint = "Search items"; textSize = 14f; setSingleLine(true)
+            setPadding(dp(12), 0, dp(12), 0)
+            background = FinanceUi.shape(activity, FinanceUi.surface)
         }
         root.addView(search, LinearLayout.LayoutParams(-1, dp(48)))
-        val filter = CheckBox(activity).apply {
-            text = "Show entire Purchase catalog"
-            textSize = 13f
-            setTextColor(muted)
-            isChecked = showAllCatalog
-        }
-        root.addView(filter, LinearLayout.LayoutParams(-1, dp(48)))
-        root.addView(label("Linen: count all usable pieces, including rooms and laundry. LPG: count remaining gas in same-size cylinder equivalents, not empty cylinders.", 11f, false, muted))
-
-        val rails = linear(false)
-        val left = linear()
-        val right = linear()
-        val categoriesScroll = ScrollView(activity).apply {
-            isVerticalScrollBarEnabled = false
-            addView(left)
-        }
-        val itemsScroll = ScrollView(activity).apply {
-            isVerticalScrollBarEnabled = false
-            addView(right)
-        }
-        rails.addView(categoriesScroll, LinearLayout.LayoutParams(0, -1, 0.35f))
-        rails.addView(itemsScroll, LinearLayout.LayoutParams(0, -1, 0.65f))
-        root.addView(rails, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val footer = linear().apply {
-            setBackgroundColor(Color.WHITE)
-            setPadding(dp(2), dp(10), dp(2), dp(30))
-        }
-        val progress = label("", 12f, true, emerald)
-        footer.addView(progress)
-        val bottom = linear(false).apply { gravity = Gravity.CENTER_VERTICAL }
-        val showMore = Button(activity).apply { text = "More Items"; isAllCaps = false; visibility = View.GONE; minHeight = dp(52) }
-        bottom.addView(showMore, LinearLayout.LayoutParams(0, dp(52), 0.85f))
+        val scroll = ScrollView(activity).apply { isFillViewport = true }
+        val rows = linear()
+        scroll.addView(rows)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val more = Button(activity).apply { text = "Show more items"; isAllCaps = false }
+        root.addView(more, LinearLayout.LayoutParams(-1, dp(48)))
+        val progress = label("", 13f, true, emerald).apply { padding(this, 4, 6) }
+        root.addView(progress)
         val review = Button(activity).apply {
-            text = if (correction) "Review Correction  →" else if (initial) "Save Opening  →" else "Review & Close  →"
+            text = if (correction) "Review Correction" else if (initial) "Save Opening Stock" else "Review & Close Month"
             isAllCaps = false
             setTextColor(Color.WHITE)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(0, 115, 46))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(emerald)
         }
-        bottom.addView(review, LinearLayout.LayoutParams(0, dp(52), 1.6f))
-        footer.addView(bottom)
-        root.addView(footer)
-
-        val visibleFields = mutableMapOf<Pair<String, String>, EditText>()
-        fun saveVisible() {
-            visibleFields.forEach { (id, field) -> counts[id] = field.text.toString() }
-            visibleFields.clear()
-        }
+        root.addView(review, LinearLayout.LayoutParams(-1, dp(52)))
+        var pageSize = 30
+        var changed = false
+        fun valid(raw: String?): Boolean = raw?.toDoubleOrNull()?.let { it.isFinite() && it >= 0 } == true
         fun updateProgress() {
-            val done = required.keys.count { counts[it]?.isNotBlank() == true }
-            progress.text = if (initial) "${counts.count { it.value.isNotBlank() }} items entered" else
-                "$done of ${required.size} stocked items counted · remaining will be zero"
-        }
-        fun itemButton(title: String, selected: Boolean, action: () -> Unit): Button = Button(activity).apply {
-            text = title
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(if (selected) Color.rgb(0, 115, 46) else dark)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (selected) Color.rgb(227, 247, 238) else Color.rgb(247, 247, 251))
-            setPadding(dp(3), 0, dp(3), 0)
-            maxLines = 4
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            minHeight = dp(64)
-            setOnClickListener { action() }
+            val done = required.keys.count { id ->
+                valid(counts[id]) && counts[id]!!.toDouble() <= required.getValue(id).quantity + 0.000001
+            }
+            progress.text = if (initial) "${counts.values.count { valid(it) }} quantities entered"
+                else "$done of ${required.size} stock lines counted · ${required.size - done} remaining"
         }
         fun rebuild() {
-            saveVisible()
-            left.removeAllViews()
-            right.removeAllViews()
-            val navigable = if (showAllCatalog) selectableCategories
-                else selectableCategories.filter { cat -> required.values.any { byId[it.itemId]?.categoryId == cat.id } }
-            if (selectedCategoryId !in navigable.map { it.id }) selectedCategoryId = navigable.firstOrNull()?.id
-            navigable.forEach { category ->
-                val selected = category.id == selectedCategoryId
-                left.addView(itemButton(category.name, selected) {
-                    if (selectedCategoryId != category.id) {
-                        selectedCategoryId = category.id
-                        pageSize = 24
-                        rebuild()
-                    }
-                }, LinearLayout.LayoutParams(-1, dp(68)))
-                left.addView(View(activity), LinearLayout.LayoutParams(-1, dp(3)))
-            }
-            val q = searchQuery.trim()
-            val visibleCatalog = if (showAllCatalog) purchaseItems else purchaseItems.filter { it.id in requiredIds }
-            // Preserve Create Order's category-left and item-right navigation.
-            val matching = visibleCatalog.filter { item ->
-                (q.isNotBlank() && (item.name.contains(q, true) || item.synonyms.any { it.contains(q, true) })) ||
-                    (q.isBlank() && item.categoryId == selectedCategoryId)
-            }
-            // Retain previously counted/received legacy item IDs, even if removed from catalog.
-            val legacy = allStock.values.filter { it.itemId !in byId &&
-                (q.isNotBlank() && it.name.contains(q, true)) }
-            val matchingIds = matching.map { it.id }.toSet()
-            val matchingRows = allStock.values.filter {
-                it.itemId in matchingIds && (showAllCatalog || stockPolicy.key(it) in required)
-            }
-            val visible = (matchingRows + legacy).take(pageSize)
-            showMore.visibility = if (matchingRows.size + legacy.size > pageSize) View.VISIBLE else View.GONE
-            if (visible.isEmpty()) {
-                right.addView(label("No matching items", 13f, false, muted))
-            }
-            for (item in visible) {
-                val stockKey = stockPolicy.key(item)
-                // Two-line rows: names no longer collide with the quantity selector on small phones.
-                val row = linear().apply { setPadding(dp(7), dp(10), dp(6), dp(10)) }
-                val itemTitle = linear(false).apply { gravity = Gravity.CENTER_VERTICAL }
-                itemTitle.addView(label(item.name, 14f, true), LinearLayout.LayoutParams(0, -2, 1f))
-                itemTitle.addView(label(item.unit, 11f, false, muted))
-                row.addView(itemTitle, LinearLayout.LayoutParams(-1, dp(30)))
+            rows.removeAllViews()
+            val query = search.text.toString().trim()
+            val selected = departmentPicker.selectedItem?.toString() ?: HotelStockDepartmentPolicy.ALL
+            val items = allStock.values.filter { item ->
+                (selected == HotelStockDepartmentPolicy.ALL || department(item) == selected) &&
+                    (query.isEmpty() || item.name.contains(query, true) ||
+                        catalog[item.itemId]?.synonyms?.any { it.contains(query, true) } == true)
+            }.sortedWith(compareBy<HotelStockQuantity> { HotelStockDepartmentPolicy.order.indexOf(department(it)) }
+                .thenBy { it.name.lowercase(Locale.ROOT) }.thenBy { it.unit })
+            more.visibility = if (items.size > pageSize) View.VISIBLE else View.GONE
+            if (items.isEmpty()) rows.addView(label(if (allStock.isEmpty()) "No stock to count for this month." else "No matching items.", 14f, false, muted))
+            var lastDepartment = ""
+            items.take(pageSize).forEach { item ->
+                val id = policy.key(item)
+                val dept = department(item)
+                if (lastDepartment != dept) {
+                    lastDepartment = dept
+                    rows.addView(label(dept, 14f, true, emerald).apply {
+                        padding(this, 10, 10)
+                        background = FinanceUi.shape(activity, FinanceUi.mint, FinanceUi.mint)
+                    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+                }
+                val card = FinanceUi.card(activity)
+                card.addView(label(item.name + " · " + item.unit, 15f, true))
+                if (!initial) {
+                    val start = starts[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0
+                    val received = receipts[id]?.let { policy.quantityIn(it, item.unit) } ?: 0.0
+                    card.addView(label("Opening ${qty(start)}  +  Received ${qty(received)}  =  ${qty(start + received)} available", 12f, false, muted))
+                }
                 val controls = linear(false).apply { gravity = Gravity.CENTER_VERTICAL }
+                controls.addView(label(if (initial) "On hand" else "Remaining", 13f), LinearLayout.LayoutParams(0, -2, 1f))
                 val field = EditText(activity).apply {
                     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-                    gravity = Gravity.CENTER
-                    textSize = 17f
-                    setSingleLine(true)
-                    setSelectAllOnFocus(true)
-                    minHeight = dp(48)
-                    hint = "0"
-                    setText(counts[stockKey].orEmpty())
-                    setOnClickListener { selectAll() }
+                    setSingleLine(true); textSize = 17f; gravity = Gravity.CENTER
+                    hint = "Count"; setSelectAllOnFocus(true)
+                    contentDescription = "Count ${item.name} in ${item.unit}"
+                    setText(counts[id].orEmpty())
                 }
-                visibleFields[stockKey] = field
+                controls.addView(field, LinearLayout.LayoutParams(0, dp(48), 1f))
+                controls.addView(FinanceUi.action(activity, "0") { field.setText("0") },
+                    LinearLayout.LayoutParams(dp(52), dp(48)).apply { leftMargin = dp(8) })
+                card.addView(controls)
+                rows.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
                 field.addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        counts[stockKey] = s?.toString().orEmpty()
+                        counts[id] = s?.toString().orEmpty()
+                        changed = true
+                        field.error = if (!initial && valid(counts[id]) && id in required &&
+                            counts[id]!!.toDouble() > required.getValue(id).quantity + 0.000001) "More than available" else null
                         updateProgress()
                     }
                     override fun afterTextChanged(s: Editable?) {}
                 })
-                val minus = itemButton("−", false) {
-                    val n = field.text.toString().toDoubleOrNull() ?: 0.0
-                    field.setText(qty((n - stepFor(item.unit)).coerceAtLeast(0.0)))
-                }
-                val plus = itemButton("+", true) {
-                    val n = field.text.toString().toDoubleOrNull() ?: 0.0
-                    field.setText(qty(n + stepFor(item.unit)))
-                }
-                controls.addView(minus, LinearLayout.LayoutParams(dp(48), dp(48)))
-                controls.addView(field, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-                    leftMargin = dp(5); rightMargin = dp(5)
-                })
-                controls.addView(plus, LinearLayout.LayoutParams(dp(48), dp(48)))
-                row.addView(controls, LinearLayout.LayoutParams(-1, dp(52)))
-                right.addView(row)
-                right.addView(View(activity).apply { setBackgroundColor(border) }, LinearLayout.LayoutParams(-1, dp(1)))
             }
             updateProgress()
         }
-        showMore.setOnClickListener { pageSize += 24; rebuild() }
-        filter.setOnCheckedChangeListener { _, enabled ->
-            saveVisible()
-            showAllCatalog = enabled
-            pageSize = 24
-            rebuild()
-        }
-        val refreshSearch = Runnable {
-            pageSize = 24
-            rebuild()
+        more.setOnClickListener { pageSize += 30; rebuild() }
+        departmentPicker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                pageSize = 30; rebuild(); scroll.scrollTo(0, 0)
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                searchQuery = s?.toString().orEmpty()
-                search.removeCallbacks(refreshSearch)
-                search.postDelayed(refreshSearch, 200)
-            }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { pageSize = 30; rebuild(); scroll.scrollTo(0, 0) }
             override fun afterTextChanged(s: Editable?) {}
         })
-
-        dialog = android.app.Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar_Fullscreen).apply {
-            setContentView(root)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) {
+                if (changed) AlertDialog.Builder(activity).setTitle("Leave stock count?")
+                    .setMessage("Unsaved counts will be lost.").setNegativeButton("Keep counting", null)
+                    .setPositiveButton("Leave") { _, _ -> dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }.show()
+                else { dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }
+                true
+            } else false
+        }
+        header.getChildAt(0).setOnClickListener {
+            if (changed) AlertDialog.Builder(activity).setTitle("Leave stock count?")
+                .setMessage("Unsaved counts will be lost.").setNegativeButton("Keep counting", null)
+                .setPositiveButton("Leave") { _, _ -> dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }.show()
+            else { dialog.dismiss(); HotelMonthlyStockLedgerScreen(activity).show(month) }
         }
         review.setOnClickListener {
             try {
-                saveVisible()
-                // Explicit opening counts may be empty for a zero-stock start.
-                // Closing counts: every blank item is an intentional zero on approval.
+                val missing = required.values.filter { !valid(counts[policy.key(it)]) }
+                if (!initial && missing.isNotEmpty()) {
+                    val first = missing.first()
+                    search.setText("")
+                    departmentPicker.setSelection(departments.indexOf(department(first)).coerceAtLeast(0))
+                    throw IllegalArgumentException("Count ${first.name} (${first.unit})${if (missing.size > 1) " and ${missing.size - 1} more" else ""}. Enter 0 if empty.")
+                }
                 val entered = counts.filterValues { it.isNotBlank() }.map { (id, raw) ->
-                    val value = raw.toDoubleOrNull()
-                    require(value != null && value.isFinite() && value >= 0) { "Invalid quantity: ${allStock[id]?.name}" }
-                    allStock.getValue(id).copy(quantity = value)
+                    require(valid(raw)) { "Invalid quantity: ${allStock[id]?.name}" }
+                    allStock.getValue(id).copy(quantity = raw.toDouble())
                 }
-                val result = if (initial) entered else {
-                    val selected = entered.associateBy(stockPolicy::key)
-                    val complete = linkedMapOf<Pair<String, String>, HotelStockQuantity>()
-                    required.forEach { (id, requiredItem) ->
-                        complete[id] = selected[id] ?: requiredItem.copy(quantity = 0.0)
-                    }
-                    entered.forEach { complete[stockPolicy.key(it)] = it }
-                    complete.values.toList()
-                }
-                if (initial && !correction) {
-                    store.setInitialOpening(month, result)
-                    dialog.dismiss()
-                    toast("Initial month saved; subsequent months inherit approved closing stock."); HotelMonthlyStockLedgerScreen(activity).show(month)
-                } else {
-                    val details = linear().apply { padding(this, 16, 8) }
-                    val zeroCount = result.count { it.quantity == 0.0 }
-                    val unentered = if (initial) 0 else required.keys.count { counts[it].isNullOrBlank() }
-                    details.addView(label("${result.size} items · $zeroCount zero quantities ($unentered left blank).", 14f, true))
-                    details.addView(label("Blank quantities will be saved as 0. Review carefully before approving.", 12f, false, muted))
-                    val confirmZero = CheckBox(activity).apply {
-                        text = "I confirm the zero quantities and have reviewed this month."
-                        textSize = 13f
-                        isChecked = unentered == 0
-                    }
-                    if (!correction && !initial && unentered > 0) details.addView(confirmZero)
-                    val manager = EditText(activity).apply { hint = "Approving manager"; setSingleLine(true) }
-                    if (!initial) details.addView(manager)
-                    val reason = EditText(activity).apply {
-                        hint = "Mandatory correction reason"; setSingleLine(false); minLines = 2
-                    }
-                    if (correction) details.addView(reason)
-                    AlertDialog.Builder(activity)
-                        .setTitle(if (correction) "Confirm stock correction" else "Review & approve closing")
-                        .setView(details)
-                        .setNegativeButton("Back", null)
-                        .setPositiveButton(if (correction) "Save Correction" else "Approve", null)
-                        .create().apply {
-                            setOnShowListener {
-                                getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                                    try {
-                                        if (correction) {
-                                            require(reason.text.toString().trim().length >= 5) { "Enter a correction reason" }
-                                            if (initial) store.amendOpening(month, result, reason.text.toString())
-                                            else store.amendClosing(month, result, reason.text.toString(), manager.text.toString())
-                                        } else {
-                                            require(manager.text.toString().isNotBlank()) { "Enter manager name" }
-                                            require(unentered == 0 || confirmZero.isChecked) {
-                                                "Confirm that the blank items represent zero stock"
-                                            }
-                                            HotelMonthlyStockPolicy.balance(opening, purchased, result)
-                                            store.approve(month, result, manager.text.toString())
-                                        }
-                                        dismiss()
-                                        dialog.dismiss()
-                                        toast(if (correction) "Stock correction saved and audited" else "Monthly closing approved")
-                                        HotelMonthlyStockLedgerScreen(activity).show(month)
-                                    } catch (e: Exception) { toast(e.message ?: "Please review quantities") }
-                                }
+                val result = if (initial) entered else policy.completeClosing(opening, purchased, entered)
+                val details = linear().apply { padding(this, 16, 8) }
+                details.addView(label(if (initial) "${result.count { it.quantity > 0 }} items with opening stock."
+                    else "${required.size} stock lines counted · ${result.count { it.quantity == 0.0 }} empty.", 14f, true))
+                if (!initial) details.addView(label("Confirm all deliveries through the last day of the month have been recorded. Remaining stock carries into next month.", 13f, false, muted))
+                if (initial && result.none { it.quantity > 0 }) details.addView(label("You are confirming that opening stock was zero.", 13f, true, FinanceUi.amber))
+                val manager = EditText(activity).apply { hint = "Manager name"; setSingleLine(true) }
+                if (!initial) details.addView(manager)
+                val reason = EditText(activity).apply { hint = "Correction reason"; minLines = 2 }
+                if (correction) details.addView(reason)
+                AlertDialog.Builder(activity)
+                    .setTitle(if (correction) "Confirm stock correction" else if (initial) "Confirm opening stock" else "Approve month-end count")
+                    .setView(details).setNegativeButton("Back", null)
+                    .setPositiveButton(if (initial || correction) "Save" else "Approve & Close", null)
+                    .create().apply {
+                        setOnShowListener {
+                            getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                                try {
+                                    when {
+                                        correction && initial -> store.amendOpening(month, result, reason.text.toString())
+                                        correction -> store.amendClosing(month, result, reason.text.toString(), manager.text.toString())
+                                        initial -> store.setInitialOpening(month, result)
+                                        else -> store.approve(month, result, manager.text.toString(), receiptSnapshot.second)
+                                    }
+                                    dismiss(); dialog.dismiss()
+                                    toast(if (initial) "Opening stock saved" else if (correction) "Correction saved" else "Month closed successfully")
+                                    HotelMonthlyStockLedgerScreen(activity).show(month)
+                                } catch (error: Exception) { toast(error.message ?: "Unable to save stock") }
                             }
-                            show()
                         }
-                }
-            } catch (e: Exception) { toast(e.message ?: "Check quantities") }
+                        show()
+                    }
+            } catch (error: Exception) { toast(error.message ?: "Check quantities") }
         }
-        dialog.show()
-        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        HotelStockWindow.show(dialog, root)
+        root.requestFocus()
         rebuild()
     }
 }

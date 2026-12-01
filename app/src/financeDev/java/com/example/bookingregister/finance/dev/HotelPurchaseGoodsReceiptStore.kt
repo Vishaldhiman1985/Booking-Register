@@ -88,7 +88,7 @@ object HotelPurchaseGoodsReceiptPolicy {
 }
 
 /** Finance DEV-only, append-only local storage. No changes to existing PO preferences. */
-class HotelPurchaseGoodsReceiptStore(context: Context) {
+class HotelPurchaseGoodsReceiptStore(private val context: Context) {
     private val prefs = context.getSharedPreferences(
         "finance_dev_purchase_goods_receipts_v1",
         Context.MODE_PRIVATE
@@ -121,6 +121,9 @@ class HotelPurchaseGoodsReceiptStore(context: Context) {
         all().filter { it.orderId == orderId }
 
     fun add(order: HotelPurchaseOrder, receipt: HotelPurchaseGoodsReceipt) {
+        val date = java.time.Instant.ofEpochMilli(receipt.receivedAtMillis)
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        FinanceExpenseStockPolicy.requireOpenReceiptMonth(date.toString(), HotelMonthlyStockStore(context).all().map { it.month })
         val previous = all()
         require(previous.none { it.id == receipt.id }) { "Receipt is already recorded" }
         HotelPurchaseGoodsReceiptPolicy.validate(

@@ -73,6 +73,27 @@ object HotelMonthlyStockPolicy {
             example.copy(quantity = (available - counted).coerceAtLeast(0.0))
         }
     }
+    /** Only stock actually available this month needs a physical count. */
+    fun requiredCounts(opening: List<HotelStockQuantity>, received: List<HotelStockQuantity>): List<HotelStockQuantity> =
+        merge(opening + received).filter { it.quantity > 0.0 }
+
+    /** A missing positive-stock count is an error, never an implicit physical zero. */
+    fun completeClosing(opening: List<HotelStockQuantity>, received: List<HotelStockQuantity>,
+                        entered: List<HotelStockQuantity>): List<HotelStockQuantity> {
+        val enteredById = merge(entered).associateBy(::key)
+        val baseline = merge(opening + received).associateBy(::key)
+        val result = baseline.map { (id, item) ->
+            val chosen = enteredById[id]
+            require(chosen != null || item.quantity == 0.0) {
+                "Count remaining stock for ${item.name} (${item.unit}), including 0"
+            }
+            if (chosen != null) require(chosen.name == item.name) { "The name changed for ${item.name}; reconcile the catalog first" }
+            item.copy(quantity = chosen?.let { quantityIn(it, item.unit) } ?: 0.0)
+        } + enteredById.filterKeys { it !in baseline }.values
+        balance(opening, received, result)
+        return result
+    }
+
 }
 
 /** Uses a new, Finance DEV-only preferences file. Existing PO and receipt stores are untouched. */
@@ -133,10 +154,20 @@ class HotelMonthlyStockStore(context: Context) {
         // LINKED_PO has no new quantities: PO receipts were already included above.
         return HotelMonthlyStockPolicy.merge(poQuantities + directQuantities) to ids
     }
+    fun pendingCount(month: String): Int = directReceipts.pendingThroughMonth(month).size
+
+    /** Earliest physical receipt, not order or invoice date. */
+    fun firstReceiptMonth(): YearMonth? {
+        val po = receipts.all().map { YearMonth.from(Instant.ofEpochMilli(it.receivedAtMillis).atZone(ZoneId.systemDefault())) }
+        val direct = directReceipts.all().filter { it.state == FinanceExpenseStockPolicy.RECEIVED_DIRECT && it.receivedOn != null && it.lines.isNotEmpty() }
+            .mapNotNull { it.receivedOn?.let { date -> YearMonth.from(LocalDate.parse(date)) } }
+        return (po + direct).minOrNull()
+    }
+
     /** Initial stock is entered once before the first monthly close; later months inherit the preceding approved close. */
     fun opening(month: String): List<HotelStockQuantity>? {
         val previous = HotelMonthlyStockPolicy.validMonth(month).minusMonths(1).toString()
-        return all().find { it.month == previous }?.closing
+        return all().find { it.month == previous }?.closing?.filter { it.quantity > 0.0 }
             ?: initialOpening(month)
     }
 
@@ -163,7 +194,7 @@ class HotelMonthlyStockStore(context: Context) {
         check(prefs.edit().putString("initialOpenings", root.toString()).commit()) { "Opening stock was not saved" }
     }
 
-    fun approve(month: String, counts: List<HotelStockQuantity>, managerName: String): HotelStockMonth {
+    fun approve(month: String, counts: List<HotelStockQuantity>, managerName: String, expectedReceiptIds: List<String>? = null): HotelStockMonth {
         val period = HotelMonthlyStockPolicy.validMonth(month)
         require(period < YearMonth.now() || (period == YearMonth.now() && LocalDate.now().dayOfMonth == period.lengthOfMonth())) { "Closing is allowed on the last calendar day, or afterward when overdue" }
         require(managerName.isNotBlank()) { "Manager name is required" }
@@ -180,33 +211,14 @@ class HotelMonthlyStockStore(context: Context) {
             "Close the intervening month before proceeding"
         }
         val (received, ids) = purchased(month)
-        val mergedCounts = completeClosing(beginning, received, counts)
+        require(expectedReceiptIds == null || expectedReceiptIds == ids) { "Deliveries changed while counting. Reopen this count and review the latest items." }
+        val mergedCounts = HotelMonthlyStockPolicy.completeClosing(beginning, received, counts)
         HotelMonthlyStockPolicy.balance(beginning, received, mergedCounts)
         val result = HotelStockMonth(month, HotelMonthlyStockPolicy.merge(beginning), received, mergedCounts,
             System.currentTimeMillis(), managerName.trim(), ids)
         val next = JSONArray().apply { (history + result).forEach { put(encode(it)) } }
         check(prefs.edit().putString("months", next.toString()).commit()) { "Stock closing was not saved" }
         return result
-    }
-
-    /** Missing count entries mean physical zero at approval, not uncounted. */
-    private fun completeClosing(
-        opening: List<HotelStockQuantity>,
-        received: List<HotelStockQuantity>,
-        entered: List<HotelStockQuantity>
-    ): List<HotelStockQuantity> {
-        val enteredById = HotelMonthlyStockPolicy.merge(entered).associateBy(HotelMonthlyStockPolicy::key)
-        val baseline = HotelMonthlyStockPolicy.merge(opening + received).associateBy(HotelMonthlyStockPolicy::key)
-        val merged = linkedMapOf<Pair<String, String>, HotelStockQuantity>()
-        baseline.forEach { (id, item) ->
-            val chosen = enteredById[id]
-            if (chosen != null) require(chosen.name == item.name) {
-                "The name changed for ${item.name}; reconcile the catalog first"
-            }
-            merged[id] = item.copy(quantity = chosen?.let { HotelMonthlyStockPolicy.quantityIn(it, item.unit) } ?: 0.0)
-        }
-        enteredById.forEach { (id, item) -> merged.putIfAbsent(id, item) }
-        return merged.values.toList()
     }
 
     /** Supervised amendments retain an append-only audit of before/after quantities. */
@@ -248,7 +260,7 @@ class HotelMonthlyStockStore(context: Context) {
         val current = history.find { it.month == month } ?: throw IllegalStateException("Month has not been approved")
         require(history.none { it.month > month }) { "Later months are approved. Reconcile later months before changing this closing" }
         require(!receiptsChangedAfterClose(month)) { "Receipts changed after approval; reconcile purchases before correcting stock" }
-        val after = completeClosing(current.opening, current.purchased, entered)
+        val after = HotelMonthlyStockPolicy.completeClosing(current.opening, current.purchased, entered)
         HotelMonthlyStockPolicy.balance(current.opening, current.purchased, after)
         val audit = updatedAmendAudit(month, "CLOSING by ${managerName.trim()}", reason, current.closing, after)
         val updated = current.copy(closing = after, approvedAtMillis = System.currentTimeMillis(), approvedBy = managerName.trim())
