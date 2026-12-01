@@ -130,6 +130,64 @@ class UnifiedReportMetricsTest {
         assertEquals(375.0,one.foodPerNight!!,0.000001)
         assertNull(model.totals(range(may),"Q").expenses)
     }
+    @Test fun fullPmsPeriodsAndElapsedFinanceAreSeparate(){
+        val today=LocalDate.of(2026,12,1)
+        val dec=YearMonth.from(today)
+        val source=object:PmsReportSource {
+            override val propertyNames=mapOf("P" to "Pushpa")
+            override val firstDate=LocalDate.of(2026,10,1)
+            override fun period(start:LocalDate,endInclusive:LocalDate,propertyId:String?):PmsPeriodFacts {
+                val days=java.time.temporal.ChronoUnit.DAYS.between(start,endInclusive)+1
+                val amounts=listOf(
+                    Triple(LocalDate.of(2026,10,1),21229100L,60L),
+                    Triple(today,2020243L,4L),
+                    Triple(today.plusDays(1),2672657L,5L)
+                ).filter{it.first in start..endInclusive}
+                // A future-dated food bill must not enter either to-date result.
+                val food=if(today.plusDays(2) in start..endInclusive)900000L else 0L
+                return PmsPeriodFacts(amounts.sumOf{it.second},food,0,amounts.sumOf{it.third},days*4)
+            }
+        }
+        val ledger=RecordedLedger(listOf(
+            RecordedBill("bill",today,dec,100000,"PO","Kitchen",propertyId="P"),
+            RecordedBill("future",today.plusDays(2),dec,200000,"PO","Kitchen",propertyId="P")
+        ),today)
+        val model=UnifiedReportMetrics(ReportingScreen.Snapshot(emptyList(),emptyList(),emptyMap(),recorded=ledger,pms=source))
+        val year=model.selectedRange(today,Grain.YEAR)
+        val month=model.selectedRange(today,Grain.MONTH)
+        val week=model.selectedRange(today,Grain.WEEK)
+        assertEquals(DashboardRange(LocalDate.of(2026,4,1),LocalDate.of(2027,3,31)),year)
+        assertEquals(DashboardRange(today,dec.atEndOfMonth()),month)
+        assertEquals(DashboardRange(today.minusDays(1),today.plusDays(5)),week)
+        val fy=model.overview(year,"P")
+        assertEquals(25922000L,fy.revenue!!)
+        assertEquals(69L,fy.roomNights!!)
+        assertEquals(1460L,fy.booked!!.available!!)
+        assertEquals(23249343L,fy.elapsed.revenue!!)
+        assertEquals(64L,fy.elapsed.roomNights!!)
+        val m=model.overview(month,"P")
+        assertEquals(4692900L,m.revenue!!)
+        assertEquals(9L,m.roomNights!!)
+        assertEquals(124L,m.booked!!.available!!)
+        assertEquals(9.0/124*100,m.occupancy!!,1e-8)
+        assertEquals(2020243L,m.elapsed.revenue!!)
+        assertEquals(4L,m.elapsed.roomNights!!)
+        assertEquals(100000L,m.elapsed.expenses!!)
+        assertEquals(1920243L,m.elapsed.billBalance!!)
+        assertEquals(100000.0/2020243*100,m.elapsed.businessPer100!!,1e-8)
+        assertEquals(250.0,m.elapsed.businessPerNight!!,1e-8)
+        assertEquals(0L,m.booked!!.foodSales!!)
+        assertNull(m.elapsed.profit)
+        assertEquals(m.elapsed,model.totals(month,"P"))
+        val trend=model.trend(year,Grain.YEAR,"P")
+        assertEquals(12,trend.size)
+        assertEquals(fy.revenue,trend.mapNotNull{it.second.revenue}.checkedSum())
+        assertEquals(fy.elapsed.revenue,trend.mapNotNull{it.second.elapsed.revenue}.checkedSum())
+        assertTrue(trend.filter{it.first>today}.all{it.second.elapsed.revenue==null && it.second.elapsed.billBalance==null})
+        assertNull(model.monthly(today,"P").last().second.businessPer100)
+        val offline=UnifiedReportMetrics(ReportingScreen.Snapshot(emptyList(),emptyList(),emptyMap(),recorded=ledger))
+        assertEquals(today,offline.selectedRange(today,Grain.MONTH).end)
+    }
     @Test fun fiscalAndWeeklyNavigation(){
         val march=LocalDate.of(2025,3,31)
         val april=LocalDate.of(2025,4,1)

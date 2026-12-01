@@ -4,6 +4,9 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.DayOfWeek
 import java.time.temporal.TemporalAdjusters
+import java.time.Instant
+import java.time.ZoneId
+import com.example.bookingregister.revenue.domain.RevenuePeriod
 
 /** A single read-only projection. Missing operational inputs are never equivalent to zero. */
 internal data class DashboardTotals(
@@ -34,6 +37,8 @@ internal data class DashboardTotals(
 
 internal data class DashboardRange(val start:LocalDate,val end:LocalDate) {
     init { require(!end.isBefore(start)) }
+    fun through(asOf:LocalDate):DashboardRange? =
+        if(start>asOf)null else DashboardRange(start,minOf(end,asOf))
     fun previousOrNext(grain:Grain, offset:Long) = when(grain) {
         Grain.YEAR -> start.plusYears(offset)
         Grain.MONTH -> start.plusMonths(offset)
@@ -58,6 +63,35 @@ internal fun dashboardRange(anchor:LocalDate,grain:Grain,asOf:LocalDate):Dashboa
     return DashboardRange(start,minOf(end,asOf))
 }
 
+/** The main PMS selects complete calendar periods, including already-entered future bookings.
+ * Use its existing range functions rather than introducing a second accounting calendar.
+ */
+internal fun bookingRegisterRange(anchor:LocalDate,grain:Grain,asOf:LocalDate):DashboardRange {
+    val day=minOf(anchor,asOf)
+    val zone=ZoneId.systemDefault()
+    val millis=day.atStartOfDay(zone).toInstant().toEpochMilli()
+    val range=when(grain){
+        Grain.YEAR->RevenuePeriod.financialYearFor(millis)
+        Grain.MONTH->RevenuePeriod.month(day.year,day.monthValue-1)
+        Grain.WEEK->RevenuePeriod.weekContaining(millis)
+        Grain.LIFETIME->return dashboardRange(anchor,grain,asOf)
+    }
+    fun date(value:Long)=Instant.ofEpochMilli(value).atZone(zone).toLocalDate()
+    return DashboardRange(date(range.startMillis),date(range.endMillis).minusDays(1))
+}
+
+/** Booking facts and elapsed financial results have intentionally separate date bases.
+ * Never use full-period booked room revenue or nights to calculate cost ratios.
+ */
+internal data class DashboardOverview(val booked:PmsPeriodFacts?,val elapsed:DashboardTotals){
+    val revenue get()=if(booked==null)elapsed.revenue else booked.totalRevenue
+    val revenueSplit get()=booked?.revenueSplit ?: elapsed.revenueSplit
+    val roomNights get()=if(booked==null)elapsed.roomNights else booked.occupied
+    val occupancy get()=if(booked==null)elapsed.occupancy else
+        booked.available?.takeIf{it>0}?.let{available->booked.occupied?.let{it.toDouble()/available*100.0}}
+    val settlement get()=booked?.settlement ?: elapsed.settlement
+}
+
 internal class UnifiedReportMetrics(private val snapshot:ReportingScreen.Snapshot) {
     private val verified=snapshot.sourceVerified || snapshot.sample
     private val engine=ReportEngine(snapshot.days,snapshot.expenses)
@@ -67,7 +101,31 @@ internal class UnifiedReportMetrics(private val snapshot:ReportingScreen.Snapsho
         else listOfNotNull(snapshot.pms?.firstDate,snapshot.recorded?.firstMonth?.atDay(1)).minOrNull()?:asOf
     val properties:Map<String,String> = if(verified) snapshot.propertyNames else snapshot.pms?.propertyNames ?: snapshot.recorded?.propertyNames.orEmpty()
 
+    private val connected=snapshot.pms!=null && !verified
+    fun selectedRange(anchor:LocalDate,grain:Grain)=
+        if(connected)bookingRegisterRange(anchor,grain,asOf) else dashboardRange(anchor,grain,asOf)
+
+    fun overview(range:DashboardRange,property:String?,byBillDate:Boolean=false):DashboardOverview {
+        val elapsedRange=range.through(asOf)
+        val elapsed=elapsedRange?.let{totals(it,property,byBillDate)}?:DashboardTotals()
+        if(!connected)return DashboardOverview(null,elapsed)
+        val full=snapshot.pms!!.period(range.start,range.end,property)
+        // Only room bookings/occupancy include future dates. Food and service sales
+        // are issued invoices, and their reporting period ends at the elapsed date.
+        val settlement=full.settlement.filterKeys{it!="Food / service GST"}+
+            elapsed.settlement.filterKeys{it=="Food / service GST"}
+        val booked=full.copy(foodSales=if(elapsedRange==null)0L else elapsed.foodSales,
+            otherSales=if(elapsedRange==null)0L else elapsed.revenueSplit["Other services"],
+            settlement=settlement)
+        return DashboardOverview(booked,elapsed)
+    }
+
     fun totals(range:DashboardRange,property:String?,byBillDate:Boolean=false):DashboardTotals {
+        // Protect analytical callers even if passed a full PMS period.
+        if(connected && range.end>asOf){
+            val elapsed=range.through(asOf)?:return DashboardTotals()
+            return totals(elapsed,property,byBillDate)
+        }
         if(!verified) {
             if(property!=null && property !in properties)return DashboardTotals()
             val pms=snapshot.pms?.period(range.start,range.end,property)
@@ -107,8 +165,8 @@ internal class UnifiedReportMetrics(private val snapshot:ReportingScreen.Snapsho
             m to if(m.atEndOfMonth()<=asOf)totals(DashboardRange(m.atDay(1),m.atEndOfMonth()),property) else DashboardTotals()
         }.toList()
     }
-    fun trend(range:DashboardRange,grain:Grain,property:String?):List<Pair<LocalDate,DashboardTotals>> {
-        if(!verified && grain==Grain.MONTH)return listOf(range.start to totals(range,property))
+    fun trend(range:DashboardRange,grain:Grain,property:String?):List<Pair<LocalDate,DashboardOverview>> {
+        if(!verified && grain==Grain.MONTH)return listOf(range.start to overview(range,property))
         val boundaries=generateSequence(range.start){d->
             val next=when(grain){Grain.YEAR,Grain.LIFETIME->YearMonth.from(d).plusMonths(1).atDay(1)
                 Grain.MONTH->d.plusDays(7);Grain.WEEK->d.plusDays(1)}
@@ -116,7 +174,7 @@ internal class UnifiedReportMetrics(private val snapshot:ReportingScreen.Snapsho
         }.toList()
         return boundaries.mapIndexed{i,d->
             val end=boundaries.getOrNull(i+1)?.minusDays(1)?:range.end
-            d to totals(DashboardRange(d,end),property,grain==Grain.WEEK||grain==Grain.MONTH)
+            d to overview(DashboardRange(d,end),property,grain==Grain.WEEK||grain==Grain.MONTH)
         }
     }
 }

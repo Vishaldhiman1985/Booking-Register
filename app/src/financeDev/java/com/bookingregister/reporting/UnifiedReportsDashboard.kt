@@ -120,7 +120,7 @@ internal class UnifiedReportsDashboard(
         Grain.WEEK->range.start.format(DateTimeFormatter.ofPattern("d MMM",Locale.ENGLISH))+" – "+range.end.format(DateTimeFormatter.ofPattern("d MMM yyyy",Locale.ENGLISH))
         Grain.LIFETIME->"All time"
     }
-    private fun trendLabel(d:LocalDate)=d.format(DateTimeFormatter.ofPattern(if(grain==Grain.YEAR)"MMM" else "d MMM",Locale.ENGLISH))
+    private fun trendLabel(d:LocalDate)=d.format(DateTimeFormatter.ofPattern(if(grain==Grain.YEAR||connected&&grain==Grain.MONTH)"MMM" else "d MMM",Locale.ENGLISH))
     fun renderInto(root:LinearLayout,restore:Boolean=false){
         root.removeAllViews();root.orientation=LinearLayout.VERTICAL;root.setBackgroundColor(p.background)
         val base=col().apply{setPadding(dp(10),dp(8),dp(10),dp(16))}
@@ -131,9 +131,12 @@ internal class UnifiedReportsDashboard(
             scrollY=if(keepScroll)scroll.scrollY else 0
             renderInto(root,keepScroll)
         }
-        val range=dashboardRange(anchor,grain,model.asOf)
-        val total=model.totals(range,property,grain==Grain.WEEK)
-        val monthly=model.monthly(range.end,property)
+        val range=model.selectedRange(anchor,grain)
+        val overview=model.overview(range,property,grain==Grain.WEEK)
+        val total=overview.elapsed
+        val elapsedEnd=minOf(range.end,model.asOf)
+        val openBookingPeriod=connected&&range.end>model.asOf
+        val monthly=model.monthly(elapsedEnd,property)
         val trend=model.trend(range,grain,property)
         val labels=trend.map{trendLabel(it.first)}
         val months=monthly.map{it.first.format(DateTimeFormatter.ofPattern("MMM",Locale.ENGLISH))}
@@ -174,27 +177,38 @@ internal class UnifiedReportsDashboard(
         else if(connected){
             add(base,text("Booking Register · Local records · Bills, not verified consumption",11f,true,p.darkAmber),4)
             if(total.incompletePropertyCosts)add(base,text("Unassigned bills included only in All Properties",11f,true,p.darkAmber),4)
-            if(total.revenue==null)add(base,text("Complete revenue data unavailable",11f,true,p.darkAmber),4)
+            if(openBookingPeriod)add(base,text("Bookings: full period · Costs through "+elapsedEnd.format(DateTimeFormatter.ofPattern("d MMM yyyy",Locale.ENGLISH)),11f,true,p.muted),4)
+            if(overview.revenue==null)add(base,text("Complete revenue data unavailable",11f,true,p.darkAmber),4)
         }else if(!verified)add(base,text(if(snapshot.recorded==null)"Reporting data unavailable" else "Recorded bills · Sales & room nights not connected",11f,true,p.darkAmber))
         if(verified && total.revenue==null)add(base,text("Complete reporting data unavailable for this period",11f,true,p.darkAmber))
         add(base,heading("Overall Business Health"),6)
         val balance=if(connected&&!verified)total.billBalance else total.profit
         add(base,hero(if(connected&&!verified)"Revenue less recorded bills" else "Profit / Loss",money(balance),
-            if(connected&&!verified)"Issued sales · Not final profit" else "Profit margin  "+pct(total.margin),balance?.let{it<0}==true))
-        tiles(base,listOf(Triple("Total revenue",money(total.revenue),p.deep),Triple(if(verified)"Total expenses" else "Recorded bills",money(total.expenses),p.darkAmber),
-            Triple("Room nights sold",count(total.roomNights),p.blue2),Triple("Occupancy",pct(total.occupancy),p.blue2)))
-        fun series(fn:(DashboardTotals)->Long?)=trend.map{fn(it.second)?.div(100.0)}
+            if(openBookingPeriod)"Through "+elapsedEnd.format(DateTimeFormatter.ofPattern("d MMM",Locale.ENGLISH))+" · Not final profit" else if(connected&&!verified)"Issued sales · Not final profit" else "Profit margin  "+pct(total.margin),balance?.let{it<0}==true))
+        tiles(base,listOf(Triple("Total revenue",money(overview.revenue),p.deep),Triple(if(verified)"Total expenses" else "Recorded bills",money(total.expenses),p.darkAmber),
+            Triple("Room nights sold",count(overview.roomNights),p.blue2),Triple("Occupancy",if(connected)overview.occupancy?.let{"%.0f%%".format(Locale.ENGLISH,it)}?:"—" else pct(overview.occupancy),p.blue2)))
+        // When non-room revenue is present, expose the exact PMS room-revenue subtotal.
+        val bookedRoom=overview.booked?.roomSales
+        if(connected&&bookedRoom!=null&&bookedRoom!=overview.revenue)
+            add(base,text("Room revenue · "+money(bookedRoom),12f,true,p.deep),4)
+        fun series(fn:(DashboardTotals)->Long?)=trend.map{fn(it.second.elapsed)?.div(100.0)}
         fun cumulative(values:List<Double?>,strict:Boolean=verified):List<Double?>{
             var sum=0.0;var known=true;var started=false
             return values.map{v->if(v==null){if(strict&&started)known=false;null}else if(!known)null else {started=true;sum+=v;sum}}
         }
-        chart(base,if(verified||connected)"Overall business performance" else "Recorded bill trend",labels,listOf(
-            DashboardSeries("Revenue",p.teal,cumulative(series{it.revenue},strict=verified||connected)),
-            DashboardSeries(if(verified)"Expenses" else "Bills",p.amber,cumulative(series{it.expenses})),
-            DashboardSeries(if(connected&&!verified)"Revenue less bills" else "Profit / loss",p.contribution,
-                cumulative(series{if(connected&&!verified)it.billBalance else it.profit},strict=verified||connected),negativeColor=p.loss)
-        ),bars=false)
-        distributions(base,"Revenue distribution",total.revenue,total.revenueSplit,"Expense distribution",total.expenses,total.expenseSplit)
+        // Do not graph the future-booked revenue against actual bills as a profit series.
+        // The booked curve has its own clearly named series; the balance uses elapsed inputs only.
+        val businessSeries=buildList {
+            if(openBookingPeriod)add(DashboardSeries("Full-period revenue",p.blue2,
+                cumulative(trend.map{it.second.revenue?.div(100.0)},strict=true)))
+            add(DashboardSeries(if(openBookingPeriod)"Revenue to date" else "Revenue",p.teal,cumulative(series{it.revenue},strict=verified||connected)))
+            add(DashboardSeries(if(openBookingPeriod)"Bills to date" else if(verified)"Expenses" else "Bills",p.amber,cumulative(series{it.expenses})))
+            add(DashboardSeries(if(openBookingPeriod)"Balance to date" else if(connected&&!verified)"Revenue less bills" else "Profit / loss",p.contribution,
+                cumulative(series{if(connected&&!verified)it.billBalance else it.profit},strict=verified||connected),negativeColor=p.loss))
+        }
+        chart(base,if(verified||connected)"Overall business performance" else "Recorded bill trend",labels,businessSeries,bars=false)
+        distributions(base,"Revenue distribution",overview.revenue,overview.revenueSplit,
+            "Expense distribution",total.expenses,total.expenseSplit)
         efficiency(base,if(connected&&!verified)"Bills per ₹100 revenue" else "Expenses per ₹100 revenue",months,monthly.map{it.second.businessPer100},false)
         efficiency(base,if(connected&&!verified)"Bills per room night sold" else "Expenses per room night sold",months,monthly.map{it.second.businessPerNight},false)
         add(base,button(if(expandedBusiness)"Hide detailed business analysis" else "Detailed business analysis  ›"){
@@ -202,20 +216,20 @@ internal class UnifiedReportsDashboard(
         })
         if(expandedBusiness){
             add(base,card().apply{
-                addView(text("Revenue breakdown",15f,true));breakdown(this,total.revenueSplit,total.revenue)
+                addView(text("Revenue breakdown",15f,true));breakdown(this,overview.revenueSplit,overview.revenue)
                 addView(text("Expense breakdown",15f,true));breakdown(this,total.expenseSplit,total.expenses)
-                if(connected&&total.settlement.isNotEmpty()){
+                if(connected&&overview.settlement.isNotEmpty()){
                     addView(text("Booking Register · OTA & tax facts",15f,true))
-                    breakdown(this,total.settlement,null)
+                    breakdown(this,overview.settlement,null)
                     addView(text("Separate from Finance bills",11f,false,p.muted))
                 }
-                addView(button("Cost efficiency  ›"){scrollY=scroll.scrollY;investigate(property,YearMonth.from(range.end),grain,false)})
+                addView(button("Cost efficiency  ›"){scrollY=scroll.scrollY;investigate(property,YearMonth.from(elapsedEnd),grain,false)})
             })
         }
         add(base,heading("Overall Kitchen Health"),6)
         val kitchenBalance=if(connected&&!verified)total.kitchenBillBalance else total.contribution
         add(base,hero(if(connected&&!verified)"Food sales less kitchen bills" else "Kitchen operating contribution",money(kitchenBalance),
-            if(connected&&!verified)"Issued food bills · Not verified profit" else "Contribution margin  "+pct(total.kitchenMargin),kitchenBalance?.let{it<0}==true))
+            if(openBookingPeriod)"Through "+elapsedEnd.format(DateTimeFormatter.ofPattern("d MMM",Locale.ENGLISH))+" · Not verified profit" else if(connected&&!verified)"Issued food bills · Not verified profit" else "Contribution margin  "+pct(total.kitchenMargin),kitchenBalance?.let{it<0}==true))
         tiles(base,listOf(Triple("Food sales",money(total.foodSales),p.deep),Triple(if(verified)"Kitchen expenses" else "Identified kitchen bills",money(total.kitchenCosts),p.darkAmber),
             Triple("Food sales / room night",rupees(total.foodPerNight),p.blue2),Triple("Cost / ₹100 food sales",rupees(total.kitchenPer100),p.darkAmber)))
         chart(base,if(connected&&!verified)"Food sales vs kitchen bills" else "Food sales vs kitchen expenses",labels,listOf(DashboardSeries("Food sales",p.teal,series{it.foodSales}),DashboardSeries("Expenses",p.amber,series{it.kitchenCosts})),bars=true)
@@ -244,7 +258,7 @@ internal class UnifiedReportsDashboard(
         efficiency(base,if(connected&&!verified)"Kitchen bills per ₹100 food sales" else "Kitchen expenses per ₹100 food sales",months,monthly.map{it.second.kitchenPer100},false)
         efficiency(base,"Food sales per room night sold",months,monthly.map{it.second.foodPerNight},true)
         add(base,button("Investigate kitchen expenses  ›"){
-            scrollY=scroll.scrollY;investigate(property,YearMonth.from(range.end),grain,true)
+            scrollY=scroll.scrollY;investigate(property,YearMonth.from(elapsedEnd),grain,true)
         },0)
         if(!verified&&total.expenseSplit.keys.any{it=="Purchase invoices · allocation pending"||it=="Classification pending"})
             add(base,text("Some recorded bills still need their original invoice classification.",11f,false,p.muted),0)
