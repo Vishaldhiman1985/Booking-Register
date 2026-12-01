@@ -21,7 +21,9 @@ import org.robolectric.annotation.Config
  * from the production 1.0.3 (versionCode 4) Play bundle.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+// Exercise the PMS database in isolation, including when shared unit tests run for Finance DEV.
+// The standalone Finance Application's real Firebase/offline guard is tested separately.
+@Config(sdk = [35], application = android.app.Application::class)
 class Play103UpgradeInvestigationTest {
     @Test
     fun currentDatabaseDoesNotEnterLegacyRecovery() {
