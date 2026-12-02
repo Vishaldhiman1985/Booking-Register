@@ -314,17 +314,17 @@ internal class PmsFinanceWorkspace(
             })
         }
         if(!staff||peopleMode=="Salary ledger"){
-            val charges=p.charges.filter { (if(staff)it.kind in listOf("SALARY","EXIT_BENEFIT") else it.kind=="FIXED")&&it.period==peopleMonth }
+            val charges=p.charges.filter { (if(staff)it.kind in listOf("SALARY","EXIT_BENEFIT") else it.kind in listOf("FIXED","LEASE_TAX"))&&it.period==peopleMonth }
             views.addView(card().apply {
                 addView(label("Issued ${money(charges.sumOf{it.gross})}",18f,true))
                 addView(label("Outstanding ${money(charges.sumOf{it.due+it.governmentDue})}",15f,true,red))
             })
             for(c in charges.sortedBy{it.name.lowercase()}) views.addView(card().apply {
-                addView(label(c.name+" · "+money(c.gross),17f,true))
+                addView(label(c.name+(if(c.isTax)" · ${c.taxMode}" else "")+" · "+money(c.gross),17f,true))
                 addView(label("Payee due ${money(c.due)} · Settled ${money(c.paid)}",14f))
                 if(c.allocated>0)addView(label("Advance applied ${money(c.allocated)}",13f))
                 if(c.government>0)addView(label("RCM due ${money(c.governmentDue)}",14f,true))
-                if(writable&&c.due>0)addView(button("Record payment"){peoplePayment(c,false)})
+                if(writable&&c.due>0)addView(button(if(c.isTax)"Record landlord GST payment" else "Record payment"){peoplePayment(c,false)})
                 if(writable&&c.governmentDue>0)addView(button("Record RCM payment",false){peoplePayment(c,true)})
             })
         }
@@ -528,7 +528,7 @@ internal class PmsFinanceWorkspace(
     }
     private fun peoplePayment(c:PmsCharge,gov:Boolean){
         val f=col();val due=if(gov)c.governmentDue else c.due
-        val amt=edit("Amount (₹)",java.math.BigDecimal.valueOf(due,2).toPlainString(),18,true);val date=dateField(LocalDate.now());val method=spinner(PmsFinanceLedger.methods);val ref=edit("Reference","",120)
+        val amt=edit("Amount (₹)",java.math.BigDecimal.valueOf(due,2).toPlainString(),18,true);val date=dateField(LocalDate.now());val method=spinner(PmsFinanceLedger.methods);val ref=edit(if(c.isTax)"Required reference / remark" else "Reference","",120)
         listOf(amt,date,method,ref).forEach{f.addView(it)}
         saveDialog("Record payment",f){peopleAction("PAY",mapOf("chargeId" to c.id,"party" to if(gov)"GOVERNMENT" else "PAYEE","amount" to PmsFinanceLedger.parseMoney(amt.text.toString()),"date" to date.text.toString(),"method" to method.selectedItem.toString(),"reference" to ref.text.toString()))}
     }
@@ -555,8 +555,8 @@ internal class PmsFinanceWorkspace(
         val rows=data.bills.filter{!it.date.isAfter(today)}.map{
             row("bill:${it.id}",it.date,YearMonth.from(it.date),it.amount,
                 if(it.notes.startsWith("Purchase Order · "))"PO" else "MANUAL",it.department,it.typeCode)
-        }+p.charges.filter{it.amount>0L&&!it.date.isAfter(today)}.map{
-            row("charge:${it.id}",it.date,it.period,it.amount,if(it.kind in listOf("SALARY","EXIT_BENEFIT"))"PAYROLL" else "FIXED",it.department,it.typeCode)
+        }+p.charges.filter{it.expenseAmount>0L&&!it.date.isAfter(today)}.map{
+            row("charge:${it.id}",it.date,it.period,it.expenseAmount,if(it.kind in listOf("SALARY","EXIT_BENEFIT"))"PAYROLL" else "FIXED",it.department,it.typeCode)
         }
         val ledger=RecordedLedger(rows,today,reportSource.propertyNames)
         val report=ReportingScreen(host,ReportingScreen.Snapshot(emptyList(),emptyList(),reportSource.propertyNames,
@@ -612,10 +612,16 @@ internal class PmsFinanceWorkspace(
         })
         controls.addView(dateRow)
         val selected = data.bills.filter { it.date in from..to && !it.date.isAfter(LocalDate.now()) }
-        val totals = FinanceActivityPolicy.totals(selected.map { it.amount to it.paid })
+        val accounts=people
+        val selectedCharges=accounts?.charges.orEmpty().filter{!it.isTax&&!it.date.isAfter(LocalDate.now())&&
+            (if(periodMode=="Custom")it.date in from..to else it.period in YearMonth.from(from)..YearMonth.from(to))}
+        val taxCharges=accounts?.charges.orEmpty().filter{it.period in YearMonth.from(from)..YearMonth.from(to)}
+        val legacy=selectedCharges.any{it.legacyBundledTax}
+        val totals = FinanceActivityPolicy.totals(selected.map { it.amount to it.paid }+selectedCharges.map{it.amount to it.paid})
+        val taxDue=taxCharges.sumOf{it.governmentDue+(if(it.isTax)it.due else 0L)}
         val summary = row()
         listOf("Total bills" to totals.billed, "Settled" to totals.paid,
-            "Dues" to totals.due).forEachIndexed { i, entry ->
+            "Dues" to Math.addExact(totals.due,taxDue)).forEachIndexed { i, entry ->
             summary.addView(col().apply {
                 addView(label(entry.first, 12f, color = muted))
                 addView(label(money(entry.second), 17f, true, if(i==2) red else if(i==1) teal else ink))
@@ -626,7 +632,11 @@ internal class PmsFinanceWorkspace(
             duesOnly=true
             loadPeople()
         })
-        controls.addView(label("Supplier bills only. Payroll and fixed liabilities are included in Reports.",12f,color=muted))
+        if(accounts==null)controls.addView(label("Supplier totals only until property accounts load.",12f,color=red))
+        else {
+            controls.addView(label("Rent GST / RCM outstanding ${money(taxDue)} · Excluded from total bills",12f,color=muted))
+            if(legacy)controls.addView(label("Earlier staging landlord GST was bundled with rent. Those recorded balances remain unchanged pending review.",12f,color=amber))
+        }
         val advanceDate=minOf(to,LocalDate.now())
         val available=PmsFinanceLedger.availableVendorAdvances(data,advanceDate)
         controls.addView(button("Vendor advances · ${money(available.fold(0L){a,v->Math.addExact(a,v.available)})}",false) {
@@ -646,7 +656,7 @@ internal class PmsFinanceWorkspace(
         if (writable) controls.addView(button("+ Add expense") { expenseForm(data) })
         views.addView(controls)
         val visible=if(pendingOnly)data.bills.filter{it.stockPending} else selected
-        if (visible.isEmpty()) views.addView(card().apply { addView(label("No expenses in this period",14f,color=muted)) })
+        if (visible.isEmpty()&&(pendingOnly||selectedCharges.isEmpty())) views.addView(card().apply { addView(label("No expenses in this period",14f,color=muted)) })
         for (bill in visible.sortedWith(compareByDescending<PmsBill> { it.date }.thenBy { it.id })) {
             views.addView(card().apply {
                 val title = if(bill.notes.startsWith("Purchase Order · "))bill.notes.split(" · ").take(2).joinToString(" · ") else catalog.expense.findType(bill.typeCode)?.second?.name ?: bill.typeCode
@@ -669,6 +679,18 @@ internal class PmsFinanceWorkspace(
                 if (writable && bill.due > 0L) addView(button("Record payment",false) { paymentForm(bill) })
             })
         }
+        if(!pendingOnly){
+            for(c in selectedCharges.sortedByDescending{it.date})views.addView(card().apply{
+                addView(label(c.name+" · "+c.kind,16f,true));addView(label("${c.date.format(format)} · ${money(c.amount)}",14f))
+                addView(label("Due ${money(c.due)}",14f,true,if(c.due>0)red else teal))
+                if(writable&&c.due>0)addView(button("Record payment",false){peoplePayment(c,false)})
+            })
+            for(c in taxCharges.filter{it.isTax||it.government>0}.sortedByDescending{it.period})views.addView(card().apply{
+                addView(label(c.name+" · "+c.taxMode,16f,true));addView(label("${c.period} · Tax outstanding ${money(c.governmentDue+if(c.isTax)c.due else 0L)}",14f))
+                if(writable&&c.isTax&&c.due>0)addView(button("Record landlord GST payment",false){peoplePayment(c,false)})
+                if(writable&&c.governmentDue>0)addView(button("Record RCM payment",false){peoplePayment(c,true)})
+            })
+        }
     }
 
     /** Lifetime due, not restricted by the expense page period. */
@@ -678,8 +700,8 @@ internal class PmsFinanceWorkspace(
         val p=people
         val charges=p?.charges?.filter { !it.date.isAfter(today) }.orEmpty()
         val supplierDue=FinanceActivityPolicy.totals(open.map { it.amount to it.paid }).due
-        val otherDue=charges.fold(0L) { sum,c -> Math.addExact(sum,c.due) }
-        val taxDue=charges.fold(0L) { sum,c -> Math.addExact(sum,c.governmentDue) }
+        val otherDue=charges.filterNot{it.isTax}.fold(0L) { sum,c -> Math.addExact(sum,c.due) }
+        val taxDue=charges.fold(0L) { sum,c -> Math.addExact(sum,c.governmentDue+(if(c.isTax)c.due else 0L)) }
         views.addView(card().apply {
             addView(button("‹ Expenses",false) { duesOnly=false;render() })
             addView(label("Payments & Dues",20f,true))
@@ -688,7 +710,7 @@ internal class PmsFinanceWorkspace(
             else addView(label("Full outstanding unavailable until accounts load",14f,true,red))
             addView(label("Suppliers ${money(supplierDue)}",15f,true))
             if(p!=null) {
-                addView(label("Salary & recurring payees ${money(otherDue)} · Government ${money(taxDue)}",13f,color=muted))
+                addView(label("Salary & recurring payees ${money(otherDue)} · Rent GST / RCM ${money(taxDue)}",13f,color=muted))
                 addView(label("Recorded liabilities only; unissued obligations not included.",12f,color=muted))
             } else {
                 addView(label(if(peopleLoading)"Loading property accounts…" else peopleError ?: "Accounts not loaded",13f,color=muted))
@@ -710,7 +732,7 @@ internal class PmsFinanceWorkspace(
         }
         for(c in charges.filter{it.due>0L||it.governmentDue>0L}.sortedWith(compareBy<PmsCharge>{it.name}.thenBy{it.date})){
             views.addView(card().apply {
-                addView(label(c.name,17f,true))
+                addView(label(c.name+(if(c.isTax)" · ${c.taxMode}" else ""),17f,true))
                 addView(label("${c.period} · ${c.kind} · Due ${money(c.due)}",14f))
                 if(c.governmentDue>0L)addView(label("Government due ${money(c.governmentDue)}",14f))
                 if(writable&&c.due>0L)addView(button("Record payment"){peoplePayment(c,false)})

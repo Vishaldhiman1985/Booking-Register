@@ -54,11 +54,13 @@ describe("native payroll and recurring costs",()=>{
         const fixed=(await invoke("ADD_CONTRACT",{name:"Lease",department:"Administration",typeCode:"HE0501",effective:m,amount:10000000,mode:"RCM",rate:1800,day:31,propertyGst:"REGISTERED",landlordStatus:"UNREGISTERED"})).id;
         const fixedCharge=(await invoke("ISSUE_FIXED",{contractId:fixed,period:m,revision:1})).id;
         await expect(invoke("ISSUE_FIXED",{contractId:fixed,period:m,revision:1})).rejects.toThrow();
-        const fixedPay={chargeId:fixedCharge,party:"GOVERNMENT",amount:1800000,date,method:"Bank transfer",reference:""};
+        const taxCharge="lease_tax_"+fixed+"_"+m;
+        const fixedPay={chargeId:taxCharge,party:"GOVERNMENT",amount:1800000,date,method:"Bank transfer",reference:"Tax transfer"};
         await invoke("PAY",fixedPay);await expect(invoke("PAY",fixedPay)).rejects.toThrow();
         const list=await invoke("LIST",{},randomUUID(),"manager");
         expect(list.charges.find((c:any)=>c.id===charge)).toMatchObject({amount:1500000,paid:1500000,allocated:500000});
-        expect(list.charges.find((c:any)=>c.id===fixedCharge)).toMatchObject({amount:10000000,paid:0,government:1800000,governmentPaid:1800000});
+        expect(list.charges.find((c:any)=>c.id===fixedCharge)).toMatchObject({amount:10000000,paid:0,government:0,governmentPaid:0});
+        expect(list.charges.find((c:any)=>c.id===taxCharge)).toMatchObject({kind:"LEASE_TAX",amount:0,government:1800000,governmentPaid:1800000});
         expect(list.advances[0].available).toBe(0);
         expect(list.foodByDate[date]).toBe(10000);
         expect((await invoke("LIST",{},randomUUID(),"owner","p2")).employees).toEqual([]);
@@ -147,6 +149,18 @@ describe("native payroll and recurring costs",()=>{
         const list=await invoke("LIST",{},randomUUID(),"owner","p3");
         expect(list.charges.find((c:any)=>c.id==="exit_"+employee)).toMatchObject({amount:due,paid:0,kind:"EXIT_BENEFIT"});
         await invoke("ISSUE_SALARY",{employeeId:employee,period:m,revision:2,absence:0,extra:0,adjustment:0,reason:""},randomUUID(),"owner","p3");
+    },30000);
+
+    test("landlord GST is separate from base rent, and tax payment needs evidence",async()=>{
+        const fixed=(await invoke("ADD_CONTRACT",{name:"Landlord GST",department:"Administration",typeCode:"HE0501",effective:m,amount:10000000,mode:"LANDLORD_GST",rate:1800,day:1,propertyGst:"REGISTERED",landlordStatus:"REGISTERED"},randomUUID(),"owner","p3")).id;
+        const rent=(await invoke("ISSUE_FIXED",{contractId:fixed,period:m,revision:1},randomUUID(),"owner","p3")).id;
+        const tax="lease_tax_"+fixed+"_"+m;
+        const payment={chargeId:tax,party:"PAYEE",amount:900000,date,method:"Bank transfer",reference:""};
+        await expect(invoke("PAY",payment,randomUUID(),"owner","p3")).rejects.toThrow();
+        await invoke("PAY",{...payment,reference:"GST transfer"},randomUUID(),"owner","p3");
+        const list=await invoke("LIST",{},randomUUID(),"owner","p3");
+        expect(list.charges.find((c:any)=>c.id===rent)).toMatchObject({amount:10000000,paid:0,government:0,taxSeparate:true});
+        expect(list.charges.find((c:any)=>c.id===tax)).toMatchObject({kind:"LEASE_TAX",amount:1800000,paid:900000,government:0,rentChargeId:rent});
     },30000);
 
 });

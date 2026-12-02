@@ -58,3 +58,6 @@ A property-scoped activation record preserves the original first activation mont
 
 ## Checkpoint 9 — company exit review
 Restore the original discretionary leave-benefit review, notice decision, missing-attendance guard, exact paise calculation, immutable approved exit record and independent benefit liability. The server recomputes the estimate and refuses a stale review; approved attendance cannot be edited, and the exit benefit does not prevent issuing the regular last-month salary. Statutory entitlements remain outside this company policy. Approved exceptional extra leave days and the original historical manual leave-month editor still need restoration.
+
+## Checkpoint 10 — separate lease tax and expense overview
+New recurring lease issuance writes the base rent separately from the landlord GST or RCM obligation. Payments against tax require a reference, and reports exclude tax obligations from operating bills. Expenses now includes recorded payroll/fixed bills using original period predicates, with tax due separate from total bills. Existing earlier staging bundled landlord GST records are preserved, explicitly identified and not retrospectively split or migrated (the original tax-versus-rent allocation cannot be inferred from payment totals). Manual tax declarations and tax evidence history beyond these records remain outstanding.

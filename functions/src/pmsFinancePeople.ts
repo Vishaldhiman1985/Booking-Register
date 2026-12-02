@@ -300,11 +300,12 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 while(period<=current&&(!c.lastMonth||period<=String(c.lastMonth))){
                     const ref=charges.doc("fixed_"+c.id+"_"+period);
                     if(!existingIds.has(ref.id)){
-                        if(created>=200){more=true;break;}
+                        if(created>=180){more=true;break;}
                         const term=terms.filter(t=>String(t.effective)<=period).pop()!;
                         const split=leaseSplit(Number(term.amount),String(term.mode),Number(term.rate));
                         const due=period+"-"+String(Math.min(Number(term.day),Number(end(period).slice(-2)))).padStart(2,"0");
-                        tx.create(ref,{kind:"FIXED",sourceId:c.id,name:c.name,department:c.department,typeCode:c.typeCode,period,date:due,amount:split.payee,paid:0,government:split.government,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,propertyGst:term.propertyGst,landlordStatus:term.landlordStatus,...audit});
+                        tx.create(ref,{kind:"FIXED",sourceId:c.id,name:c.name,department:c.department,typeCode:c.typeCode,period,date:due,amount:split.base,paid:0,government:0,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,taxSeparate:true,propertyGst:term.propertyGst,landlordStatus:term.landlordStatus,...audit});
+            if(split.tax>0)tx.create(charges.doc("lease_tax_"+c.id+"_"+period),{kind:"LEASE_TAX",sourceId:c.id,name:c.name,department:c.department,typeCode:c.typeCode,period,date:due,amount:term.mode==="LANDLORD_GST"?split.tax:0,paid:0,government:split.government,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,taxSeparate:true,rentChargeId:ref.id,...audit});
                         created++;
                     }
                     const next=new Date(period+"-01T00:00:00Z");
@@ -323,7 +324,8 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if((await tx.get(ref)).exists)return conflict("Fixed expense already issued");
             const split=leaseSplit(Number(term.amount),String(term.mode),Number(term.rate));
             const due=period+"-"+String(Math.min(Number(term.day),Number(end(period).slice(-2)))).padStart(2,"0");
-            tx.create(ref,{kind:"FIXED",sourceId:c.ref.id,name:c.data.name,department:c.data.department,typeCode:c.data.typeCode,period,date:due,amount:split.payee,paid:0,government:split.government,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,propertyGst:term.propertyGst,landlordStatus:term.landlordStatus,...audit});
+            tx.create(ref,{kind:"FIXED",sourceId:c.ref.id,name:c.data.name,department:c.data.department,typeCode:c.data.typeCode,period,date:due,amount:split.base,paid:0,government:0,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,taxSeparate:true,propertyGst:term.propertyGst,landlordStatus:term.landlordStatus,...audit});
+            if(split.tax>0)tx.create(charges.doc("lease_tax_"+c.ref.id+"_"+period),{kind:"LEASE_TAX",sourceId:c.ref.id,name:c.data.name,department:c.data.department,typeCode:c.data.typeCode,period,date:due,amount:term.mode==="LANDLORD_GST"?split.tax:0,paid:0,government:split.government,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,taxSeparate:true,rentChargeId:ref.id,...audit});
             return complete({id:ref.id});
         }
         if(action==="PAY"){
@@ -332,6 +334,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             const c=snap.data()!,amount=number(input.amount,1),d=pastDate(input.date),method=string(input.method,30),party=string(input.party,20);
             if(!methods.includes(method)||!["PAYEE","GOVERNMENT"].includes(party)||d<c.period+"-01")return fail("Invalid payment");
             const gov=party==="GOVERNMENT",total=gov?c.government:c.amount,paid=gov?c.governmentPaid:c.paid;
+            if(c.kind==="LEASE_TAX")string(input.reference,120,3);
             if(amount>total-paid)return conflict("Payment exceeds outstanding balance");
             tx.update(ref,{[gov?"governmentPaid":"paid"]:paid+amount,...edit});
             tx.create(payments.doc(op),{chargeId,sourceId:c.sourceId,name:c.name,party,amount,date:d,method,reference:string(input.reference,120,0),...audit});
