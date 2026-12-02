@@ -76,3 +76,6 @@ Recording an eligible employee advance after salary issuance applies it to the a
 
 ## Checkpoint 15 — manual bill correction
 Restore manual expense long-press correction with mandatory reason, revision check, original and corrected entry evidence and date-lock checks. Amount, date, GST status and notes may be corrected without erasing payments; received stock locks amount/date, and PO bills are source-locked. Only unpaid unlinked bills without any payment history can be discarded; original data is retained in the server. Reassignment of vendor/classification and correction of linked receipts require additional original-source treatment.
+
+## Checkpoint 16 — dated activity stream
+Expenses now includes the original All/Bills/Payments/Advances view with six newest activity rows by default and expansion. Cash movements are grouped by payment identity, reversals retain the original and correction entries, and advance applications are labelled non-cash. Bill and stock actions remain accessible. Revenue stays in PMS Reports rather than manual finance activity. The Bills view retains the accounting-period and separate tax obligation details.

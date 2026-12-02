@@ -575,6 +575,8 @@ internal class PmsFinanceWorkspace(
         "Custom" -> customFrom to customTo
         else -> month.atDay(1) to month.atEndOfMonth()
     }
+    private var activityMode="All"
+    private var allActivity=false
     private fun renderExpenses(data: PmsLedgerSnapshot) {
         if (duesOnly) { renderLifetimeDues(data); return }
         val controls = card()
@@ -658,6 +660,37 @@ internal class PmsFinanceWorkspace(
         })
         if (writable) controls.addView(button("+ Add expense") { expenseForm(data) })
         views.addView(controls)
+        if(!pendingOnly){
+            views.addView(row().apply{
+                listOf("All","Bills","Payments","Advances").forEach{mode->
+                    addView(button(mode,activityMode==mode){activityMode=mode;allActivity=false;render()},LinearLayout.LayoutParams(0,-2,1f))
+                }
+            })
+            if(activityMode!="Bills"){
+                val events=PmsFinanceActivity.entries(data,accounts,from,to,LocalDate.now()).filter{e->
+                    when(activityMode){"Payments"->e.kind in listOf("PAYMENT","REVERSAL","ADJUSTMENT");"Advances"->e.kind in listOf("ADVANCE","ADJUSTMENT","REVERSAL");else->true}
+                }
+                for(e in if(allActivity)events else events.take(6))views.addView(card().apply{
+                    val sign=if(e.kind in listOf("PAYMENT","ADVANCE","ADJUSTMENT"))"−" else "+"
+                    val tint=if(e.kind=="PAYMENT")teal else if(e.kind=="ADVANCE")amber else ink
+                    addView(label(e.title+" · "+sign+money(e.amount),16f,true,tint))
+                    addView(label("${e.date.format(format)} · ${e.detail}",13f,color=muted))
+                    if(e.kind=="ADJUSTMENT")addView(label("No new cash payment",12f,color=muted))
+                    val bill=data.bills.firstOrNull{it.id==e.billId}
+                    val charge=accounts?.charges?.firstOrNull{it.id==e.chargeId}
+                    if(bill!=null){
+                        addView(label("Bill due ${money(bill.due)}",13f,true))
+                        if(writable&&bill.due>0)addView(button("Record payment",false){paymentForm(bill)})
+                        if(writable&&bill.stockPending)addView(button("Enter received quantities",false){directStockForm(bill)})
+                        if(writable&&e.kind=="BILL"&&!bill.notes.startsWith("Purchase Order · "))setOnLongClickListener{manualCorrection(bill);true}
+                    }
+                    if(charge!=null&&writable&&charge.due>0)addView(button("Record payment",false){peoplePayment(charge,false)})
+                })
+                if(events.isEmpty())views.addView(label("No transactions in this period",14f,color=muted))
+                if(!allActivity&&events.size>6)views.addView(button("View all ${events.size} activities",false){allActivity=true;render()})
+                return
+            }
+        }
         val visible=if(pendingOnly)data.bills.filter{it.stockPending} else selected
         if (visible.isEmpty()&&(pendingOnly||selectedCharges.isEmpty())) views.addView(card().apply { addView(label("No expenses in this period",14f,color=muted)) })
         for (bill in visible.sortedWith(compareByDescending<PmsBill> { it.date }.thenBy { it.id })) {
