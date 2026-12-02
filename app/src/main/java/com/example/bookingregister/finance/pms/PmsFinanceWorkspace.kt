@@ -31,6 +31,10 @@ import com.example.bookingregister.finance.dev.FinanceOrderItemSearch
 import com.example.bookingregister.finance.dev.HotelPurchaseCatalog
 import com.example.bookingregister.finance.dev.HotelPurchaseItem
 import com.example.bookingregister.finance.dev.FinancePurchaseUnitPolicy
+import com.bookingregister.reporting.PmsReportSource
+import com.bookingregister.reporting.RecordedBill
+import com.bookingregister.reporting.RecordedLedger
+import com.bookingregister.reporting.ReportingScreen
 import com.google.android.material.button.MaterialButton
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CancellationException
@@ -53,8 +57,7 @@ internal class PmsFinanceWorkspace(
     private val verifyWrite: suspend () -> Unit,
     private val sessionValid: () -> Boolean,
     private val retry: () -> Unit,
-    private val bookingFacts: (LocalDate,LocalDate) -> PmsFinanceBookingFacts.Snapshot,
-    private val firstBookingDate:LocalDate?
+    private val reportSource: PmsReportSource
 ) : LinearLayout(host) {
     private val teal = Color.parseColor("#278C83")
     private val ink = Color.parseColor("#202B39")
@@ -69,10 +72,6 @@ internal class PmsFinanceWorkspace(
     private var peopleError:String?=null
     private var peopleJob:Job?=null
     private var peopleMonth=YearMonth.now().minusMonths(1)
-    private var reportMonth=YearMonth.now()
-    private var reportBase:YearMonth?=null
-    private var reportGroup="Department"
-    private var reportPeriod="Month"
     private var peopleMode="Employees"
     private var section = initialSection
     private var snapshot: PmsLedgerSnapshot? = null
@@ -392,86 +391,27 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
-        val base=reportBase?.coerceAtMost(reportMonth) ?: YearMonth.of(if(reportMonth.monthValue>=4)reportMonth.year else reportMonth.year-1,4)
-        fun monthFacts(m:YearMonth)=bookingFacts(m.atDay(1),m.atEndOfMonth())
-        val current=PmsBusinessMetrics.month(reportMonth,monthFacts(reportMonth),data,p)
-        val prior=PmsBusinessMetrics.month(reportMonth.minusMonths(1),monthFacts(reportMonth.minusMonths(1)),data,p)
-        val baseline=PmsBusinessMetrics.month(base,monthFacts(base),data,p)
-        val asOf=reportMonth.atEndOfMonth().coerceAtMost(LocalDate.now())
-        val start=when(reportPeriod){
-            "Week"->asOf.minusDays(6)
-            "FY"->LocalDate.of(if(reportMonth.monthValue>=4)reportMonth.year else reportMonth.year-1,4,1)
-            "Lifetime"->listOfNotNull(firstBookingDate,data.bills.minOfOrNull{it.date},p.charges.minOfOrNull{it.date},p.food.keys.minOrNull()).minOrNull()?.coerceAtMost(asOf)?:asOf
-            else->reportMonth.atDay(1)
+        val property=reportSource.propertyNames.keys.single()
+        val today=LocalDate.now()
+        fun row(id:String,date:LocalDate,period:YearMonth,amount:Long,source:String,department:String,type:String):RecordedBill {
+            val classification=catalog.expense.findType(type)
+            return RecordedBill(id,date,period,amount,source,department,type,classification?.second?.name,classification?.first?.name,property)
         }
-        val periodEnd=if(reportPeriod=="Month")reportMonth.atEndOfMonth() else asOf
-        val totals=PmsBusinessMetrics.range(start,periodEnd,bookingFacts(start,periodEnd),data,p)
-        fun value(n:Long?)=n?.let{money(it)}?:"—"
-        fun metric(title:String,now:Long?,previous:Long?,initial:Long?)=card().apply{
-            addView(label(title,15f,true))
-            addView(label(value(now),23f,true,teal))
-            addView(label("Last month ${value(previous)} · Base ${value(initial)}",13f,color=muted))
+        // Existing supplier and issued payee liabilities are read only. Never turn
+        // cash payments or advances into expense rows. Government liabilities use
+        // a separate register and are not vendor bills in the original report engine.
+        val rows=data.bills.filter{!it.date.isAfter(today)}.map{
+            row("bill:${it.id}",it.date,YearMonth.from(it.date),it.amount,
+                if(it.notes.startsWith("Purchase Order · "))"PO" else "MANUAL",it.department,it.typeCode)
+        }+p.charges.filter{it.amount>0L&&!it.date.isAfter(today)}.map{
+            row("charge:${it.id}",it.date,it.period,it.amount,if(it.kind=="SALARY")"PAYROLL" else "FIXED",it.department,it.typeCode)
         }
-        views.addView(card().apply{
-            addView(label("Business health",20f,true))
-            addView(monthSelector(reportMonth){reportMonth=it;render()})
-            addView(button("Base month: $base",false){
-                val f=col();val field=edit("Base month (YYYY-MM)",base.toString(),7);f.addView(field)
-                val d=AlertDialog.Builder(host).setTitle("Comparison base month").setView(f).setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create()
-                d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-                    val selected=runCatching{YearMonth.parse(field.text.toString())}.getOrNull()
-                    if(selected!=null&&selected<=reportMonth){reportBase=selected;d.dismiss();render()}else Toast.makeText(host,"Enter a valid earlier month",Toast.LENGTH_SHORT).show()
-                }}
-                d.show()
-            })
-            addView(button("Refresh accounts",false){loadPeople()})
-            addView(label("Booked room revenue + issued food bills (ex GST). Bill-based costs include purchased stock, not valued consumption; this is not statutory profit.",13f,color=muted))
-            val periods=row()
-            listOf("Week","Month","FY","Lifetime").forEach{mode->periods.addView(button(mode,reportPeriod==mode){reportPeriod=mode;render()},LinearLayout.LayoutParams(0,-2,1f))}
-            addView(periods)
-            addView(label("Period: $start – $periodEnd",13f))
-            addView(label("Revenue ${money(totals.roomRevenue+totals.foodRevenue)}",18f,true))
-            addView(label("Recorded costs ${money(totals.cost)} · Difference ${money(totals.surplus)}",15f,true))
-            addView(label("Occupancy ${totals.nights}/${totals.available} occupied room nights",15f,true))
-            addView(label("Monthly comparisons below",13f,color=muted))
-        })
-        views.addView(metric("Room revenue",current.roomRevenue,prior.roomRevenue,baseline.roomRevenue))
-        views.addView(metric("Food revenue",current.foodRevenue,prior.foodRevenue,baseline.foodRevenue))
-        val booked=monthFacts(reportMonth)
-        views.addView(card().apply{
-            addView(label("Booking deductions · reference only",15f,true))
-            addView(label("Commission ₹${"%.2f".format(booked.commission)} · Commission GST ₹${"%.2f".format(booked.commissionGst)} · Source fees ₹${"%.2f".format(booked.sourceFees)}",13f))
-            addView(label("Not added as a second expense; reconcile against recorded bills.",12f,color=muted))
-        })
-        views.addView(metric("Recorded costs",current.cost,prior.cost,baseline.cost))
-        views.addView(metric("Revenue less recorded costs",current.surplus,prior.surplus,baseline.surplus))
-        views.addView(metric("Kitchen cost per ₹100 food revenue",current.kitchenPerHundred,prior.kitchenPerHundred,baseline.kitchenPerHundred))
-        views.addView(metric("Housekeeping expense per occupied room per night",current.housekeepingPerNight,prior.housekeepingPerNight,baseline.housekeepingPerNight))
-        views.addView(metric("Electricity & water per occupied room night",current.utilitiesPerNight,prior.utilitiesPerNight,baseline.utilitiesPerNight))
-        views.addView(metric("Staff salary per occupied room night",current.salaryPerNight,prior.salaryPerNight,baseline.salaryPerNight))
-        views.addView(card().apply{
-            addView(label("Expense analysis",18f,true))
-            val tabs=row()
-            listOf("Department","Category","Expense type").forEach{g->tabs.addView(button(g,g==reportGroup){reportGroup=g;render()},LinearLayout.LayoutParams(0,-2,1f))}
-            addView(tabs)
-            fun groups(m:PmsBusinessMetrics.Month)=when(reportGroup){"Category"->m.category;"Expense type"->m.type;else->m.department}
-            for((k,v) in groups(current).entries.sortedByDescending{it.value}){
-                val name=when(reportGroup){"Category"->catalog.expense.categories.firstOrNull{it.code==k}?.name?:k;"Expense type"->catalog.expense.findType(k)?.second?.name?:k;else->k}
-                addView(label(name+" · "+money(v),15f,true))
-                addView(label("Last month ${money(groups(prior)[k]?:0L)} · Base ${money(groups(baseline)[k]?:0L)}",12f,color=muted))
-            }
-        })
-        views.addView(card().apply{
-            addView(label("Monthly trend · last 6 months",18f,true))
-            val trend=(5 downTo 0).map{i->val m=reportMonth.minusMonths(i.toLong());m to PmsBusinessMetrics.month(m,monthFacts(m),data,p)}
-            addView(label("Food revenue (teal) · Occupied nights (orange)",12f,color=muted))
-            addView(PmsBusinessTrendView(host,trend),LinearLayout.LayoutParams(-1,-2))
-            addView(label("Separate relative scales; exact values below.",12f,color=muted))
-            for((m,v) in trend){
-                addView(label("$m · ${v.nights} occupied nights",15f,true))
-                addView(label("Food ${money(v.foodRevenue)} · Costs ${money(v.cost)} · Difference ${money(v.surplus)}",13f))
-            }
-        })
+        val ledger=RecordedLedger(rows,today,reportSource.propertyNames)
+        val report=ReportingScreen(host,ReportingScreen.Snapshot(emptyList(),emptyList(),reportSource.propertyNames,
+            recorded=ledger,pms=reportSource,initialProperty=property))
+        val reportHost=LinearLayout(host).apply { orientation=VERTICAL }
+        views.addView(reportHost,LinearLayout.LayoutParams(-1,-2))
+        report.renderInto(reportHost)
     }
 
     private fun currentFinancialStart(): Int = LocalDate.now().let { if (it.monthValue >= 4) it.year else it.year - 1 }

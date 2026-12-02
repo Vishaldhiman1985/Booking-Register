@@ -16,6 +16,12 @@ import android.widget.EditText
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
+import androidx.room.withTransaction
+import com.bookingregister.reporting.PmsReportSource
+import com.bookingregister.reporting.PmsPeriodFacts
+import com.example.bookingregister.finance.dev.PmsSnapshot
+import com.example.bookingregister.data.AppDatabase
+import com.example.bookingregister.data.entities.FoodBillStatus
 import com.example.bookingregister.account.domain.BackendAccessManager
 import com.example.bookingregister.reporting.property.PropertyReportRawData
 import com.example.bookingregister.reporting.property.PropertyReportingDataSource
@@ -63,6 +69,7 @@ internal class PmsFinancePage(
     private var activeProperty: PmsFinanceProperty? = null
     private var choices: List<PmsFinanceProperty> = emptyList()
     private var raw: PropertyReportRawData? = null
+    private var reportingSource: PmsSnapshot? = null
     private var generation = 0
     private var accessUntil = 0L
     private var section = initialSection
@@ -96,6 +103,7 @@ internal class PmsFinancePage(
         loadJob?.cancel()
         body.removeAllViews()
         raw = null
+        reportingSource = null
         activeProperty = null
         accessUntil = 0L
     }
@@ -137,7 +145,13 @@ internal class PmsFinancePage(
                 }
                 accessUntil = access.accessUntilMillis
                 val serverKeys = serverPropertyKeys()
-                val snapshot = PropertyReportingDataSource(host.applicationContext, hotelId).loadRawData()
+                val db=AppDatabase.getInstance(host.applicationContext)
+                val (snapshot,reportSource)=db.withTransaction {
+                    val data=PropertyReportingDataSource(host.applicationContext,hotelId).loadRawData()
+                    val bills=db.foodBillDao().getBills(hotelId).filter{!it.isDeleted&&it.status==FoodBillStatus.ISSUED}
+                    val items=bills.associate{it.remoteId to db.foodBillItemDao().getItemsForBill(hotelId,it.remoteId)}
+                    data to PmsSnapshot(hotelId,data,bills,items)
+                }
                 if (generation != version || !sessionValid()) return@launch
                 val properties = PmsFinanceScope.properties(hotelId, hotelName(), snapshot)
                 if (serverKeys != properties.mapNotNull { it.remoteId }.toSet() || properties.isEmpty()) {
@@ -145,6 +159,7 @@ internal class PmsFinancePage(
                     return@launch
                 }
                 raw = snapshot
+                reportingSource = reportSource
                 choices = properties
                 render()
             } catch (error: Exception) {
@@ -223,11 +238,14 @@ internal class PmsFinancePage(
             },
             sessionValid = { sessionValid() && activeProperty == property },
             retry = { load() },
-            bookingFacts = { from,to ->
-                val zone=ZoneId.systemDefault()
-                PmsFinanceBookingFacts.read(snapshot,hotelId,property,DateRange(from.atStartOfDay(zone).toInstant().toEpochMilli(),to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()))
-            },
-            firstBookingDate = snapshot.bookings.filter{!it.isDeleted&&it.hotelRemoteId==hotelId&&it.propertyRemoteId.orEmpty()==property.remoteId.orEmpty()}.minOfOrNull{it.checkInMillis}?.let{Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()}
+            reportSource = object:PmsReportSource {
+                override val propertyNames = mapOf(property.key to property.label)
+                override val firstDate = reportingSource?.firstDateFor(property.key)
+                override fun period(start:LocalDate,endInclusive:LocalDate,propertyId:String?):PmsPeriodFacts =
+                    if(propertyId!=null&&propertyId!=property.key)PmsPeriodFacts()
+                    else if(sessionValid()&&activeProperty==property)reportingSource?.period(start,endInclusive,property.key)?:PmsPeriodFacts()
+                    else PmsPeriodFacts()
+            }
         ))
     }
 
