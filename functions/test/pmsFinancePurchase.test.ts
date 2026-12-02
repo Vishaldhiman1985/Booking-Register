@@ -32,6 +32,18 @@ describe("native property purchasing and stock",()=>{
         await root.collection("vendors").doc(vendorId).set({hotelRemoteId:"finance-test",propertyKey:"p1",name:"Supplier",typeCodes:["HE0201","HE0403"],archived:false});
     });
     afterAll(async()=>{await deleteApp(app)});
+    test("expense visibility stays property scoped and never changes the master",async()=>{
+        const fields={category:"HC02",visible:false,types:{"HE0201":false},revision:0};
+        await expect(invoke("VISIBILITY_SAVE",fields,randomUUID(),"staff")).rejects.toThrow();
+        await expect(invoke("VISIBILITY_SAVE",{...fields,types:{"HE0403":true}})).rejects.toThrow();
+        await invoke("VISIBILITY_SAVE",fields);
+        const data=await executePmsFinance(db,"owner",{...scope,action:"VISIBILITY_LIST"}) as any;
+        expect(data.entries[0].visible).toBe(false);
+        expect(data.entries[0].types["HE0201"]).toBe(false);
+        const other=await executePmsFinance(db,"owner",{...scope,propertyKey:"p2",action:"VISIBILITY_LIST"}) as any;
+        expect(other.entries).toHaveLength(0);
+        await expect(invoke("VISIBILITY_SAVE",fields)).rejects.toThrow();
+    },30000);
     test("catalog defaults are shared across properties and protected by revision",async()=>{
         const change={kind:"DEPARTMENT",key:"HE0201",value:"Kitchen",revision:0,reason:"Shared default for food"};
         const op=randomUUID();

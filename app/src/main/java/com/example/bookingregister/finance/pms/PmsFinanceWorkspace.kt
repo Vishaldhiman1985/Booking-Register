@@ -1403,7 +1403,7 @@ internal class PmsFinanceWorkspace(
         form.addView(name); form.addView(phone)
         val choose=button("Expense types · ${selected.size}",false) {}
         choose.setOnClickListener {
-            val all=catalog.types
+            val all=catalog.types.filter{(c,t)->catalog.vendorSelectable(c,t)||t.code in selected}
             val checked=all.map { it.second.code in selected }.toBooleanArray()
             AlertDialog.Builder(host).setTitle("Supplier expense types")
                 .setMultiChoiceItems(all.map { "${it.first.name} · ${it.second.name}" }.toTypedArray(),checked) { _,index,value -> checked[index]=value }
@@ -1463,13 +1463,13 @@ internal class PmsFinanceWorkspace(
         }
         fun refreshTypes() {
             val cat=categories.getOrNull(category.selectedItemPosition-1)
-            types=if(cat==null) emptyList() else catalog.allowed(currentVendor()).filter { it.first.code==cat.code }
+            types=if(cat==null) emptyList() else catalog.expenseAllowed(currentVendor()).filter { it.first.code==cat.code }
             type.adapter=adapter(listOf("Select expense type")+types.map { it.second.name })
             type.setSelection(0)
             updateType()
         }
         vendor.onItemSelectedListener=listener {
-            categories=if(vendor.selectedItemPosition==0) emptyList() else catalog.allowed(currentVendor()).map { it.first }.distinctBy { it.code }
+            categories=if(vendor.selectedItemPosition==0) emptyList() else catalog.expenseAllowed(currentVendor()).map { it.first }.distinctBy { it.code }
             category.adapter=adapter(listOf("Select category")+categories.map { it.name })
             category.setSelection(0); refreshTypes()
             if(vendor.selectedItemPosition!=1) payment.setSelection(0)
@@ -1524,7 +1524,7 @@ internal class PmsFinanceWorkspace(
         var choices=catalog.types.take(0)
         fun refresh(){
             val v=vendors[supplier.selectedItemPosition.coerceAtLeast(0)]
-            choices=(catalog.allowed(v)+if(v.id==existing.id)catalog.types.filter{it.second.code==bill.typeCode}else emptyList()).distinctBy{it.second.code}
+            choices=(catalog.expenseAllowed(v)+if(v.id==existing.id)catalog.types.filter{it.second.code==bill.typeCode}else emptyList()).distinctBy{it.second.code}
             type.adapter=adapter(choices.map{"${it.first.name} · ${it.second.name}"})
             type.setSelection(choices.indexOfFirst{it.second.code==bill.typeCode}.coerceAtLeast(0))
         }
@@ -2153,7 +2153,9 @@ internal class PmsFinanceWorkspace(
             try{
                 val raw=store.purchase("CATALOG_DEFAULTS",null,emptyMap())
                 if(!isAttachedToWindow||!sessionValid())return@launch
-                catalog.loadDefaults(raw);catalogDefaultsReady=true;catalogDefaultsError=null
+                val visibility=store.purchase("VISIBILITY_LIST",null,emptyMap())
+                if(!isAttachedToWindow||!sessionValid())return@launch
+                catalog.loadDefaults(raw);catalog.loadVisibility(visibility);catalogDefaultsReady=true;catalogDefaultsError=null
             }catch(e:Exception){if(e is CancellationException)throw e;catalogDefaultsError=e.message?.take(120)?: "Catalog preferences unavailable"}
             if(isAttachedToWindow&&section=="Catalog")render()
         }
@@ -2174,6 +2176,30 @@ internal class PmsFinanceWorkspace(
             val task:suspend ()->Unit={store.purchase("CATALOG_DEFAULT_SAVE",id,fields);loadCatalogDefaults()}
             task
         }
+    }
+
+    private fun expenseVisibility(){
+        val list=catalog.expense.categories.filter{it.code!="HC01"}
+        dialog=AlertDialog.Builder(host).setTitle("Expense visibility · $propertyLabel")
+            .setItems(list.map{it.name}.toTypedArray()){_,index->
+                val c=list[index];val f=col()
+                val enabled=CheckBox(host).apply{text="Show ${c.name}";isChecked=catalog.categoryVisible(c)}
+                f.addView(enabled)
+                val checks=c.types.map{t->t.code to CheckBox(host).apply{text=t.name;isChecked=catalog.typeSetting(c,t)?:t.enabledByDefault;f.addView(this)}}
+                val initial=checks.associate{it.first to it.second.isChecked}
+                val revision=catalog.visibilityRevision(c.code)
+                val id=UUID.randomUUID().toString()
+                saveDialog("Expense visibility",f){
+                    val settings=c.types.mapNotNull{t->
+                        val checked=checks.first{it.first==t.code}.second.isChecked
+                        val previous=catalog.typeSetting(c,t)
+                        if(checked!=initial[t.code]||previous!=null)t.code to checked else null
+                    }.toMap()
+                    val fields=mapOf("category" to c.code,"visible" to enabled.isChecked,"types" to settings,"revision" to revision)
+                    val task:suspend ()->Unit={store.purchase("VISIBILITY_SAVE",id,fields);loadCatalogDefaults()}
+                    task
+                }
+            }.setNegativeButton("Close",null).create().also{it.show()}
     }
 
     private fun saveCatalogRecord(title:String,kind:String,key:String,f:LinearLayout,reason:EditText,value:()->Any){
@@ -2236,6 +2262,7 @@ internal class PmsFinanceWorkspace(
         if(catalogDefaultsError!=null)card.addView(label(catalogDefaultsError.orEmpty(),12f,color=amber))
         if(!catalogDefaultsReady||catalogDefaultsError!=null)card.addView(button("Refresh shared defaults",false){loadCatalogDefaults()})
         card.addView(button("Accounting Standards & Tax Rules",false){accountingRuleHistory()})
+        if(writable&&catalogDefaultsReady)card.addView(button("Expense visibility · $propertyLabel",false){expenseVisibility()})
         card.addView(mode); card.addView(groups); card.addView(query); card.addView(results)
         views.addView(card)
         fun update() {

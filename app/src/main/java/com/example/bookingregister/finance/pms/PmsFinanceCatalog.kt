@@ -28,6 +28,16 @@ internal class PmsFinanceCatalog(context: Context) {
         if (vendor == null) types else if (vendor.archived) emptyList() else types.filter {
             FinanceV25VendorSelectionPolicy.permitted(it.first.code, it.second.code, vendor.typeCodes, null)
         }
+    private var visibility:Map<String,Map<*,*>> = emptyMap()
+    fun loadVisibility(raw:Any?){
+        visibility=PmsPurchaseDecode.list(PmsPurchaseDecode.map(raw),"entries").associateBy{PmsPurchaseDecode.str(it,"category")}
+    }
+    fun visibilityRevision(code:String)=(visibility[code]?.get("revision") as? Number)?.toLong()?:0L
+    fun categoryVisible(category:SmartExpenseCategory)=(visibility[category.code]?.get("visible") as? Boolean)?:category.visibleByDefault
+    fun typeSetting(category:SmartExpenseCategory,type:SmartExpenseType)=((visibility[category.code]?.get("types") as? Map<*,*>)?.get(type.code) as? Boolean)
+    fun typeVisible(category:SmartExpenseCategory,type:SmartExpenseType)=categoryVisible(category)&&(typeSetting(category,type)?:type.enabledByDefault)
+    fun vendorSelectable(category:SmartExpenseCategory,type:SmartExpenseType)=categoryVisible(category)&&(typeSetting(category,type)?:true)
+    fun expenseAllowed(vendor:PmsVendor?)=allowed(vendor).filter{typeVisible(it.first,it.second)}
     private fun row(kind:String,key:String)=preferences[kind+"_"+key]
     private fun value(kind:String,key:String)=row(kind,key)?.get("value") as? Map<*,*>
     val allGroups:List<Pair<HotelPurchaseCategory,Boolean>> get(){
