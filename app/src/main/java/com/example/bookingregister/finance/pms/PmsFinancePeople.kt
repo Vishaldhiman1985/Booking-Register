@@ -12,8 +12,9 @@ internal data class PmsContractTerm(val effective:YearMonth,val amount:Long,val 
 internal data class PmsContract(val id:String,val name:String,val department:String,val typeCode:String,val revision:Long,val terms:List<PmsContractTerm>,val lastMonth:YearMonth?) {
     fun term(period:YearMonth)=if(lastMonth!=null&&period>lastMonth)null else terms.lastOrNull { it.effective<=period }
 }
+internal data class PmsSalaryAllocation(val id:String,val amount:Long,val allocatedOn:LocalDate?)
 internal data class PmsCharge(val id:String,val kind:String,val sourceId:String,val name:String,val department:String,val typeCode:String,val period:YearMonth,
-    val date:LocalDate,val amount:Long,val paid:Long,val government:Long,val governmentPaid:Long,val allocated:Long,val unusedCredits:Int=0,val unresolvedDays:Int=0,val taxMode:String="NONE",val taxSeparate:Boolean=false,val base:Long?=null,val dueDate:LocalDate=date) {
+    val date:LocalDate,val amount:Long,val paid:Long,val government:Long,val governmentPaid:Long,val allocated:Long,val unusedCredits:Int=0,val unresolvedDays:Int=0,val taxMode:String="NONE",val taxSeparate:Boolean=false,val base:Long?=null,val dueDate:LocalDate=date,val salaryAllocations:List<PmsSalaryAllocation> = emptyList()) {
     val isTax get()=kind=="LEASE_TAX"
     val legacyBundledTax get()=kind=="FIXED"&&!taxSeparate&&taxMode=="LANDLORD_GST"
     val expenseAmount get()=if(isTax)0L else if(legacyBundledTax)base?:amount else amount
@@ -34,6 +35,13 @@ internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contract
         val covered=(first.toEpochDay()..last.toEpochDay()).map(LocalDate::ofEpochDay)
         if(!covered.all{record.days[it] in listOf("P","A")})return@mapNotNull null
         FinanceLeaveBankPolicy.month(record.period,e.joined,e.exit,term.rest,covered.count{record.days[it]=="A"},0)
+    }
+    /** Old staging records did not contain allocation dates: do not guess a historical balance. */
+    fun employeeAdvancesAsOf(asOf:LocalDate):List<PmsAdvance>?{
+        val allocations=charges.flatMap{it.salaryAllocations}
+        val relevant=advances.filter{it.date<=asOf}
+        if(relevant.any{a->allocations.filter{it.id==a.id}.sumOf{it.amount}!=a.amount-a.available||allocations.any{it.id==a.id&&it.allocatedOn==null}})return null
+        return relevant.map{a->a.copy(available=a.amount-allocations.filter{it.id==a.id&&it.allocatedOn!!<=asOf}.sumOf{it.amount})}.filter{it.available>0}
     }
     fun payeePlan(sourceId:String,d:LocalDate,amount:Long)=com.example.bookingregister.finance.dev.FinancePayeeAllocationPolicy.plan(
         charges.filter{it.sourceId==sourceId&&!it.isTax&&it.date<=d}.map{com.example.bookingregister.finance.dev.FinancePayeeAllocationPolicy.OpenBill(it.id,it.date.toString(),it.dueDate.toString(),it.due)},amount)
@@ -63,7 +71,8 @@ internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contract
                     (e["exitReview"] as? Map<*,*>)?.let{r->PmsExitReview(r.n("companyDays").toInt(),r.n("companyAmount"),r.n("unresolved").toInt(),r["noticeCompleted"]==true,r.s("reason"))}) },
                 r.rows("contracts").map { e->PmsContract(e.s("id"),e.s("name"),e.s("department"),e.s("typeCode"),e.n("revision"),
                     e.rows("terms").map { t->PmsContractTerm(YearMonth.parse(t.s("effective")),t.n("amount"),t.s("mode"),t.n("rate").toInt(),t.n("day").toInt(),t.s("propertyGst"),t.s("landlordStatus")) },(e["lastMonth"] as? String)?.takeIf{it.isNotBlank()}?.let{YearMonth.parse(it)}) },
-                r.rows("charges").map { c->PmsCharge(c.s("id"),c.s("kind"),c.s("sourceId"),c.s("name"),c.s("department"),c.s("typeCode"),YearMonth.parse(c.s("period")),LocalDate.parse(c.s("date")),c.n("amount"),c.n("paid"),c.n("government"),c.n("governmentPaid"),(c["allocated"] as? Number)?.toLong()?:0L,((c["calculation"] as? Map<*,*>)?.get("unused") as? Number)?.toInt()?:0,((c["calculation"] as? Map<*,*>)?.get("unresolved") as? Number)?.toInt()?:0,(c["taxMode"] as? String)?:"NONE",c["taxSeparate"]==true,(c["base"] as? Number)?.toLong(),(c["dueDate"] as? String)?.let(LocalDate::parse)?:LocalDate.parse(c.s("date"))) },
+                r.rows("charges").map { c->PmsCharge(c.s("id"),c.s("kind"),c.s("sourceId"),c.s("name"),c.s("department"),c.s("typeCode"),YearMonth.parse(c.s("period")),LocalDate.parse(c.s("date")),c.n("amount"),c.n("paid"),c.n("government"),c.n("governmentPaid"),(c["allocated"] as? Number)?.toLong()?:0L,((c["calculation"] as? Map<*,*>)?.get("unused") as? Number)?.toInt()?:0,((c["calculation"] as? Map<*,*>)?.get("unresolved") as? Number)?.toInt()?:0,(c["taxMode"] as? String)?:"NONE",c["taxSeparate"]==true,(c["base"] as? Number)?.toLong(),(c["dueDate"] as? String)?.let(LocalDate::parse)?:LocalDate.parse(c.s("date")),
+                    (if(c["allocations"]==null)emptyList() else c.rows("allocations")).map{a->PmsSalaryAllocation(a.s("id"),a.n("amount"),(a["allocatedOn"] as? String)?.let(LocalDate::parse))}) },
                 r.rows("advances").map { a->PmsAdvance(a.s("id"),a.s("sourceId"),a.s("name"),LocalDate.parse(a.s("date")),a.n("amount"),a.n("available"),a.s("method")) },
                 r.rows("payments").map { p->PmsPeoplePayment(p.s("id"),p.s("chargeId"),p.s("sourceId"),p.s("name"),p.s("party"),LocalDate.parse(p.s("date")),p.n("amount"),p.s("method"),p["groupId"] as? String,(p["groupAmount"] as? Number)?.toLong()) },
                 PmsPurchaseDecode.map(r["foodByDate"]).entries.associate { (k,v)->LocalDate.parse(k as String) to (v as Number).toLong() },

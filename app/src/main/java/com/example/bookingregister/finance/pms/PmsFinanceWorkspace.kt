@@ -639,6 +639,8 @@ internal class PmsFinanceWorkspace(
             if(legacy)controls.addView(label("Earlier staging landlord GST was bundled with rent. Those recorded balances remain unchanged pending review.",12f,color=amber))
         }
         val advanceDate=minOf(to,LocalDate.now())
+        val staffAdvances=accounts?.employeeAdvancesAsOf(advanceDate)
+        if(accounts!=null)controls.addView(label(if(staffAdvances==null)"Historical staff advances unavailable for older undated allocations" else "Staff advances · ${money(staffAdvances.sumOf{it.available})}",13f,color=muted))
         val available=PmsFinanceLedger.availableVendorAdvances(data,advanceDate)
         controls.addView(button("Vendor advances · ${money(available.fold(0L){a,v->Math.addExact(a,v.available)})}",false) {
             val detail=col()

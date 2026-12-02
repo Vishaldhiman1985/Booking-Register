@@ -70,3 +70,6 @@ Original reasoned correction semantics for supplier payments and unallocated adv
 
 ## Checkpoint 13 — oldest-first employee/recurring payee settlement
 Lifetime dues now groups non-tax charges by stable employee or recurring contract identity. The original oldest-first policy previews allocation and an atomic server transaction independently checks the same date/due-date/id order. One cash identity spans all applied invoices; employee and recurring statements group that identity once. Tax stays in its dedicated payment register. Distinct recurring contracts with the same free-text name are not silently merged.
+
+## Checkpoint 14 — dated salary advance reconciliation
+Recording an eligible employee advance after salary issuance applies it to the already-issued salary atomically using the original same-month/partially-used carry-forward rule; no second cash payment is made. All new salary allocation events carry the actual allocation date. Historical staff advance balances use those dates; older staging records with undated allocations explicitly report unavailable historical data rather than inventing a date. The manual salary path now retains its next-month contracted due date.

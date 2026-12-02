@@ -217,8 +217,16 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             await requireEntryOpen(tx,root,d);
             if(!methods.includes(method)||d<e.data.joined||(e.data.exit&&d>e.data.exit))return fail("Invalid advance date or payment method");
             const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
-            if(issued.size>1000||issued.docs.some(x=>String(x.get("period"))>=d.slice(0,7)))return conflict("Salary already issued for advance month or later");
-            tx.create(advances.doc(op),{sourceId:e.ref.id,name:e.data.name,date:d,amount,available:amount,method,reference:string(input.reference,120,0),...audit});
+            if(issued.size>1000)return conflict("Too many salary records");
+            let available=amount,appliedCount=0;
+            for(const c of issued.docs.filter(c=>c.get("kind")==="SALARY").sort((a,b)=>String(a.get("period")).localeCompare(String(b.get("period"))))){
+                const applied=advancePlan(String(c.get("period")),number(c.get("amount"))-number(c.get("paid")),[{id:op,date:d,amount,available}])[0]?.amount||0;
+                if(!applied)continue;
+                if(++appliedCount>200)return conflict("Too many salary allocations");
+                available-=applied;
+                tx.update(c.ref,{paid:c.get("paid")+applied,allocated:(c.get("allocated")||0)+applied,allocations:[...(c.get("allocations")||[]),{id:op,amount:applied,allocatedOn:today()}],...edit});
+            }
+            tx.create(advances.doc(op),{sourceId:e.ref.id,name:e.data.name,date:d,amount,available,method,reference:string(input.reference,120,0),...audit});
             return complete({id:op});
         }
         if(action==="ISSUE_SALARY"){
@@ -228,6 +236,8 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             const terms=(e.data.terms as Bag[]).filter(t=>String(t.effective)<=period).pop();
             if(!terms)return conflict("No salary terms for month");
             const ref=charges.doc("salary_"+e.ref.id+"_"+period);
+            const nextMonth=new Date(period+"-01T00:00:00Z");nextMonth.setUTCMonth(nextMonth.getUTCMonth()+1);
+            const dueDate=nextMonth.toISOString().slice(0,7)+"-"+String(terms.payDay).padStart(2,"0");
             const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
             if(issued.size>1000||issued.docs.some(x=>x.get("kind")==="SALARY"&&String(x.get("period"))>=period))return conflict("Salary already issued for this or later month");
             const bonusDocs=await tx.get(bonuses.where("sourceId","==",e.ref.id).limit(1001));
@@ -242,7 +252,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(plan.length>200)return conflict("Too many advance allocations for one salary");
             const allocated=plan.reduce((t,x)=>t+x.amount,0);
             for(const x of plan){const d=a.docs.find(v=>v.id===x.id)!;tx.update(d.ref,{available:d.get("available")-x.amount,...edit});}
-            tx.create(ref,{kind:"SALARY",sourceId:e.ref.id,name:e.data.name,department:e.data.department,typeCode:"HE0101",period,date:e.data.exit&&e.data.exit.slice(0,7)===period?e.data.exit:end(period),bonusTotal,amount:calc.gross,paid:allocated,government:0,governmentPaid:0,allocated,allocations:plan,calculation:calc,reason,...audit});
+            tx.create(ref,{kind:"SALARY",sourceId:e.ref.id,name:e.data.name,department:e.data.department,typeCode:"HE0101",period,date:e.data.exit&&e.data.exit.slice(0,7)===period?e.data.exit:end(period),dueDate,bonusTotal,amount:calc.gross,paid:allocated,government:0,governmentPaid:0,allocated,allocations:plan.map(a=>({...a,allocatedOn:today()})),calculation:calc,reason,...audit});
             return complete({id:ref.id});
         }
         if(action==="CONTRACT_END"){
@@ -307,7 +317,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                         pendingAdvanceEdits.set(x.id,(pendingAdvanceEdits.get(x.id)??Number(a.available))-x.amount);
                     }
                     allocationWrites+=plan.length;
-                    tx.create(ref,{kind:"SALARY",sourceId:e.id,name:e.name,department:e.department,typeCode:"HE0101",period,date:e.exit&&String(e.exit).slice(0,7)===period?e.exit:end(period),dueDate:due,bonusTotal,amount:calc.gross,paid:allocated,government:0,governmentPaid:0,allocated,allocations:plan,calculation:calc,reason:"Scheduled salary bill on contracted payment date; attendance leave bank separate",...audit});
+                    tx.create(ref,{kind:"SALARY",sourceId:e.id,name:e.name,department:e.department,typeCode:"HE0101",period,date:e.exit&&String(e.exit).slice(0,7)===period?e.exit:end(period),dueDate:due,bonusTotal,amount:calc.gross,paid:allocated,government:0,governmentPaid:0,allocated,allocations:plan.map(a=>({...a,allocatedOn:today()})),calculation:calc,reason:"Scheduled salary bill on contracted payment date; attendance leave bank separate",...audit});
                     created++;
                 }
             }

@@ -45,7 +45,6 @@ describe("native payroll and recurring costs",()=>{
         const salary={employeeId:id,period:m,revision:1,absence:5,extra:0,adjustment:0,reason:""};
         const charge=(await invoke("ISSUE_SALARY",salary)).id;
         await expect(invoke("ISSUE_SALARY",salary)).rejects.toThrow();
-        await expect(invoke("ADVANCE",advance)).rejects.toThrow();
         const pay={chargeId:charge,party:"PAYEE",amount:400000,date,method:"Cash",reference:""};
         const payId=randomUUID();await invoke("PAY",pay,payId);await invoke("PAY",pay,payId);
         await expect(invoke("PAY",{...pay,amount:600001})).rejects.toThrow();
@@ -196,6 +195,17 @@ describe("native payroll and recurring costs",()=>{
         const payments=list.payments.filter((p:any)=>p.groupId===op);
         expect(payments).toHaveLength(2);
         expect(payments.every((p:any)=>p.groupAmount===150000)).toBe(true);
+    },30000);
+
+    test("advance recorded after issuance applies once to the eligible salary without new payment",async()=>{
+        const e=(await invoke("ADD_EMPLOYEE",{name:"Late recorded advance",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:7},randomUUID(),"owner","p3")).id;
+        const salary=(await invoke("ISSUE_SALARY",{employeeId:e,period:m,revision:1,absence:0,extra:0,adjustment:0,reason:""},randomUUID(),"owner","p3")).id;
+        const fields={employeeId:e,date,amount:50000,method:"Cash",reference:"Advance evidence"};
+        const op=randomUUID();await invoke("ADVANCE",fields,op,"owner","p3");await invoke("ADVANCE",fields,op,"owner","p3");
+        const list=await invoke("LIST",{},randomUUID(),"owner","p3");
+        expect(list.charges.find((c:any)=>c.id===salary)).toMatchObject({paid:50000,allocated:50000,allocations:[{id:op,amount:50000,allocatedOn:new Date(Date.now()+330*60000).toISOString().slice(0,10)}]});
+        expect(list.advances.find((a:any)=>a.id===op).available).toBe(0);
+        expect(list.payments.filter((p:any)=>p.sourceId===e)).toHaveLength(0);
     },30000);
 
 });
