@@ -96,6 +96,14 @@ internal class PmsFinanceWorkspace(
     private var pendingOnly=false
     private var duesOnly=false
     private var taxMode=false
+    private var bridgeMode=false
+    private var bridgeMonth=YearMonth.now().minusMonths(1)
+    private var bridgeAssignments:PmsBridgeAssignments?=null
+    private var bridgeStock:PmsStockValuation?=null
+    private var bridgeStockError:String?=null
+    private var bridgeError:String?=null
+    private var bridgeLoading=false
+    private var bridgeJob:Job?=null
     private var taxMonth=YearMonth.now()
     private var taxDocs:List<PmsTaxDocument>?=null
     private var taxHistory:PmsTaxHistory?=null
@@ -156,7 +164,7 @@ internal class PmsFinanceWorkspace(
         listeners = emptyList()
         writeJob?.cancel()
         stockJob?.cancel()
-        peopleJob?.cancel();taxJob?.cancel()
+        peopleJob?.cancel();taxJob?.cancel();bridgeJob?.cancel()
         people=null
         dialog?.dismiss()
         dialog = null
@@ -169,7 +177,7 @@ internal class PmsFinanceWorkspace(
         for (names in listOf(listOf("Expenses","Purchase","Vendors","Catalog"), listOf("Manpower","Fixed costs","Business health"))) {
             val group=row()
             for(name in names) group.addView(button(name, section == name) {
-                section=name;statementVendor=null;pendingOnly=false;duesOnly=false;taxMode=false;taxJob?.cancel()
+                section=name;statementVendor=null;pendingOnly=false;duesOnly=false;taxMode=false;taxJob?.cancel();bridgeMode=false;bridgeJob?.cancel()
                 if(name=="Purchase")purchaseMode="Orders"
                 onSection(name);renderNav()
                 if(name in listOf("Expenses","Manpower","Fixed costs","Business health"))loadPeople() else render()
@@ -601,6 +609,8 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
+        if(bridgeMode){renderProfitBridge(data,p);return}
+        views.addView(button("Departmental profitability review",false){bridgeMode=true;loadProfitBridge()})
         val property=reportSource.propertyNames.keys.single()
         val today=LocalDate.now()
         fun row(id:String,date:LocalDate,period:YearMonth,amount:Long,source:String,department:String,type:String):RecordedBill {
@@ -622,6 +632,87 @@ internal class PmsFinanceWorkspace(
         val reportHost=LinearLayout(host).apply { orientation=VERTICAL }
         views.addView(reportHost,LinearLayout.LayoutParams(-1,-2))
         report.renderInto(reportHost)
+    }
+
+    private fun loadProfitBridge(){
+        bridgeJob?.cancel();bridgeAssignments=null;bridgeStock=null;bridgeStockError=null;bridgeError=null;bridgeLoading=true;render()
+        val selected=bridgeMonth
+        bridgeJob=host.lifecycleScope.launch{
+            try{
+                val assignments=PmsBridgeAssignments.decode(store.purchase("BRIDGE_LIST",null,mapOf("month" to selected.toString())))
+                if(!isAttachedToWindow||!sessionValid()||!bridgeMode||selected!=bridgeMonth)return@launch
+                bridgeAssignments=assignments
+                try{
+                    val stock=PmsStockValuation.decode(store.purchase("VALUATION",null,mapOf("month" to selected.toString())))
+                    if(isAttachedToWindow&&bridgeMode&&selected==bridgeMonth)bridgeStock=stock
+                }catch(e:Exception){if(e is CancellationException)throw e;bridgeStockError=e.message?.take(150)?:"Stock valuation unavailable"}
+            }catch(e:Exception){if(e is CancellationException)throw e;bridgeError=e.message?.take(150)?:"Cost allocations unavailable"}
+            finally{if(isAttachedToWindow&&bridgeMode&&selected==bridgeMonth){bridgeLoading=false;render()}}
+        }
+    }
+    private fun renderProfitBridge(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
+        val assignments=bridgeAssignments
+        views.addView(card().apply{
+            addView(button("‹ Business health",false){bridgeMode=false;bridgeJob?.cancel();render()})
+            addView(label("Departmental profitability review",20f,true,teal))
+            addView(label("Recorded-source review only. Not final profit, tax-adjusted accounts or certified COGS.",13f,color=muted))
+            addView(monthSelector(bridgeMonth){bridgeMonth=it;loadProfitBridge()})
+            if(bridgeLoading)addView(label("Loading cost and revenue evidence…",13f,color=muted))
+            if(bridgeError!=null)addView(label(bridgeError.orEmpty(),13f,color=amber))
+            if(!bridgeLoading)addView(button("Refresh",false){loadProfitBridge()})
+        })
+        if(assignments==null||bridgeLoading)return
+        val property=reportSource.propertyNames.keys.single()
+        val review=runCatching{
+            PmsProfitBridge.review(bridgeMonth,data,p,reportSource.period(bridgeMonth.atDay(1),minOf(bridgeMonth.atEndOfMonth(),LocalDate.now()),property),
+                purchaseOrders,bridgeStock,bridgeStockError,assignments.values,LocalDate.now())
+        }.getOrElse{views.addView(label(it.message?:"Unable to build report",13f,color=amber));return}
+        val r=review.result
+        views.addView(card().apply{
+            addView(label("PMS revenue · ${money(r.importedRevenuePaise)}",16f,true))
+            addView(label("Allocated source costs · ${money(r.allocatedCostPaise)}",14f))
+            addView(label("Excluded inventory purchase bills · ${money(r.excludedInventoryPurchasesPaise)} (${r.excludedInventoryPurchaseCount})",13f,color=muted))
+            addView(label("Unallocated costs · ${money(r.unallocatedPaise)}",14f,true,if(r.unallocatedPaise>0)amber else teal))
+            addView(label(review.stockReview,13f,color=muted));addView(label(review.payrollReview,13f,color=muted))
+        })
+        r.rows.forEach{row->views.addView(card().apply{
+            addView(label(row.center.label,17f,true))
+            addView(label("Revenue ${money(row.revenuePaise)} · Known allocated cost ${money(row.costPaise)}",14f))
+            addView(label("Known-record difference (not profit) · ${money(row.recordedDifferencePaise)}",15f,true,if(r.possibleToInterpret)teal else amber))
+        })}
+        views.addView(card().apply{
+            addView(label("Readiness · ${r.issues.size} unresolved source / allocation issues",15f,true,if(r.issues.isEmpty())teal else amber))
+            r.issues.forEach{addView(label(it,12f,color=amber))}
+            if(assignments.locked)addView(label("Period provisionally locked",13f,true,amber))
+            addView(label("Allocate shared bills and stock consumption to Rooms, Kitchen and Services. Assignments do not post expenses.",13f,color=muted))
+        })
+        review.sources.forEach{source->
+            val saved=assignments.values.firstOrNull{it.sourceKey==source.key}
+            views.addView(card().apply{
+                addView(label(source.title+" · "+money(source.amount),14f,true))
+                addView(label(when{saved==null->"Source department: ${source.suggested?.label?:"Unassigned"}";saved.amountPaise!=source.amount->"Stale allocation — source amount changed";else->"Rooms ${saved.split.roomsBps/100.0}% · Kitchen ${saved.split.kitchenBps/100.0}% · Services ${saved.split.servicesBps/100.0}%"},12f,color=muted))
+                if(writable&&!assignments.locked)addView(button("Review / allocate cost",false){bridgeAllocation(source,saved)})
+            })
+        }
+    }
+    private fun bridgeAllocation(source:PmsProfitBridge.Source,saved:com.example.bookingregister.finance.domain.FinanceV23ProfitBridgePolicy.Assignment?){
+        val policy=com.example.bookingregister.finance.domain.FinanceV23ProfitBridgePolicy
+        val defaults=saved?.split?:source.suggested?.let(policy::single)
+        val f=col()
+        fun percentField(hint:String,bps:Int)=edit(hint,java.math.BigDecimal.valueOf(bps.toLong(),2).toPlainString(),6,true)
+        val rooms=percentField("Rooms %",defaults?.roomsBps?:0);val kitchen=percentField("Kitchen %",defaults?.kitchenBps?:0);val services=percentField("Services %",defaults?.servicesBps?:0)
+        val reason=edit("Allocation basis / reason","",240)
+        f.addView(label(source.title+" · "+money(source.amount),15f,true))
+        listOf(rooms,kitchen,services,reason).forEach{f.addView(it)}
+        val id=UUID.randomUUID().toString()
+        saveDialog("Allocate cost",f){
+            fun bps(e:EditText)=e.text.toString().trim().toBigDecimal().movePointRight(2).intValueExact()
+            val split=com.example.bookingregister.finance.domain.FinanceV23ProfitBridgePolicy.Split(bps(rooms),bps(kitchen),bps(services))
+            val why=reason.text.toString().trim();require(why.length in 8..240){"Provide allocation basis of 8–240 characters"}
+            val fields=mapOf("month" to bridgeMonth.toString(),"sourceKey" to source.key,"amountPaise" to source.amount,"roomsBps" to split.roomsBps,"kitchenBps" to split.kitchenBps,"servicesBps" to split.servicesBps,"reason" to why)
+            val op:suspend ()->Unit={store.purchase("BRIDGE_SAVE",id,fields);if(isAttachedToWindow&&bridgeMode)loadProfitBridge()}
+            op
+        }
     }
 
     private fun currentFinancialStart(): Int = LocalDate.now().let { if (it.monthValue >= 4) it.year else it.year - 1 }

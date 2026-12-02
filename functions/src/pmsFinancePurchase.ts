@@ -181,7 +181,7 @@ function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
 /** Staging-only authenticated transaction handler. No client writes to orders, receipts or counts. */
 export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Promise<unknown>{
     const input=obj(data),hotel=id(input.hotelId),property=id(input.propertyKey),action=str(input.action,30);
-    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY"].includes(action);
+    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST"].includes(action);
     const op=read?"":operationId(input.operationId);
     const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
     return db.runTransaction(async tx=>{
@@ -195,6 +195,56 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         const stamp=FieldValue.serverTimestamp();
         const syncControl=(revisionChange:boolean)=>tx.set(controlRef,{...scope,...c,revision:c.revision+(revisionChange?1:0),closedEnd:c.closedThrough?timestamp(monthEnd(c.closedThrough)):timestamp("1970-01-01"),startDate:c.startMonth?timestamp(c.startMonth+"-01"):timestamp("1970-01-01"),updatedAt:stamp});
         const finish=(result:Bag)=>{tx.create(opRef,{...scope,hash,uid,result,createdAt:stamp});return result;};
+        // V23 evidence-only cost-center assignments. No payable or cash mutation.
+        if(action==="BRIDGE_LIST"||action==="BRIDGE_SAVE"){
+            const period=month(input.month),splits=root.collection("costCenterAssignments");
+            const lock=await tx.get(root.collection("financeEntryLocks").doc(period.slice(0,4)+"_"+Number(period.slice(5,7))));
+            if(action==="BRIDGE_LIST"){
+                const docs=await tx.get(splits.where("month","==",period).limit(5001));
+                if(docs.size>5000)return precondition("Too many cost allocations");
+                return {locked:lock.get("locked")===true,assignments:docs.docs.map(d=>({sourceKey:d.get("sourceKey"),amountPaise:d.get("amountPaise"),roomsBps:d.get("roomsBps"),kitchenBps:d.get("kitchenBps"),servicesBps:d.get("servicesBps")}))};
+            }
+            if(lock.get("locked")===true)return precondition("Month provisionally locked");
+            const sourceKey=str(input.sourceKey,200),amountPaise=int(input.amountPaise,1,Number.MAX_SAFE_INTEGER);
+            const [kind,source,value]=sourceKey.split(":");
+            if(kind==="bill"&&["vendor","charge"].includes(source)&&value){
+                const bill=await tx.get(root.collection(source==="vendor"?"bills":"peopleCharges").doc(id(value)));
+                if(!bill.exists||bill.get("discarded")===true)return precondition("Source bill unavailable");
+                const date=bill.get("date"),billMonth=source==="vendor"?date.toDate().toISOString().slice(0,7):bill.get("period");
+                const inventory=source==="vendor"&&(String(bill.get("notes")??"").startsWith("Purchase Order · ")||mandatoryStock.has(bill.get("typeCode"))&&bill.get("stockPending")===false);
+                const current=source==="vendor"?bill.get("amountPaise"):bill.get("kind")==="LEASE_TAX"?0:bill.get("kind")==="FIXED"&&bill.get("taxMode")==="LANDLORD_GST"&&bill.get("taxSeparate")!==true?(bill.get("base")??bill.get("amount")):bill.get("amount");
+                if(billMonth!==period||inventory||current!==amountPaise)return precondition("Cost source changed or is inventory; refresh");
+            }else if(kind==="stock"&&source&&!value){
+                const approved=await tx.get(root.collection("stockMonths").doc(period));
+                if(!approved.exists)return precondition("Approve stock before allocation");
+                const rows=approved.get("rows") as StockRow[];
+                const receiptDocs=await tx.get(root.collection("stockReceipts").where("month","==",period).limit(5001));
+                if(receiptDocs.size>5000)return precondition("Too many stock receipts");
+                const ids=receiptDocs.docs.map(d=>d.id).sort(),recorded=approved.get("receiptIds") as string[]|undefined;
+                const fresh=stockRows(rows.filter(r=>r.opening>0).map(r=>({itemId:r.itemId,name:r.name,unit:r.unit,department:r.department,quantity:r.opening})),receiptDocs.docs.flatMap(d=>d.get("lines") as Line[]));
+                if(recorded&&JSON.stringify(recorded)!==JSON.stringify(ids)||fresh.length!==rows.length||fresh.some(r=>!rows.some(b=>b.key===r.key&&b.opening===r.opening&&b.received===r.received)))return precondition("Stock receipts changed");
+                const fingerprint=createHash("sha256").update(JSON.stringify([period,approved.get("approvedAt")?.toMillis(),rows,ids])).digest("hex");
+                const items=valuationLines(rows),costs=await tx.get(approved.ref.collection("costEvidence").limit(3001));
+                if(costs.size>3000||items.some(r=>costs.docs.find(d=>d.id===r.itemId)?.get("fingerprint")!==fingerprint))return precondition("Complete stock cost evidence first");
+                const row=items.find(r=>r.itemId===source),evidence=costs.docs.find(d=>d.id===source);
+                if(!row||!evidence)return precondition("Stock item unavailable");
+                const rate=stockCostEvidence(row,evidence.data()),scale=1000000n,available=BigInt(row.opening)+BigInt(row.received);
+                const opening=BigInt(row.opening)*BigInt(rate.openingUnitPaise??0),received=BigInt(row.received)*BigInt(rate.receivedUnitPaise??0);
+                const round=(n:bigint,d:bigint)=>(n*2n+d)/(d*2n);
+                const total=round(opening,scale)+round(received,scale);
+                // Match original 12-place HALF_UP quotient then paise rounding.
+                const precision=1000000000000n;
+                const closing=available===0n?0n:round(round((opening+received)*BigInt(row.closing??0)*precision,available*scale),precision);
+                const consumption=total-(closing>total?total:closing);
+                if(consumption!==BigInt(amountPaise))return precondition("Stock consumed value changed; refresh");
+            }else return invalid("Unknown allocation source");
+            const roomsBps=int(input.roomsBps,0,10000),kitchenBps=int(input.kitchenBps,0,10000),servicesBps=int(input.servicesBps,0,10000),reason=str(input.reason,240,8);
+            if(roomsBps+kitchenBps+servicesBps!==10000)return invalid("Cost allocation must total 100.00%");
+            const ref=splits.doc(createHash("sha256").update(JSON.stringify([period,sourceKey])).digest("hex")),previous=await tx.get(ref);
+            const after={...scope,month:period,sourceKey,amountPaise,roomsBps,kitchenBps,servicesBps};
+            tx.set(ref,{...after,updatedAt:stamp,updatedByUid:uid});
+            return finish({sourceKey,reason,before:previous.data()??null,after});
+        }
         // V21 documentary register, distinct from rent tax, bills and cash ledgers.
         if(action.startsWith("TAX_")){
             const evidence=root.collection("taxEvidence");

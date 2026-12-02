@@ -137,6 +137,17 @@ describe("native property purchasing and stock",()=>{
         await invoke("SAVE_COST",costFields);
         const priced=await executePmsFinance(db,"owner",{...scope,action:"VALUATION",month:m}) as any;
         expect(priced.items.find((r:any)=>r.itemId==="rice").evidence.receivedUnitPaise).toBe(2000);
+        const split={month:m,sourceKey:"stock:rice",amountPaise:16500,roomsBps:0,kitchenBps:10000,servicesBps:0,reason:"Kitchen stock allocation"};
+        await expect(invoke("BRIDGE_SAVE",split)).rejects.toThrow();
+        for(const item of priced.items.filter((r:any)=>r.itemId!=="rice")){
+            await invoke("SAVE_COST",{...costFields,itemId:item.itemId,evidence});
+        }
+        await expect(invoke("BRIDGE_SAVE",{...split,amountPaise:16501})).rejects.toThrow();
+        await expect(invoke("BRIDGE_SAVE",{...split,kitchenBps:9999})).rejects.toThrow();
+        await invoke("BRIDGE_SAVE",split);
+        const bridge=await executePmsFinance(db,"owner",{...scope,action:"BRIDGE_LIST",month:m}) as any;
+        expect(bridge.assignments).toEqual([expect.objectContaining({sourceKey:"stock:rice",amountPaise:16500,kitchenBps:10000})]);
+
         const approved=await preview();expect(approved.canAmendClosing).toBe(true);
         const corrected={month:m,revision:approved.revision,reason:"Verified physical recount",manager:"Manager",counts:approved.rows.map((r:any)=>({key:r.key,quantity:r.itemId==="rice"?q(4):0}))};
         const amendment=await invoke("AMEND_CLOSING",corrected);
@@ -146,6 +157,7 @@ describe("native property purchasing and stock",()=>{
         expect(revised.fingerprint).not.toBe(priced.fingerprint);
         expect(revised.items.find((r:any)=>r.itemId==="rice").evidence.fingerprint).toBe(priced.fingerprint);
         await expect(invoke("SAVE_COST",costFields)).rejects.toThrow();
+        await expect(invoke("BRIDGE_SAVE",split)).rejects.toThrow();
         await expect(invoke("AMEND_CLOSING",corrected)).rejects.toThrow();
         await expect(invoke("AMEND_OPENING",{month:m,revision:approved.revision,lines:[],reason:"Not allowed"})).rejects.toThrow();
         await expect(invoke("CREATE_STOCK_BILL",manualFields)).rejects.toThrow();
