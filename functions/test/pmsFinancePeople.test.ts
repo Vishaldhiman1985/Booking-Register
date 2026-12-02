@@ -65,4 +65,19 @@ describe("native payroll and recurring costs",()=>{
         await invoke("CONTRACT_END",{contractId:fixed,revision:1,lastMonth:m});
         await expect(invoke("ISSUE_FIXED",{contractId:fixed,period:new Date(Date.now()+330*60000).toISOString().slice(0,7),revision:2})).rejects.toThrow();
     },30000);
+    test("recurring issue catches up, clamps due dates and is replay safe",async()=>{
+        const current=new Date(Date.now()+330*60000).toISOString().slice(0,7);
+        const fields={name:"Electricity",department:"Administration",typeCode:"HE0501",effective:m,amount:100000,mode:"NONE",rate:0,day:31,propertyGst:"UNKNOWN",landlordStatus:"UNKNOWN"};
+        const contract=(await invoke("ADD_CONTRACT",fields,randomUUID(),"owner","p2")).id;
+        await expect(invoke("SYNC_RECURRING",{},randomUUID(),"staff","p2")).rejects.toThrow();
+        const op=randomUUID();
+        expect(await invoke("SYNC_RECURRING",{},op,"owner","p2")).toEqual({created:2,more:false});
+        expect(await invoke("SYNC_RECURRING",{},op,"owner","p2")).toEqual({created:2,more:false});
+        expect(await invoke("SYNC_RECURRING",{},randomUUID(),"owner","p2")).toEqual({created:0,more:false});
+        const list=await invoke("LIST",{},randomUUID(),"owner","p2");
+        expect(list.charges.filter((c:any)=>c.sourceId===contract).map((c:any)=>c.period).sort()).toEqual([m,current]);
+        expect(list.charges.find((c:any)=>c.period===m).date).toBe(new Date(Date.parse(current+"-01")-86400000).toISOString().slice(0,10));
+        expect((await invoke("LIST")).charges.some((c:any)=>c.sourceId===contract)).toBe(false);
+    },30000);
+
 });

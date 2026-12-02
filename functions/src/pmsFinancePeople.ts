@@ -58,10 +58,10 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
         const employees=root.collection("peopleEmployees"), plans=root.collection("peopleContracts"),
             charges=root.collection("peopleCharges"), advances=root.collection("peopleAdvances"), payments=root.collection("peoplePayments");
         const opRef=root.collection("peopleOperations").doc(op||"read");
-        const all=async (c:FirebaseFirestore.CollectionReference)=>{
+        const all=async (c:FirebaseFirestore.CollectionReference):Promise<(Bag & {id:string})[]>=>{
             const docs=(await tx.get(c.limit(5001))).docs;
             if(docs.length>5000)return conflict("Too many records for this view; contact support");
-            return docs.map(d=>({id:d.id,...d.data()}));
+            return docs.map(d=>({...d.data(),id:d.id}));
         };
         if(read){
             const [e,p,c,a,m]=await Promise.all([all(employees),all(plans),all(charges),all(advances),all(payments)]);
@@ -164,6 +164,35 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             }
             tx.create(plans.doc(op),{name:string(input.name),department:department(input.department),typeCode:type,lastMonth:"",terms:[term],revision:1,...audit});
             return complete({id:op});
+        }
+        if(action==="SYNC_RECURRING"){
+            // Original issueThrough: every month from start to current month, inclusive,
+            // respecting end month and effective revisions. Stable IDs prevent duplicates.
+            const current=today().slice(0,7);
+            const earliest=String(Number(current.slice(0,4))-12)+current.slice(4);
+            const [contracts,issued]=await Promise.all([all(plans),all(charges)]);
+            const existingIds=new Set(issued.map(c=>c.id));
+            let created=0,more=false;
+            for(const c of contracts){
+                const terms=c.terms as Bag[];
+                const start=String(terms[0].effective);
+                let period=start>earliest?start:earliest;
+                while(period<=current&&(!c.lastMonth||period<=String(c.lastMonth))){
+                    const ref=charges.doc("fixed_"+c.id+"_"+period);
+                    if(!existingIds.has(ref.id)){
+                        if(created>=200){more=true;break;}
+                        const term=terms.filter(t=>String(t.effective)<=period).pop()!;
+                        const split=leaseSplit(Number(term.amount),String(term.mode),Number(term.rate));
+                        const due=period+"-"+String(Math.min(Number(term.day),Number(end(period).slice(-2)))).padStart(2,"0");
+                        tx.create(ref,{kind:"FIXED",sourceId:c.id,name:c.name,department:c.department,typeCode:c.typeCode,period,date:due,amount:split.payee,paid:0,government:split.government,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,propertyGst:term.propertyGst,landlordStatus:term.landlordStatus,...audit});
+                        created++;
+                    }
+                    const next=new Date(period+"-01T00:00:00Z");
+                    next.setUTCMonth(next.getUTCMonth()+1);period=next.toISOString().slice(0,7);
+                }
+                if(more)break;
+            }
+            return complete({created,more});
         }
         if(action==="ISSUE_FIXED"){
             const c=await target(plans,input.contractId),period=month(input.period);

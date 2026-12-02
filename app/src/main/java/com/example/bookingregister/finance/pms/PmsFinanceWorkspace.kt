@@ -168,6 +168,18 @@ internal class PmsFinanceWorkspace(
         peopleLoading=true;people=null;peopleError=null;render()
         peopleJob=host.lifecycleScope.launch {
             try {
+                if(writable){
+                    verifyWrite()
+                    var more=true
+                    var batches=0
+                    while(more && batches<26 && isAttachedToWindow && sessionValid()){
+                        val response=store.people("SYNC_RECURRING",UUID.randomUUID().toString()) as? Map<*,*>
+                            ?: error("Recurring issue response unavailable")
+                        more=response["more"] as? Boolean ?: error("Recurring issue response invalid")
+                        batches++
+                    }
+                    check(!more){"Recurring expense issue incomplete; refresh accounts"}
+                }
                 val result=PmsPeopleSnapshot.decode(store.people("LIST",null))
                 if(isAttachedToWindow&&sessionValid())people=result
             } catch(e:Exception) {
