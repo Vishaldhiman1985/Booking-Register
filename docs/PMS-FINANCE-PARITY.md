@@ -106,3 +106,6 @@ Removed the unused Gradle Java auto-provisioning plugin from the development bra
 
 ## Checkpoint 24 — original unpaid expense reclassification
 Restore the original protection against ordinary editing of settled and received-stock bills. Unpaid manual expenses can change supplier, permitted expense type, department, date, amount, GST status and remarks with a reason. The server derives the category, validates the property supplier, recalculates pending stock and preserves before/after evidence. Reversed payment records retain their historical identities and do not prevent correcting the now-unpaid expense; active settlement and confirmed stock still block edits. Discard retains its stricter no-payment-history requirement.
+
+## Checkpoint 25 — original accounting rule proposal and history
+The original validation policy and tests are retained. Native Catalog now has Accounting Standards & Tax Rules, with pending ledger-mapping and GST/TDS policy-note proposals, future effective dates, source and reason, independent per-type/kind revision sequence and the latest 40 proposals. Proposals are scoped to the selected property, persisted via an authorized idempotent transaction, and never change the global master, tax rates or financial postings. No approval or activation action exists.

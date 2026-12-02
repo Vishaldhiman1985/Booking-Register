@@ -27,6 +27,8 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.example.bookingregister.finance.dev.FinanceDemoAccountingRulePolicy
+import com.example.bookingregister.finance.dev.FinanceDemoAccountingRuleProposal
 import com.example.bookingregister.finance.dev.FinanceActivityPolicy
 import com.example.bookingregister.finance.dev.FinanceGlobalCatalogDefaults
 import com.example.bookingregister.finance.dev.FinanceOrderItemSearch
@@ -2035,6 +2037,60 @@ internal class PmsFinanceWorkspace(
         }else send()
     }
 
+    private fun accountingRuleHistory(){
+        if(!sessionValid())return
+        host.lifecycleScope.launch{
+            try{
+                val result=PmsPurchaseDecode.map(store.purchase("RULE_LIST",null,emptyMap()))
+                if(!isAttachedToWindow||!sessionValid())return@launch
+                val content=col()
+                content.addView(label("Pending CA proposals only. No rule is approved or applied; no tax rates are bundled.",13f,true,amber))
+                val rows=(result["proposals"] as? List<*>).orEmpty()
+                if(rows.isEmpty())content.addView(label("No proposals submitted yet.",13f))
+                rows.forEach{raw->
+                    val r=PmsPurchaseDecode.map(raw)
+                    content.addView(label("${r["typeCode"]} · ${r["ruleKind"]} · v${r["revisionNumber"]}",15f,true,teal))
+                    content.addView(label("${r["status"]} · From ${r["effectiveFrom"]}",12f))
+                    content.addView(label("Proposed: ${r["proposedValue"]} → ${r["proposedGroup"]}",13f))
+                    content.addView(label("Source: ${r["sourceReference"]}",12f))
+                    content.addView(label("Reason: ${r["reason"]}",12f))
+                }
+                val builder=AlertDialog.Builder(host).setTitle("Accounting Standards & Tax Rules")
+                    .setView(ScrollView(host).apply{addView(content)}).setNegativeButton("Close",null)
+                if(writable)builder.setPositiveButton("New proposal"){_,_->accountingRuleForm()}
+                dialog=builder.create().also{it.show()}
+            }catch(e:Exception){if(e is CancellationException)throw e;Toast.makeText(host,e.message?:"Proposal history unavailable",Toast.LENGTH_LONG).show()}
+        }
+    }
+    private fun accountingRuleForm(){
+        val f=col();val entries=catalog.expense.allTypes
+        val type=spinner(entries.map{"${it.first.name} · ${it.second.name}"})
+        val kind=spinner(listOf("CA ledger mapping","GST/TDS policy note"))
+        val hint=label("",12f,color=muted)
+        type.onItemSelectedListener=listener{hint.text="Master mapping hint: ${entries[type.selectedItemPosition].second.accountingHint} (unverified seed)"}
+        val proposed=edit("Proposed ledger / policy note","",160)
+        val group=edit("Proposed statutory group / tax domain","",100)
+        val effective=edit("Effective from (YYYY-MM-DD)",LocalDate.now().toString(),10).apply{
+            isFocusable=false;isClickable=true
+            setOnClickListener{
+                val d=LocalDate.parse(text.toString())
+                DatePickerDialog(host,{_,y,m,day->setText(LocalDate.of(y,m+1,day).toString())},d.year,d.monthValue-1,d.dayOfMonth).show()
+            }
+        }
+        val source=edit("CA reference / notification","",240)
+        val reason=edit("Reason","",240)
+        listOf<View>(type,kind,hint,proposed,group,effective,source,reason,label("Pending review only. Nothing will be applied to accounts.",13f,true,amber)).forEach{f.addView(it)}
+        val id=UUID.randomUUID().toString()
+        saveDialog("Save pending proposal",f){
+            val selected=entries[type.selectedItemPosition].second
+            val p=FinanceDemoAccountingRuleProposal(id,selected.code,if(kind.selectedItemPosition==0)FinanceDemoAccountingRulePolicy.LEDGER else FinanceDemoAccountingRulePolicy.TAX,0,selected.accountingHint,proposed.text.toString().trim(),group.text.toString().trim(),effective.text.toString(),source.text.toString().trim(),reason.text.toString().trim(),FinanceDemoAccountingRulePolicy.PENDING,System.currentTimeMillis())
+            FinanceDemoAccountingRulePolicy.validate(p)
+            val fields=mapOf("typeCode" to p.typeCode,"ruleKind" to p.ruleKind,"previousMappingHint" to p.previousMappingHint,"proposedValue" to p.proposedValue,"proposedGroup" to p.proposedGroup,"effectiveFrom" to p.effectiveFrom,"sourceReference" to p.sourceReference,"reason" to p.reason,"status" to p.status)
+            val task:suspend ()->Unit={store.purchase("RULE_SUBMIT",id,fields);Toast.makeText(host,"Proposal saved; not approved or applied",Toast.LENGTH_LONG).show()}
+            task
+        }
+    }
+
     private fun renderCatalog() {
         val card=card()
         val mode=spinner(listOf("Expense categories & types","Purchase items"))
@@ -2042,6 +2098,7 @@ internal class PmsFinanceWorkspace(
         val groups=spinner(HotelPurchaseCatalog.categories.map { it.name })
         val results=col()
         card.addView(label("Global catalog",19f,true))
+        card.addView(button("Accounting Standards & Tax Rules",false){accountingRuleHistory()})
         card.addView(mode); card.addView(groups); card.addView(query); card.addView(results)
         views.addView(card)
         fun update() {

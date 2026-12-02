@@ -32,6 +32,22 @@ describe("native property purchasing and stock",()=>{
         await root.collection("vendors").doc(vendorId).set({hotelRemoteId:"finance-test",propertyKey:"p1",name:"Supplier",typeCodes:["HE0201","HE0403"],archived:false});
     });
     afterAll(async()=>{await deleteApp(app)});
+    test("accounting rule proposals are pending, versioned, scoped, and never applied",async()=>{
+        const fields={typeCode:"HE1003",ruleKind:"LEDGER_MAPPING",previousMappingHint:"Other expenses",proposedValue:"Communication charges",proposedGroup:"Other expenses",effectiveFrom:"2027-04-01",sourceReference:"CA paper WP-27",reason:"Reviewed proposed change",status:"PENDING_CA_REVIEW"};
+        const op=randomUUID();
+        await expect(invoke("RULE_SUBMIT",fields,randomUUID(),"staff")).rejects.toThrow();
+        await expect(invoke("RULE_SUBMIT",{...fields,status:"APPROVED"})).rejects.toThrow();
+        await expect(invoke("RULE_SUBMIT",{...fields,effectiveFrom:"2027-02-30"})).rejects.toThrow();
+        await expect(invoke("RULE_SUBMIT",{...fields,reason:"short"})).rejects.toThrow();
+        expect((await invoke("RULE_SUBMIT",fields,op)).revisionNumber).toBe(1);
+        expect((await invoke("RULE_SUBMIT",fields,op)).revisionNumber).toBe(1);
+        expect((await invoke("RULE_SUBMIT",fields)).revisionNumber).toBe(2);
+        const result=await executePmsFinance(db,"owner",{...scope,action:"RULE_LIST"}) as any;
+        expect(result.proposals).toHaveLength(2);
+        expect(result.proposals.every((p:any)=>p.status==="PENDING_CA_REVIEW")).toBe(true);
+        const other=await executePmsFinance(db,"owner",{...scope,propertyKey:"p2",action:"RULE_LIST"}) as any;
+        expect(other.proposals).toHaveLength(0);
+    },30000);
     test("tax evidence is property-scoped, auditable and separate from cash postings",async()=>{
         const fields={kind:"OUTPUT_GST",date,documentRef:"TAX-123",party:"Guest",propertyLabel:"Test Hotel",amountPaise:10000,gstin:"",section:"",note:"Declared evidence"};
         const before=(await root.collection("payments").get()).size;

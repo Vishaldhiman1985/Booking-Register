@@ -181,7 +181,7 @@ function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
 /** Staging-only authenticated transaction handler. No client writes to orders, receipts or counts. */
 export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Promise<unknown>{
     const input=obj(data),hotel=id(input.hotelId),property=id(input.propertyKey),action=str(input.action,30);
-    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST","AUDIT_REVIEW_LIST"].includes(action);
+    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST","AUDIT_REVIEW_LIST","RULE_LIST"].includes(action);
     const op=read?"":operationId(input.operationId);
     const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
     return db.runTransaction(async tx=>{
@@ -195,6 +195,27 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         const stamp=FieldValue.serverTimestamp();
         const syncControl=(revisionChange:boolean)=>tx.set(controlRef,{...scope,...c,revision:c.revision+(revisionChange?1:0),closedEnd:c.closedThrough?timestamp(monthEnd(c.closedThrough)):timestamp("1970-01-01"),startDate:c.startMonth?timestamp(c.startMonth+"-01"):timestamp("1970-01-01"),updatedAt:stamp});
         const finish=(result:Bag)=>{tx.create(opRef,{...scope,hash,uid,result,createdAt:stamp});return result;};
+        // Original pending CA review workflow. This never changes a catalog or posting rule.
+        if(action==="RULE_LIST"||action==="RULE_SUBMIT"){
+            const proposals=root.collection("accountingRuleProposals");
+            if(action==="RULE_LIST"){
+                const rows=await tx.get(proposals.orderBy("submittedAt","desc").limit(40));
+                return {proposals:rows.docs.map(d=>({id:d.id,...d.data(),submittedAt:d.get("submittedAt")?.toMillis()??0}))};
+            }
+            const typeCode=str(input.typeCode,12),ruleKind=str(input.ruleKind,24);
+            if(!typeCategories[typeCode]&&!["HE0101", "HE0102", "HE0103", "HE0104", "HE0105", "HE0106", "HE0107", "HE0108", "HE0109", "HE0110", "HE0111", "HE0112", "HE0113"].includes(typeCode))return invalid("Invalid expense type code");
+            if(!["LEDGER_MAPPING","TAX_POLICY_NOTE"].includes(ruleKind)||input.status!=="PENDING_CA_REVIEW")return invalid("Only pending proposals are allowed");
+            const previousMappingHint=str(input.previousMappingHint,240,0),proposedValue=str(input.proposedValue,160,3),proposedGroup=str(input.proposedGroup,100,2);
+            const effectiveFrom=str(input.effectiveFrom,10),day=new Date(effectiveFrom+"T00:00:00Z");
+            if(!/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)||!Number.isFinite(day.getTime())||day.toISOString().slice(0,10)!==effectiveFrom||day.getUTCFullYear()<2020||day.getUTCFullYear()>2100)return invalid("Invalid effective date");
+            const sourceReference=str(input.sourceReference,240,5),reason=str(input.reason,240,8);
+            const counter=root.collection("accountingRuleRevisions").doc(typeCode+"_"+ruleKind),prior=await tx.get(counter);
+            const revisionNumber=int((prior.get("revisionNumber")??0)+1,1,999999999);
+            const record={...scope,typeCode,ruleKind,previousMappingHint,proposedValue,proposedGroup,effectiveFrom,sourceReference,reason,status:"PENDING_CA_REVIEW",revisionNumber,submittedAt:stamp,submittedByUid:uid};
+            tx.create(proposals.doc(op),record);
+            tx.set(counter,{revisionNumber});
+            return finish({id:op,revisionNumber,eventType:"SUBMITTED"});
+        }
         // V24 provisional review receipt, not an approval, lock or final close.
         if(action==="AUDIT_REVIEW_LIST"||action==="AUDIT_RECORD"){
             const period=month(input.month),reviewRef=root.collection("auditReviewReceipts");
