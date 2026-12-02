@@ -1487,17 +1487,43 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun manualCorrection(bill:PmsBill){
+        val current=snapshot ?: return
+        if(bill.paid>0L || current.payments.any{it.billId==bill.id&&it.reversedOn==null} ||
+            catalog.config(bill.typeCode).stockable&&!bill.stockPending || bill.vendorId==RANDOM_PURCHASE){
+            AlertDialog.Builder(host).setTitle("Expense correction protected")
+                .setMessage("Correct recorded payments or confirmed stock through the ledger first. Random purchases are immediately paid.")
+                .setPositiveButton("Close",null).show()
+            return
+        }
         val f=col();val amount=edit("Corrected amount (₹)",java.math.BigDecimal.valueOf(bill.amount,2).toPlainString(),18,true)
         val date=dateField(bill.date);val gst=CheckBox(host).apply{text="GST bill";isChecked=bill.gstBill}
         val notes=edit("Invoice remarks",bill.notes,500);val reason=edit("Correction reason","",240)
-        val discard=CheckBox(host).apply{text="Discard erroneous unpaid bill";isEnabled=bill.paid==0L}
-        f.addView(label("Corrections retain payment and stock history. Received stock and PO bills are source-locked.",13f))
-        listOf(amount,date,gst,notes,reason,discard).forEach{f.addView(it)}
+        val discard=CheckBox(host).apply{text="Discard erroneous unpaid bill";isEnabled=current.payments.none{it.billId==bill.id}}
+        val existing=current.vendors.firstOrNull{it.id==bill.vendorId} ?: PmsVendor(bill.vendorId,bill.vendorName,archived=true)
+        val vendors=listOf(existing)+current.vendors.filter{it.id!=existing.id&&!it.archived&&it.typeCodes.isNotEmpty()}
+        val supplier=spinner(vendors.map{it.name});val type=spinner(emptyList())
+        val dept=spinner(FinanceGlobalCatalogDefaults.departments)
+        var choices=catalog.types.take(0)
+        fun refresh(){
+            val v=vendors[supplier.selectedItemPosition.coerceAtLeast(0)]
+            choices=(catalog.allowed(v)+if(v.id==existing.id)catalog.types.filter{it.second.code==bill.typeCode}else emptyList()).distinctBy{it.second.code}
+            type.adapter=adapter(choices.map{"${it.first.name} · ${it.second.name}"})
+            type.setSelection(choices.indexOfFirst{it.second.code==bill.typeCode}.coerceAtLeast(0))
+        }
+        supplier.onItemSelectedListener=listener{refresh()}
+        type.onItemSelectedListener=listener{
+            val selected=choices.getOrNull(type.selectedItemPosition)
+            val d=if(selected?.second?.code==bill.typeCode)bill.department else selected?.let{catalog.config(it.second.code).department}
+            dept.setSelection(FinanceGlobalCatalogDefaults.departments.indexOf(d ?: bill.department).coerceAtLeast(0))
+        }
+        refresh()
+        f.addView(label("Unpaid manual expenses may be corrected with a reason. Confirmed stock and PO bills are source-locked.",13f))
+        listOf<View>(supplier,type,dept,amount,date,gst,notes,reason,discard).forEach{f.addView(it)}
         val op=UUID.randomUUID().toString()
         saveDialog("Correct manual expense",f){
             val fields=mapOf("billId" to bill.id,"revision" to bill.revision,"reason" to reason.text.toString())
             val action=if(discard.isChecked)"DISCARD_MANUAL_BILL" else "EDIT_MANUAL_BILL"
-            val payload=if(discard.isChecked)fields else fields+mapOf("amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"date" to date.text.toString(),"gst" to gst.isChecked,"notes" to notes.text.toString())
+            val payload=if(discard.isChecked)fields else fields+mapOf("amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"date" to date.text.toString(),"gst" to gst.isChecked,"notes" to notes.text.toString(),"vendorId" to vendors[supplier.selectedItemPosition].id,"typeCode" to (choices.getOrNull(type.selectedItemPosition) ?: error("Select expense type")).second.code,"department" to FinanceGlobalCatalogDefaults.departments[dept.selectedItemPosition])
             val task:suspend ()->Unit={store.purchase(action,op,payload);Unit}
             task
         }

@@ -245,10 +245,22 @@ describe("native property purchasing and stock",()=>{
         await invoke("EDIT_MANUAL_BILL",fields,op,"owner",target);
         await invoke("EDIT_MANUAL_BILL",fields,op,"owner",target);
         expect((await r.collection("bills").doc(billId).get()).get("amountPaise")).toBe(12000);
+        const newVendor=randomUUID();
+        await r.collection("vendors").doc(newVendor).set({name:"New supplier",typeCodes:["HE0403"],archived:false});
+        const correction={...fields,revision:2,vendorId:newVendor,typeCode:"HE0403",department:"Kitchen"};
+        await expect(invoke("EDIT_MANUAL_BILL",{...correction,typeCode:"HE0201"},randomUUID(),"owner",target)).rejects.toThrow();
+        await invoke("EDIT_MANUAL_BILL",correction,randomUUID(),"owner",target);
+        const updated=await r.collection("bills").doc(billId).get();
+        expect(updated.get("vendorId")).toBe(newVendor);
+        expect(updated.get("categoryCode")).toBe("HC04");
+        expect(updated.get("stockPending")).toBe(true);
+        await r.collection("bills").doc(billId).update({paidPaise:100});
+        await expect(invoke("EDIT_MANUAL_BILL",{...correction,revision:3},randomUUID(),"owner",target)).rejects.toThrow();
+        await r.collection("bills").doc(billId).update({paidPaise:0});
         await expect(invoke("EDIT_MANUAL_BILL",fields,randomUUID(),"owner",target)).rejects.toThrow();
-        await invoke("DISCARD_MANUAL_BILL",{billId,revision:2,reason:"Duplicate erroneous bill"},randomUUID(),"owner",target);
+        await invoke("DISCARD_MANUAL_BILL",{billId,revision:3,reason:"Duplicate erroneous bill"},randomUUID(),"owner",target);
         expect((await r.collection("bills").doc(billId).get()).get("discarded")).toBe(true);
-        await expect(invoke("EDIT_MANUAL_BILL",{...fields,revision:3},randomUUID(),"owner",target)).rejects.toThrow();
+        await expect(invoke("EDIT_MANUAL_BILL",{...fields,revision:4},randomUUID(),"owner",target)).rejects.toThrow();
     },30000);
 
 });

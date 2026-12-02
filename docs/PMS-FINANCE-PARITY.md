@@ -103,3 +103,6 @@ The unchanged original V24 exception policy and tests are included. Native Busin
 
 ### Staging verification reliability
 Removed the unused Gradle Java auto-provisioning plugin from the development branch: the build and Kotlin target are explicitly JDK 17, and setup-java supplies it. CI had intermittent plugin resolution failures and Robolectric runtime Maven download failures. The unit-test configuration now explicitly selects Maven Central's canonical repository for Robolectric dependency downloads. No test is skipped and no application runtime behavior is changed.
+
+## Checkpoint 24 — original unpaid expense reclassification
+Restore the original protection against ordinary editing of settled and received-stock bills. Unpaid manual expenses can change supplier, permitted expense type, department, date, amount, GST status and remarks with a reason. The server derives the category, validates the property supplier, recalculates pending stock and preserves before/after evidence. Reversed payment records retain their historical identities and do not prevent correcting the now-unpaid expense; active settlement and confirmed stock still block edits. Discard retains its stricter no-payment-history requirement.

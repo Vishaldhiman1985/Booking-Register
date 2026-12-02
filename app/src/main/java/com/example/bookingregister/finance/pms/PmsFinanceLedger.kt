@@ -37,7 +37,7 @@ internal data class PmsLedgerSnapshot(
         val byBill = bills.associateBy { it.id }
         if (payments.any {
                 val bill = byBill[it.billId]
-                bill == null || bill.vendorId != it.vendorId || it.amount <= 0L || it.date < bill.date
+                bill == null || it.amount <= 0L || (it.reversedOn == null && (bill.vendorId != it.vendorId || it.date < bill.date))
             }) return false
         if (payments.any { (it.groupId == null) != (it.groupAmount == null) }) return false
         if (payments.filter { it.groupId != null }.groupBy { it.groupId }.values.any { group ->

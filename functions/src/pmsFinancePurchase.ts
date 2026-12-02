@@ -478,10 +478,10 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             const [bill,order,events]=await Promise.all([tx.get(ref),tx.get(orders.doc(billId)),tx.get(root.collection("payments").where("billId","==",billId).limit(1001))]);
             if(!bill.exists||order.exists||bill.get("discarded")===true||bill.get("revision")!==int(input.revision,1,999999999))return precondition("Manual bill unavailable or changed");
             if(events.size>1000)return precondition("Too much payment history");
-            const oldDate=bill.get("date").toDate().toISOString().slice(0,10),reason=str(input.reason,240);
+            const oldDate=bill.get("date").toDate().toISOString().slice(0,10),reason=str(input.reason,240,3);
             await requireEntryOpen(tx,root,oldDate);
             const linked=mandatoryStock.has(bill.get("typeCode"))&&bill.get("stockPending")!==true;
-            const before={amount:bill.get("amountPaise"),date:oldDate,gst:bill.get("gstBill"),notes:bill.get("notes"),revision:bill.get("revision")};
+            const before={amount:bill.get("amountPaise"),date:oldDate,gst:bill.get("gstBill"),notes:bill.get("notes"),revision:bill.get("revision"),vendorId:bill.get("vendorId"),vendorName:bill.get("vendorName"),typeCode:bill.get("typeCode"),categoryCode:bill.get("categoryCode")??typeCategories[bill.get("typeCode")],department:bill.get("department")??"",stockPending:bill.get("stockPending")===true};
             if(action==="DISCARD_MANUAL_BILL"){
                 if(linked||events.size||bill.get("paidPaise")!==0)return precondition("Payment or received stock history requires supervised correction");
                 tx.update(ref,{discarded:true,stockPending:false,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
@@ -490,12 +490,23 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             }
             const amount=int(input.amount,1,100_000_000_000),date=businessDate(input.date),gst=bool(input.gst),notes=str(input.notes,500,0);
             await requireEntryOpen(tx,root,date);
-            if(linked&&(amount!==before.amount||date!==oldDate))return precondition("Received stock locks amount and invoice date");
-            if(amount<bill.get("paidPaise")||bill.get("vendorId")==="no_payee"&&amount!==bill.get("paidPaise")||events.docs.some(p=>p.get("date").toDate().toISOString().slice(0,10)<date))return precondition("Correction conflicts with payment history");
-            if(bill.get("stockPending")===true)openMonth(c,date.slice(0,7));
-            tx.update(ref,{amountPaise:amount,date:timestamp(date),gstBill:gst,notes,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
-            if(bill.get("stockPending")===true)syncControl(true);
-            return finish({id:billId,before,after:{amount,date,gst,notes},reason});
+            if(linked||bill.get("paidPaise")!==0||events.docs.some(p=>!p.get("reversedOn")))return precondition("Correct recorded payments or confirmed stock before editing this expense");
+            const vendorId=input.vendorId===undefined?before.vendorId:operationId(input.vendorId);
+            const typeCode=input.typeCode===undefined?before.typeCode:str(input.typeCode,12);
+            const categoryCode=typeCategories[typeCode];
+            const department=input.department===undefined?before.department:str(input.department,30);
+            if(!categoryCode||input.department!==undefined&&!financialDepartments.includes(department)||vendorId==="no_payee")return invalid("Select a valid supplier, expense type and department");
+            let vendorName=before.vendorName;
+            if(vendorId!==before.vendorId||typeCode!==before.typeCode){
+                const v=await tx.get(root.collection("vendors").doc(vendorId));
+                if(!v.exists||v.get("archived")===true||!(v.get("typeCodes")||[]).includes(typeCode))return precondition("Vendor does not supply this expense type");
+                vendorName=str(v.get("name"),120);
+            }
+            const stockPending=mandatoryStock.has(typeCode);
+            if(stockPending)openMonth(c,date.slice(0,7));
+            tx.update(ref,{amountPaise:amount,date:timestamp(date),gstBill:gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
+            if(before.stockPending||stockPending)syncControl(true);
+            return finish({id:billId,before,after:{amount,date,gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending},reason});
         }
         if(action==="CREATE_STOCK_BILL"){
             const a=obj(input.bill), type=str(a.typeCode,12),category=typeCategories[type],department=str(a.department,30);
