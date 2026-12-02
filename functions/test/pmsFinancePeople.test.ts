@@ -19,7 +19,7 @@ describe("native payroll and recurring costs",()=>{
         for(const [uid,role] of [["owner","OWNER"],["manager","MANAGER"],["staff","STAFF"]])
             await db.doc("hotelAccounts/"+hotelId+"/members/"+uid).set({active:true,role});
         await db.doc("hotels/"+hotelId).set({hotelRemoteId:hotelId});
-        for(const p of ["p1","p2","p3"])await db.doc("hotels/"+hotelId+"/managedProperties/"+p).set({hotelRemoteId:hotelId,isDeleted:false});
+        for(const p of ["p1","p2","p3","p4"])await db.doc("hotels/"+hotelId+"/managedProperties/"+p).set({hotelRemoteId:hotelId,isDeleted:false});
         const food=(id:string,p:string,status:string,taxableAmount:number)=>db.doc("hotels/"+hotelId+"/foodBills/"+id).set({hotelRemoteId:hotelId,propertyRemoteId:p,status,taxableAmount,billMillis:Date.parse(date),isDeleted:false});
         await food("f1","p1","ISSUED",100);await food("f2","p2","ISSUED",999);await food("f3","p1","CANCELLED",444);
     });
@@ -150,6 +150,28 @@ describe("native payroll and recurring costs",()=>{
         expect(list.charges[0]).toMatchObject({period:m,dueDate:current+"-01",amount:1510000,paid:50000,allocated:50000,bonusTotal:10000});
         expect(list.advances[0].available).toBe(0);
         expect(list.payments).toHaveLength(0);
+    },30000);
+
+    test("customized salary draft survives scheduler and historical leave does not substitute for attendance",async()=>{
+        const p="p4",employeeId=(await invoke("ADD_EMPLOYEE",{name:"Draft employee",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:1},randomUUID(),"owner",p)).id;
+        const salary={employeeId,period:m,revision:1,absence:6,extra:1,adjustment:20000,bonusTotal:0,reason:"Approved custom draft"};
+        const saved=await invoke("SAVE_SALARY_DRAFT",salary,randomUUID(),"owner",p);
+        expect(saved.revision).toBe(1);
+        await expect(invoke("SAVE_SALARY_DRAFT",salary,randomUUID(),"owner",p)).rejects.toThrow();
+        expect(await invoke("SYNC_SALARY",{},randomUUID(),"owner",p)).toEqual({created:0,more:false,review:1});
+        const before=await invoke("LIST",{},randomUUID(),"owner",p);
+        expect(before.charges).toHaveLength(0);
+        expect(before.salaryDrafts[0]).toMatchObject({revision:1,calculation:{gross:1520000,absence:6,extra:1}});
+        await expect(invoke("ISSUE_SALARY",{...salary,draftRevision:1,adjustment:30000},randomUUID(),"owner",p)).rejects.toThrow();
+        await invoke("SAVE_LEAVE_MONTH",{employeeId,period:m,revision:1,absence:6,extra:1,reason:"Historical approved totals"},randomUUID(),"owner",p);
+        const afterLeave=await invoke("LIST",{},randomUUID(),"owner",p);
+        expect(afterLeave.attendance[0]).toMatchObject({days:{},manualLeave:{nonWorking:6,approvedExtra:1}});
+        const last=new Date(Date.parse(new Date(Date.now()+330*60000).toISOString().slice(0,7)+"-01")-86400000).toISOString().slice(0,10);
+        await expect(invoke("REVIEW_EXIT",{employeeId,revision:1,exit:last,noticeCompleted:true,reason:"Approved",expectedDays:0,expectedAmount:0},randomUUID(),"owner",p)).rejects.toThrow();
+        await invoke("ISSUE_SALARY",{...salary,draftRevision:1},randomUUID(),"owner",p);
+        const after=await invoke("LIST",{},randomUUID(),"owner",p);
+        expect(after.salaryDrafts).toHaveLength(0);
+        expect(after.charges[0]).toMatchObject({amount:1520000,paid:0});
     },30000);
 
     test("exit benefit needs complete attendance, matching review, and becomes immutable",async()=>{

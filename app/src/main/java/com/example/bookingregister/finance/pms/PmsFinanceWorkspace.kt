@@ -310,7 +310,12 @@ internal class PmsFinanceWorkspace(
                     }
                     addView(button("Record salary advance",false){advanceForm(e)})
                     addView(button("Add bonus",false){bonusForm(e)})
-                    if(term!=null&&p.charges.none{it.sourceId==e.id&&it.period==peopleMonth&&it.kind=="SALARY"})addView(button("Review & issue salary"){salaryForm(e,term)})
+                    if(term!=null&&p.charges.none{it.sourceId==e.id&&it.period==peopleMonth&&it.kind=="SALARY"}){
+                        val draft=p.salaryDrafts.firstOrNull{it.sourceId==e.id&&it.period==peopleMonth}
+                        if(draft!=null)addView(label("Unissued salary draft · ${money(draft.gross)}",13f,true))
+                        addView(button(if(draft==null)"Prepare salary draft" else "Review / revise salary draft"){salaryForm(e,term)})
+                        if(draft!=null)addView(button("Issue saved salary bill",false){salaryForm(e,term,true)})
+                    }
                 }
                 val issued=p.charges.filter{it.sourceId==e.id}
                 p.bonuses.filter{it.sourceId==e.id&&it.period==peopleMonth}.forEach{b->
@@ -418,6 +423,18 @@ internal class PmsFinanceWorkspace(
         parent.addView(label(if(last>today)"Leave credits are calculated after the month ends." else if(missing>0)"Leave credits pending: complete the attendance register." else "Month complete · company leave credits calculated.",12f,color=muted))
         val summary=p.leaveMonths(e).firstOrNull{it.period==period.toString()}
         val record=p.attendance.firstOrNull{it.sourceId==e.id&&it.period==period}
+        val historical=record?.manualLeave
+        if(historical!=null)parent.addView(label("Historical manual leave: ${historical.nonWorking} non-working days · ${historical.approvedExtra} approved extra. ${historical.reason} · Attendance remains authoritative.",12f,color=muted))
+        if(writable&&e.exitReview==null&&last<=today&&missing>0&&e.term(period)!=null)parent.addView(button("Record historical leave totals",false){
+            val f=col();val absence=edit("Non-working days",historical?.nonWorking?.toString()?:"0",2,true)
+            val extra=edit("Manager-approved extra paid days",historical?.approvedExtra?.toString()?:"0",2,true)
+            val reason=edit("Reason / approval","",240)
+            f.addView(label("Historical totals do not replace daily attendance or qualify for exit benefit. Confirm attendance separately.",13f,color=muted))
+            listOf(absence,extra,reason).forEach{f.addView(it)}
+            saveDialog("Historical leave · "+period,f){
+                peopleAction("SAVE_LEAVE_MONTH",mapOf("employeeId" to e.id,"revision" to e.revision,"period" to period.toString(),"manualRevision" to (historical?.revision?:0L),"absence" to absence.text.toString().toInt(),"extra" to extra.text.toString().toInt(),"reason" to reason.text.toString()))
+            }
+        })
         if(summary!=null&&record!=null){
             parent.addView(label("Credits ${summary.credits} · Used ${summary.usedCredits} · Approved extra ${summary.managerPaidExtra} · Unresolved ${summary.unresolvedExtra} · Unused ${summary.unusedCredits}",13f,true))
             if(record.approvalReason.isNotBlank())parent.addView(label(record.approvalReason,12f,color=muted))
@@ -516,11 +533,12 @@ internal class PmsFinanceWorkspace(
         val f=col();val reason=edit("Detailed cancellation reason","",240);f.addView(reason)
         saveDialog("Cancel bonus · ${b.title}",f){peopleAction("VOID_BONUS",mapOf("bonusId" to b.id,"reason" to reason.text.toString()))}
     }
-    private fun salaryForm(e:PmsPerson,t:PmsPersonTerm){
+    private fun salaryForm(e:PmsPerson,t:PmsPersonTerm,issue:Boolean=false){
         val period=peopleMonth
-        val f=col();val absence=edit("Non-working days","0",2,true);val extra=edit("Additional approved paid days","0",2,true)
+        val draft=people?.salaryDrafts?.firstOrNull{it.sourceId==e.id&&it.period==period}
+        val f=col();val absence=edit("Non-working days",draft?.absence?.toString()?:"0",2,true);val extra=edit("Additional approved paid days",draft?.extra?.toString()?:"0",2,true)
         val bonus=people?.bonuses.orEmpty().filter{it.sourceId==e.id&&it.period==period&&it.active}.sumOf{it.amount}
-        val adjust=edit("Signed salary adjustment (₹)",java.math.BigDecimal.valueOf(bonus,2).toPlainString(),18);val reason=edit("Adjustment reason",if(bonus>0)"Approved recorded bonuses" else "",240)
+        val adjust=edit("Signed salary adjustment (₹)",java.math.BigDecimal.valueOf(draft?.adjustment?:bonus,2).toPlainString(),18);val reason=edit("Adjustment reason",draft?.reason?:if(bonus>0)"Approved recorded bonuses" else "",240)
         f.addView(label("Recorded bonuses · ${money(bonus)}",13f))
         val preview=label("",15f,true)
         fun calc()=FinancePayrollPolicy.calculate(period,t.monthly,e.joined,e.exit,absence.text.toString().toInt(),t.rest,extra.text.toString().toInt(),java.math.BigDecimal(adjust.text.toString()).movePointRight(2).longValueExact())
@@ -534,10 +552,11 @@ internal class PmsFinanceWorkspace(
             override fun afterTextChanged(s:Editable?)=Unit
         })}
         update()
-        saveDialog("Issue salary · "+e.name,f){
+        if(issue)listOf(absence,extra,adjust,reason).forEach{it.isEnabled=false}
+        saveDialog((if(issue)"Issue saved salary · " else "Save salary draft · ")+e.name,f){
             val c=calc()
             require((c.additionalApprovedPaidDays==0&&c.adjustmentPaise==0L)||reason.text.toString().isNotBlank()){"Reason required for extra paid days or salary adjustment"}
-            peopleAction("ISSUE_SALARY",mapOf("employeeId" to e.id,"revision" to e.revision,"period" to period.toString(),"absence" to c.nonWorkingDays,"extra" to c.additionalApprovedPaidDays,"adjustment" to c.adjustmentPaise,"bonusTotal" to bonus,"reason" to reason.text.toString()))
+            peopleAction(if(issue)"ISSUE_SALARY" else "SAVE_SALARY_DRAFT",mapOf("draftRevision" to (draft?.revision?:0L),"employeeId" to e.id,"revision" to e.revision,"period" to period.toString(),"absence" to c.nonWorkingDays,"extra" to c.additionalApprovedPaidDays,"adjustment" to c.adjustmentPaise,"bonusTotal" to bonus,"reason" to reason.text.toString()))
         }
     }
     private fun contractForm(c:PmsContract?){
