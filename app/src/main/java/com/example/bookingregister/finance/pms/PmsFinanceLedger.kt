@@ -2,6 +2,7 @@ package com.example.bookingregister.finance.pms
 
 import com.bookingregister.finance.domain.CurrencyCode
 import com.bookingregister.finance.domain.Money
+import com.example.bookingregister.finance.dev.FinanceActivityPolicy
 import java.time.LocalDate
 
 internal const val RANDOM_PURCHASE = "no_payee"
@@ -16,7 +17,7 @@ internal data class PmsBill(
     val amount: Long, val paid: Long, val date: LocalDate, val gstBill: Boolean,
     val notes: String, val stockPending: Boolean
 ) {
-    val due: Long get() = Math.subtractExact(amount, paid)
+    val due: Long get() = FinanceActivityPolicy.due(amount, paid, 0L)
 }
 internal data class PmsPayment(
     val id: String, val billId: String, val vendorId: String, val amount: Long,
@@ -73,7 +74,17 @@ internal object PmsFinanceLedger {
             Entry(it.id, it.date, "Payment · ${it.method}", -it.amount, 0L)
         }
         var balance = 0L
-        return movements.sortedWith(compareBy<Entry> { it.date }.thenBy { it.amount < 0 }.thenBy { it.id })
-            .map { balance = Math.addExact(balance, it.amount); it.copy(balance = balance) }
+        // Use the original Finance chronology policy. The current ledger still has
+        // one payment per invoice; multi-invoice payment identity is a later parity task.
+        val order = FinanceActivityPolicy.chronological(movements.map {
+            FinanceActivityPolicy.Event(it.id, it.date.toString(), if (it.amount < 0) 2 else 0)
+        })
+        // Do not assume bill IDs and payment IDs share a namespace.
+        val byIdentity = movements.associateBy { Triple(it.id, it.date.toString(), if (it.amount < 0) 2 else 0) }
+        return order.map { event ->
+            val entry = checkNotNull(byIdentity[Triple(event.id, event.date, event.sortOrder)])
+            balance = Math.addExact(balance, entry.amount)
+            entry.copy(balance = balance)
+        }
     }
 }

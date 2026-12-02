@@ -25,6 +25,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.example.bookingregister.finance.dev.FinanceActivityPolicy
 import com.example.bookingregister.finance.dev.FinanceGlobalCatalogDefaults
 import com.example.bookingregister.finance.dev.FinanceOrderItemSearch
 import com.example.bookingregister.finance.dev.HotelPurchaseCatalog
@@ -84,6 +85,7 @@ internal class PmsFinanceWorkspace(
     private var statementFrom: LocalDate? = null
     private var statementTo: LocalDate? = null
     private var periodMode = "Month"
+    private var financialStart = currentFinancialStart()
     private var purchaseOrders:List<PmsPurchaseOrder>?=null
     private var purchaseError=false
     private var purchaseMode="Orders"
@@ -471,10 +473,11 @@ internal class PmsFinanceWorkspace(
         })
     }
 
+    private fun currentFinancialStart(): Int = LocalDate.now().let { if (it.monthValue >= 4) it.year else it.year - 1 }
+
     private fun range(): Pair<LocalDate, LocalDate> = when (periodMode) {
         "FY" -> {
-            val year = if (month.monthValue >= 4) month.year else month.year - 1
-            LocalDate.of(year,4,1) to LocalDate.of(year+1,3,31)
+            LocalDate.of(financialStart,4,1) to LocalDate.of(financialStart+1,3,31)
         }
         "Custom" -> customFrom to customTo
         else -> month.atDay(1) to month.atEndOfMonth()
@@ -484,18 +487,24 @@ internal class PmsFinanceWorkspace(
         val modes = row()
         listOf("Month", "FY", "Custom").forEach { mode ->
             modes.addView(button(mode, periodMode == mode) {
-                periodMode = mode
-                if (mode == "Custom") chooseRange(customFrom, customTo) { from, to ->
-                    customFrom = from; customTo = to; render()
+                if (mode == "Custom") {
+                    chooseRange(customFrom, customTo) { from, to ->
+                        customFrom = from; customTo = to; periodMode = mode; render()
+                    }
+                } else {
+                    periodMode = mode
+                    if (mode == "FY") financialStart = currentFinancialStart()
+                    render()
                 }
-                render()
             }, LinearLayout.LayoutParams(0,-2,1f))
         }
         controls.addView(modes)
         val (from,to) = range()
         val dateRow = row()
         dateRow.addView(button("‹", false) {
-            if (periodMode != "Custom") { month = month.minusMonths(if (periodMode == "FY") 12 else 1); render() }
+            if (periodMode == "FY") financialStart = (financialStart - 1).coerceAtLeast(2000)
+            else if (periodMode == "Month") month = month.minusMonths(1)
+            render()
         })
         dateRow.addView(label(when (periodMode) {
             "FY" -> "FY ${from.year}–${to.year.toString().takeLast(2)}"
@@ -503,13 +512,16 @@ internal class PmsFinanceWorkspace(
             else -> month.format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH))
         }, 16f, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0,-2,1f))
         dateRow.addView(button("›", false) {
-            if (periodMode != "Custom") { month = month.plusMonths(if (periodMode == "FY") 12 else 1).coerceAtMost(YearMonth.now()); render() }
+            if (periodMode == "FY") financialStart = (financialStart + 1).coerceAtMost(currentFinancialStart())
+            else if (periodMode == "Month") month = month.plusMonths(1).coerceAtMost(YearMonth.now())
+            render()
         })
         controls.addView(dateRow)
-        val selected = data.bills.filter { it.date in from..to }
+        val selected = data.bills.filter { it.date in from..to && !it.date.isAfter(LocalDate.now()) }
+        val totals = FinanceActivityPolicy.totals(selected.map { it.amount to it.paid })
         val summary = row()
-        listOf("Total bills" to selected.sumOf { it.amount }, "Settled" to selected.sumOf { it.paid },
-            "Dues" to selected.sumOf { it.due }).forEachIndexed { i, entry ->
+        listOf("Total bills" to totals.billed, "Settled" to totals.paid,
+            "Dues" to totals.due).forEachIndexed { i, entry ->
             summary.addView(col().apply {
                 addView(label(entry.first, 12f, color = muted))
                 addView(label(money(entry.second), 17f, true, if(i==2) red else if(i==1) teal else ink))
@@ -749,7 +761,8 @@ internal class PmsFinanceWorkspace(
         saveDialog("Payment · ${bill.vendorName}",form) {
             val a=PmsFinanceLedger.parseMoney(amount.text.toString())
             val d=LocalDate.parse(date.text.toString())
-            require(a<=bill.due && d in bill.date..LocalDate.now()) { "Check amount and payment date" }
+            FinanceActivityPolicy.validateSettlement(a, bill.due)
+            require(d in bill.date..LocalDate.now()) { "Check payment date" }
             val m=PmsFinanceLedger.methods[method.selectedItemPosition]
             val r=ref.text.toString().trim()
             val operation: suspend () -> Unit = { store.payBill(id,bill.id,a,d,m,r) }

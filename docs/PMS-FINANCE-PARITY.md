@@ -1,0 +1,33 @@
+# Finance parity restoration — checkpoint 1
+
+## Immutable behavior reference
+Finance DEV commit `96753afcf68b7f5d3c20c17100dbea088441c130` is the source checkpoint documented by FINANCE_INTEGRATION_PHASE_1.md. The integration-5 implementation supplies a scoped reference for the same local workflows. Do not use the old local database or second activity in PMS. The current PMS branch starts from `7941db4ce33bbe321bdcd705c86455d2794b01b9`. Keep the existing native host, theme, property identity, owner authorization and read-only Booking Register revenue.
+
+Four original domain policy blobs are copied byte-for-byte (verified against source commit):
+- FinanceActivityPolicy: 7aaeeaf0f2935eccae339f3cfde31523d881c253
+- FinancePayeeAllocationPolicy: ae784b4682e9854159761a085a597dfc746df524
+- FinanceUnifiedStatementPolicy: 639b3f7315593f4d6d49bb2cdd63fd368f5b5e2b
+- FinanceMonthlyExpenseReportPolicy: 2b6ef8abe9e5eb1ceae0daea3b5e0d189e93f4a5
+
+This checkpoint only wires original bill balance, settlement guard, exact totals and chronology to the existing native supplier ledger; fixes independent FY selection and canceled custom selection. It restores three original unit-test files. It does **not** claim full page parity. The preserved allocation and report policies are not yet wired to financial writes/reports. No Firebase deployment or schema migration is part of this checkpoint.
+
+## Page-level acceptance contract and gaps
+| Legacy entry | Invariant | Outstanding parity |
+|---|---|---|
+| V25 Expenses | Accounting period for M/FY, actual bill dates for custom; exclude future bills; tax outside total bills; owed salary, vendor, tax; historical advance availability by allocation date; one cash event per actual payment | Native supplier-only projection; accounting period metadata, integrated payroll/rent/tax, activity history, historical advance and corrections absent |
+| Add expense | Original smart search, vendor/type constraints, default accounting rules, direct purchase and pending quantity task | Native form and storage differ; audit each original field, status and correction |
+| Payments & Dues | Lifetime, not selected month; group by payee; oldest bill date/due date/id; one cash payment for multiple allocations; tax separate; validate unassigned payees | Native individual-bill payment; original payee allocation needs atomic server transaction and payment identity |
+| Vendor | Vendor directory, bank-style ledger, advances and allocated balance; original approved PDF/Excel export and range | Native statement supports export but no vendor advance and multi-invoice payment identity |
+| Purchase | Vendor restricted item catalogue, unit rules, ordered vs received, short/unavailable, optional invoice, physical receipt dates unchanged, single bill on completion and editable correction | Native purchase flow exists but parity of state transitions and corrections unverified |
+| Draft orders | The source checkpoint contains Drafts, while later user instructions explicitly remove Draft Orders. Do not reintroduce it based solely on the source snapshot. | Retain explicit approved removal |
+| Monthly stock | Opening, physical receipts, count, consumption, carry-forward, pending quantity gate and approval | Native stock exists; correction/history/valuation and lock semantics unverified |
+| Manpower | Department directory, employee detail, original calendar tap/double-tap/hold, salary terms, bonus, advance, leave, final settlement | Native inputs differ; automatic scheduled salary and dated advance reconciliation not established |
+| Recurring expenses | Original contract changes, due dates, month issue, stop/revision and history | Native manually issued liabilities; old automation and histories missing |
+| Rent GST/RCM | Original declaration, issue, distinct tax due/settlement history | Native bundled landlord GST and separate RCM; old tax representation must be mapped before combining totals |
+| Global catalog | Original hierarchy, item search, item/unit settings and globally shared definition | Native catalogue and edits need parity review |
+| Settings | Original accounting-rule history and expense visibility, master behavior; respect user removal of duplicate vendor/employee masters | Native settings incomplete |
+| Reports | Original report engine and period filters, monthly expense report, unified dashboard, performance comparisons; read Booking Register revenue without duplicate entry | Native Business Health is not same engine; port report source and preserve approved later report features |
+| Tax evidence, stock valuation, profit bridge, audit integrity | Original evidence lifecycle, valuation, exact profit bridge, controls and reconciliation | Not restored |
+
+## Release gates
+No port may silently reinterpret a liability or invent a settlement. Compare original and PMS with identical fixtures, exact paise, event IDs, source dates and state transitions. Test cross-property isolation and shared catalogue, one cash movement and allocation atomicity, closed periods and corrections, and booking regression. Run existing and original tests, then compare on staging device page by page. Do not install or publish an unverified build as a completed parity release.
