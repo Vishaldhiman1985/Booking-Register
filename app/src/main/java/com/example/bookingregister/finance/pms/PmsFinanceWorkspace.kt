@@ -10,6 +10,8 @@ import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.Editable
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -73,6 +75,7 @@ internal class PmsFinanceWorkspace(
     private var peopleJob:Job?=null
     private var peopleMonth=YearMonth.now().minusMonths(1)
     private var peopleMode="Employees"
+    private var attendanceEmployee:String?=null
     private var section = initialSection
     private var snapshot: PmsLedgerSnapshot? = null
     private var listeners: List<ListenerRegistration> = emptyList()
@@ -268,8 +271,13 @@ internal class PmsFinanceWorkspace(
                 val issued=p.charges.filter{it.sourceId==e.id}
                 val due=issued.sumOf{it.due}
                 addView(label("Outstanding salary ${money(due)}",14f,true))
-                addView(label("Company leave bank · unused ${issued.sumOf{it.unusedCredits}} · unresolved ${issued.sumOf{it.unresolvedDays}} days",13f))
-                addView(label("Only issued months count; statutory leave is separate.",12f,color=muted))
+                val bank=FinanceLeaveBankPolicy.balance(p.leaveMonths(e))
+                addView(label("Company leave bank · unused ${bank.unused} · unresolved ${bank.unresolvedExtra} days",13f))
+                addView(label("Only complete attendance months count; statutory leave is separate.",12f,color=muted))
+                addView(button(if(attendanceEmployee==e.id)"Hide attendance" else "Attendance",false){
+                    attendanceEmployee=if(attendanceEmployee==e.id)null else e.id;render()
+                })
+                if(attendanceEmployee==e.id)attendanceCalendar(this,e,p)
                 addView(button("Employee statement",false){personStatement(p,e.id,e.name)})
             })
         }
@@ -301,6 +309,81 @@ internal class PmsFinanceWorkspace(
                 if(writable&&c.due>0)addView(button("Record payment"){peoplePayment(c,false)})
                 if(writable&&c.governmentDue>0)addView(button("Record RCM payment",false){peoplePayment(c,true)})
             })
+        }
+    }
+
+    private fun attendanceCalendar(parent:LinearLayout,e:PmsPerson,p:PmsPeopleSnapshot){
+        val period=peopleMonth
+        val first=maxOf(e.joined,period.atDay(1))
+        val last=minOf(e.exit?:period.atEndOfMonth(),period.atEndOfMonth())
+        if(first>last){parent.addView(label("Not employed in this month",13f));return}
+        val today=LocalDate.now()
+        val days=p.attendance.firstOrNull{it.sourceId==e.id&&it.period==period}?.days.orEmpty()
+        parent.addView(label("Attendance · $period",16f,true))
+        parent.addView(label("Tap = Present · Double-tap = Absent · Hold = Clear",12f,color=muted))
+        parent.addView(row().apply{
+            listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach{
+                addView(label(it,11f,true,muted).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(28),1f))
+            }
+        })
+        val offset=period.atDay(1).dayOfWeek.value-1
+        for(week in 0 until (offset+period.lengthOfMonth()+6)/7){
+            parent.addView(row().apply{
+                for(column in 0..6){
+                    val n=week*7+column-offset+1
+                    if(n !in 1..period.lengthOfMonth()){
+                        addView(View(host),LinearLayout.LayoutParams(0,dp(48),1f));continue
+                    }
+                    val d=period.atDay(n);val old=days[d].orEmpty()
+                    val eligible=d>=first&&d<=last&&d<=today
+                    val color=if(!eligible)muted else if(old=="P")teal else if(old=="A")red else ink
+                    val cell=label(n.toString()+when(old){"P"->" ✓";"A"->" ×";else->""},12f,true,color).apply{
+                        gravity=Gravity.CENTER
+                        background=GradientDrawable().apply{
+                            cornerRadius=dp(8).toFloat()
+                            setColor(if(!eligible)0xFFF0F2F5.toInt() else if(old=="P")0xFFDFF4E5.toInt() else if(old=="A")0xFFFFE5E8.toInt() else 0xFFEAF0F7.toInt())
+                        }
+                        contentDescription="$d: "+when(old){"P"->"Present";"A"->"Absent";else->"Unmarked"}
+                        if(eligible&&writable){
+                            val detector=GestureDetector(host,object:GestureDetector.SimpleOnGestureListener(){
+                                override fun onDown(event:MotionEvent)=true
+                                override fun onSingleTapConfirmed(event:MotionEvent):Boolean{changeAttendance(e,period,d,old,"P",last<=today);return true}
+                                override fun onDoubleTap(event:MotionEvent):Boolean{changeAttendance(e,period,d,old,"A",last<=today);return true}
+                                override fun onLongPress(event:MotionEvent){changeAttendance(e,period,d,old,"",last<=today)}
+                            })
+                            isClickable=true
+                            setOnTouchListener{_,event->detector.onTouchEvent(event);true}
+                        }
+                    }
+                    addView(cell,LinearLayout.LayoutParams(0,dp(48),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
+                }
+            })
+        }
+        val marked=days.filterKeys{it>=first&&it<=last}
+        val elapsed=(minOf(last,today).toEpochDay()-first.toEpochDay()+1).coerceAtLeast(0L)
+        val missing=elapsed-marked.keys.count{it<=today}
+        parent.addView(label("Present ${marked.values.count{it=="P"}} · Absent ${marked.values.count{it=="A"}} · Unmarked elapsed $missing",13f))
+        if(writable&&missing>0)parent.addView(button("Mark unmarked elapsed days Present",false){
+            val f=col();f.addView(label("Only unmarked elapsed days will be marked Present. Existing absences remain unchanged. Confirm after checking attendance.",14f))
+            saveDialog("Mark $missing days present?",f){peopleAction("ATTENDANCE_BULK",mapOf("employeeId" to e.id,"period" to period.toString()))}
+        })
+        parent.addView(label(if(last>today)"Leave credits are calculated after the month ends." else if(missing>0)"Leave credits pending: complete the attendance register." else "Month complete · company leave credits calculated.",12f,color=muted))
+    }
+    private fun changeAttendance(e:PmsPerson,period:YearMonth,d:LocalDate,old:String,value:String,closed:Boolean){
+        if(old==value||!writable||!sessionValid()||peopleLoading||writeJob?.isActive==true)return
+        val fields=mapOf("employeeId" to e.id,"period" to period.toString(),"date" to d.toString(),"previous" to old,"status" to value)
+        if(closed&&old.isNotEmpty()){
+            val f=col();val reason=edit("Correction reason","",240);f.addView(reason)
+            saveDialog("Correct attendance · $d",f){peopleAction("ATTENDANCE_DAY",fields+mapOf("reason" to reason.text.toString()))}
+        }else{
+            val task=peopleAction("ATTENDANCE_DAY",fields+mapOf("reason" to ""))
+            writeJob=host.lifecycleScope.launch{
+                try{verifyWrite();task()}catch(ex:Exception){
+                    if(ex is CancellationException)throw ex
+                    Toast.makeText(host,ex.message?:"Attendance not saved",Toast.LENGTH_LONG).show()
+                    loadPeople()
+                }
+            }
         }
     }
 

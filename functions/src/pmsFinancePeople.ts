@@ -56,7 +56,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
     return db.runTransaction(async tx=>{
         const root=await checkedScope(tx,db,uid,hotel,property);
         const employees=root.collection("peopleEmployees"), plans=root.collection("peopleContracts"),
-            charges=root.collection("peopleCharges"), advances=root.collection("peopleAdvances"), payments=root.collection("peoplePayments");
+            attendance=root.collection("peopleAttendance"), charges=root.collection("peopleCharges"), advances=root.collection("peopleAdvances"), payments=root.collection("peoplePayments");
         const opRef=root.collection("peopleOperations").doc(op||"read");
         const all=async (c:FirebaseFirestore.CollectionReference):Promise<(Bag & {id:string})[]>=>{
             const docs=(await tx.get(c.limit(5001))).docs;
@@ -64,7 +64,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             return docs.map(d=>({...d.data(),id:d.id}));
         };
         if(read){
-            const [e,p,c,a,m]=await Promise.all([all(employees),all(plans),all(charges),all(advances),all(payments)]);
+            const [e,p,c,a,m,at]=await Promise.all([all(employees),all(plans),all(charges),all(advances),all(payments),all(attendance)]);
             const clean=(rows:Record<string,unknown>[])=>rows.map(({createdAt,updatedAt,createdByUid,updatedByUid,...rest})=>rest);
             const food=(await tx.get(root.parent.parent!.collection("foodBills").where("propertyRemoteId","==",property==="__MAIN_PROPERTY__"?null:property).limit(10001))).docs;
             if(food.length>10000)return conflict("Too many food bills for this report");
@@ -76,7 +76,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 const key=new Date(millis+330*60_000).toISOString().slice(0,10);
                 foodByDate[key]=(foodByDate[key]||0)+Math.round(taxable*100);
             }
-            return {employees:clean(e),contracts:clean(p),charges:clean(c),advances:clean(a),payments:clean(m),foodByDate};
+            return {employees:clean(e),contracts:clean(p),charges:clean(c),advances:clean(a),payments:clean(m),attendance:clean(at),foodByDate};
         }
         const existing=await tx.get(opRef);
         if(existing.exists){if(existing.get("hash")!==hash||existing.get("uid")!==uid)return conflict("Operation ID reused");return existing.get("result");}
@@ -100,6 +100,8 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(action==="EMPLOYEE_EXIT"){
                 const exit=pastDate(input.exit);
                 if(e.data.exit||exit<e.data.joined||exit.slice(0,7)<=latest)return conflict("Exit would change issued salary or employment history");
+                const recorded=await tx.get(attendance.where("sourceId","==",e.ref.id).limit(1001));
+                if(recorded.size>1000||recorded.docs.some(x=>Object.keys(x.get("days")||{}).some(d=>d>exit)))return conflict("Exit conflicts with recorded attendance");
                 tx.update(e.ref,{exit,revision:rev+1,...edit});
             }else{
                 const effective=month(input.effective),terms=e.data.terms as Bag[];
@@ -107,6 +109,32 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 tx.update(e.ref,{terms:[...terms,{effective,monthly:number(input.monthly,1),rest:number(input.rest,0,10),payDay:number(input.payDay,1,28)}],revision:rev+1,...edit});
             }
             return complete({id:e.ref.id});
+        }
+        if(action==="ATTENDANCE_DAY"||action==="ATTENDANCE_BULK"){
+            const e=await target(employees,input.employeeId),period=month(input.period);
+            const first=e.data.joined>period+"-01"?String(e.data.joined):period+"-01";
+            const last=e.data.exit&&e.data.exit<end(period)?String(e.data.exit):end(period);
+            if(first>last||first>today())return fail("No elapsed employment in month");
+            const ref=attendance.doc(e.ref.id+"_"+period),snap=await tx.get(ref);
+            const days={...(snap.get("days")||{})} as Record<string,string>;
+            const before={...days};
+            let reason="Bulk present for unmarked elapsed days";
+            if(action==="ATTENDANCE_DAY"){
+                const d=pastDate(input.date),status=string(input.status,1,0),expected=string(input.previous,1,0);
+                if(d<first||d>last||!["","P","A"].includes(status)||!["","P","A"].includes(expected))return fail("Invalid attendance");
+                if((days[d]||"")!==expected)return conflict("Attendance changed; refresh");
+                reason=string(input.reason,240,0);
+                if(expected!==status&&expected&&last<=today()&&reason.length<5)return fail("Correction needs a reason");
+                if(status)days[d]=status;else delete days[d];
+            }else{
+                for(let d=first;d<=last&&d<=today();){
+                    if(!days[d])days[d]="P";
+                    d=new Date(Date.parse(d)+86400000).toISOString().slice(0,10);
+                }
+            }
+            // A separate immutable operation includes before/after and reason, even for clears.
+            tx.set(ref,{sourceId:e.ref.id,period,days,...edit});
+            return complete({id:ref.id,before,after:days,reason});
         }
         if(action==="ADVANCE"){
             const e=await target(employees,input.employeeId),d=pastDate(input.date),amount=number(input.amount,1),method=string(input.method,30);

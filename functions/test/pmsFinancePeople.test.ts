@@ -80,4 +80,21 @@ describe("native payroll and recurring costs",()=>{
         expect((await invoke("LIST")).charges.some((c:any)=>c.sourceId===contract)).toBe(false);
     },30000);
 
+    test("attendance: original elapsed-day bulk, audit correction and isolation",async()=>{
+        const employee=(await invoke("ADD_EMPLOYEE",{name:"Attendance",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:7},randomUUID(),"owner","p2")).id;
+        const f={employeeId:employee,period:m,date,previous:"",status:"A",reason:""};
+        await expect(invoke("ATTENDANCE_DAY",f,randomUUID(),"staff","p2")).rejects.toThrow();
+        await expect(invoke("ATTENDANCE_DAY",f)).rejects.toThrow();
+        await invoke("ATTENDANCE_DAY",f,randomUUID(),"owner","p2");
+        await expect(invoke("ATTENDANCE_DAY",{...f,status:"P"},randomUUID(),"owner","p2")).rejects.toThrow();
+        await expect(invoke("ATTENDANCE_DAY",{...f,previous:"A",status:"P"},randomUUID(),"owner","p2")).rejects.toThrow();
+        const result=await invoke("ATTENDANCE_BULK",{employeeId:employee,period:m},randomUUID(),"owner","p2");
+        expect(result.after[date]).toBe("A");
+        expect(Object.keys(result.after).length).toBe(new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate());
+        await invoke("ATTENDANCE_DAY",{...f,previous:"A",status:"",reason:"Correction after review"},randomUUID(),"owner","p2");
+        const list=await invoke("LIST",{},randomUUID(),"owner","p2");
+        expect(list.attendance.find((a:any)=>a.sourceId===employee).days[date]).toBeUndefined();
+        expect((await invoke("LIST")).attendance.some((a:any)=>a.sourceId===employee)).toBe(false);
+    },30000);
+
 });
