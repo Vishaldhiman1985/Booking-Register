@@ -97,6 +97,9 @@ internal class PmsFinanceWorkspace(
     private var duesOnly=false
     private var taxMode=false
     private var bridgeMode=false
+    private var auditMode=false
+    private var auditEvidence:PmsAuditEvidence?=null
+    private var auditTax:List<PmsTaxDocument>?=null
     private var bridgeMonth=YearMonth.now().minusMonths(1)
     private var bridgeAssignments:PmsBridgeAssignments?=null
     private var bridgeStock:PmsStockValuation?=null
@@ -177,7 +180,7 @@ internal class PmsFinanceWorkspace(
         for (names in listOf(listOf("Expenses","Purchase","Vendors","Catalog"), listOf("Manpower","Fixed costs","Business health"))) {
             val group=row()
             for(name in names) group.addView(button(name, section == name) {
-                section=name;statementVendor=null;pendingOnly=false;duesOnly=false;taxMode=false;taxJob?.cancel();bridgeMode=false;bridgeJob?.cancel()
+                section=name;statementVendor=null;pendingOnly=false;duesOnly=false;taxMode=false;taxJob?.cancel();bridgeMode=false;auditMode=false;bridgeJob?.cancel()
                 if(name=="Purchase")purchaseMode="Orders"
                 onSection(name);renderNav()
                 if(name in listOf("Expenses","Manpower","Fixed costs","Business health"))loadPeople() else render()
@@ -609,8 +612,9 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
-        if(bridgeMode){renderProfitBridge(data,p);return}
-        views.addView(button("Departmental profitability review",false){bridgeMode=true;loadProfitBridge()})
+        if(bridgeMode){if(auditMode)renderAuditReview(data,p) else renderProfitBridge(data,p);return}
+        views.addView(button("Departmental profitability review",false){bridgeMode=true;auditMode=false;loadProfitBridge()})
+        views.addView(button("Audit integrity review",false){bridgeMode=true;auditMode=true;loadProfitBridge()})
         val property=reportSource.propertyNames.keys.single()
         val today=LocalDate.now()
         fun row(id:String,date:LocalDate,period:YearMonth,amount:Long,source:String,department:String,type:String):RecordedBill {
@@ -635,10 +639,11 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun loadProfitBridge(){
-        bridgeJob?.cancel();bridgeAssignments=null;bridgeStock=null;bridgeStockError=null;bridgeError=null;bridgeLoading=true;render()
+        bridgeJob?.cancel();bridgeAssignments=null;bridgeStock=null;bridgeStockError=null;bridgeError=null;auditEvidence=null;auditTax=null;bridgeLoading=true;render()
         val selected=bridgeMonth
         bridgeJob=host.lifecycleScope.launch{
             try{
+                val auditStart=if(auditMode)PmsAuditEvidence.decode(store.purchase("AUDIT_REVIEW_LIST",null,mapOf("month" to selected.toString()))) else null
                 val assignments=PmsBridgeAssignments.decode(store.purchase("BRIDGE_LIST",null,mapOf("month" to selected.toString())))
                 if(!isAttachedToWindow||!sessionValid()||!bridgeMode||selected!=bridgeMonth)return@launch
                 bridgeAssignments=assignments
@@ -646,6 +651,12 @@ internal class PmsFinanceWorkspace(
                     val stock=PmsStockValuation.decode(store.purchase("VALUATION",null,mapOf("month" to selected.toString())))
                     if(isAttachedToWindow&&bridgeMode&&selected==bridgeMonth)bridgeStock=stock
                 }catch(e:Exception){if(e is CancellationException)throw e;bridgeStockError=e.message?.take(150)?:"Stock valuation unavailable"}
+                if(auditStart!=null&&auditMode){
+                    val docs=PmsTaxDocument.decode(store.purchase("TAX_LIST",null,mapOf("month" to selected.toString())))
+                    val fresh=PmsAuditEvidence.decode(store.purchase("AUDIT_REVIEW_LIST",null,mapOf("month" to selected.toString())))
+                    check(fresh.token==auditStart.token){"Audit sources changed while loading; refresh"}
+                    if(isAttachedToWindow&&bridgeMode&&auditMode&&selected==bridgeMonth){auditTax=docs;auditEvidence=fresh}
+                }
             }catch(e:Exception){if(e is CancellationException)throw e;bridgeError=e.message?.take(150)?:"Cost allocations unavailable"}
             finally{if(isAttachedToWindow&&bridgeMode&&selected==bridgeMonth){bridgeLoading=false;render()}}
         }
@@ -695,6 +706,90 @@ internal class PmsFinanceWorkspace(
             })
         }
     }
+    private fun currentAuditReport():com.example.bookingregister.finance.domain.FinanceV24AuditPolicy.Report {
+        return PmsAuditReview.report(bridgeMonth,requireNotNull(snapshot),requireNotNull(people),reportSource,reportSource.propertyNames.keys.single(),
+            purchaseOrders,bridgeStock,requireNotNull(auditTax),requireNotNull(bridgeAssignments),requireNotNull(auditEvidence),LocalDate.now())
+    }
+    private fun renderAuditReview(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
+        views.addView(card().apply{
+            addView(button("‹ Business health",false){bridgeMode=false;auditMode=false;bridgeJob?.cancel();render()})
+            addView(label("Audit integrity review",20f,true,teal))
+            addView(label("Final month close: DISABLED. Provisional source review only.",14f,true,amber))
+            addView(monthSelector(bridgeMonth){bridgeMonth=it;loadProfitBridge()})
+            if(bridgeLoading)addView(label("Loading evidence…",13f,color=muted))
+            if(bridgeError!=null)addView(label(bridgeError.orEmpty(),13f,color=amber))
+            if(!bridgeLoading)addView(button("Refresh",false){loadProfitBridge()})
+        })
+        val evidence=auditEvidence?:return
+        val docs=auditTax?:return
+        val assignments=bridgeAssignments?:return
+        if(bridgeLoading)return
+        val r=runCatching{PmsAuditReview.report(bridgeMonth,data,p,reportSource,reportSource.propertyNames.keys.single(),purchaseOrders,bridgeStock,docs,assignments,evidence,LocalDate.now())}
+            .getOrElse{views.addView(label(it.message?:"Audit review unavailable",13f,color=amber));return}
+        views.addView(card().apply{
+            addView(label("${r.blockerCount} blocking exceptions · ${r.reviewCount} outstanding reviews",16f,true,if(r.blockerCount>0)red else amber))
+            addView(label("Bills ${money(r.billGrossPaise)} · Outstanding ${money(r.billDuePaise)}",14f))
+            addView(label("Issued salary (already included) ${money(r.salaryGrossPaise)}",13f))
+            addView(label("Tax evidence payable ${money(r.taxEvidencePayablePaise)} · Open ${money(r.taxEvidenceOpenPaise)}",13f))
+            addView(label("Potential tax credits (not verified/netted) ${money(r.potentialTaxCreditsPaise)}",13f))
+            addView(label("Separate rent GST / RCM outstanding ${money(r.rentTaxOpenPaise)}",13f))
+            addView(label("Stock consumption preview ${r.stockConsumedPaise?.let(::money)?:"WITHHELD — insufficient evidence"}",13f))
+            addView(label("PMS revenue evidence ${money(r.revenueEvidencePaise)} · Coverage not certified",13f))
+            addView(label("Provisional entry lock · "+if(r.provisionalLock)"Active" else "Not active",13f))
+        })
+        views.addView(card().apply{
+            addView(label("Unresolved exceptions",16f,true))
+            r.issues.forEach{addView(label("${it.severity} · ${it.code} — ${it.detail}",12f,color=if(it.severity.name=="BLOCKER")red else amber))}
+        })
+        views.addView(card().apply{
+            val latest=evidence.receipts.firstOrNull()
+            addView(label("Source fingerprint · ${r.fingerprint}",12f,color=muted))
+            addView(label(when{latest==null->"No review recorded";latest.fingerprint==r.fingerprint&&latest.token==evidence.token->"Latest review matches source snapshot (not approval)";else->"REVIEW STALE: source records changed"},14f,true))
+            evidence.receipts.take(10).forEach{addView(label("${it.reviewer} · ${it.blockers} blockers / ${it.reviews} reviews · ${it.note}",12f,color=muted))}
+            addView(label("${evidence.receipts.size} review entries",12f,color=muted))
+            if(writable)addView(button("Record reviewer and exception note",false){auditReviewForm(r,evidence)})
+            addView(button("Share CA review summary",false){shareAuditReview(r,evidence)})
+        })
+    }
+    private fun auditReviewForm(r:com.example.bookingregister.finance.domain.FinanceV24AuditPolicy.Report,evidence:PmsAuditEvidence){
+        val f=col();val reviewer=edit("Reviewer name","",80);val note=edit("Reviewed exceptions and next actions","",500)
+        f.addView(label("Human review only. Unresolved exceptions remain open.",13f,color=muted));f.addView(reviewer);f.addView(note)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Record review — NOT month close",f){
+            val name=reviewer.text.toString().trim();val comment=note.text.toString().trim()
+            require(name.length in 2..80&&comment.length in 12..500){"Reviewer name 2–80 characters; note 12–500 characters"}
+            require(currentAuditReport().fingerprint==r.fingerprint){"Sources changed; refresh and review"}
+            val fields=mapOf("month" to r.month,"token" to evidence.token,"fingerprint" to r.fingerprint,"reviewer" to name,"note" to comment,"blockers" to r.blockerCount,"reviews" to r.reviewCount)
+            val op:suspend ()->Unit={store.purchase("AUDIT_RECORD",id,fields);if(isAttachedToWindow&&auditMode)loadProfitBridge()}
+            op
+        }
+    }
+    private fun shareAuditReview(r:com.example.bookingregister.finance.domain.FinanceV24AuditPolicy.Report,evidence:PmsAuditEvidence){
+        host.lifecycleScope.launch{
+            try{
+                val fresh=PmsAuditEvidence.decode(store.purchase("AUDIT_REVIEW_LIST",null,mapOf("month" to r.month)))
+                check(fresh.token==evidence.token&&currentAuditReport().fingerprint==r.fingerprint){"Sources changed; refresh before sharing"}
+                if(!isAttachedToWindow||!sessionValid()||!auditMode)return@launch
+                val content=buildString{
+                    appendLine("FINANCE AUDIT EXCEPTION SUMMARY · ${r.month} · $propertyLabel")
+                    appendLine("NOT FINAL CLOSED / NOT CERTIFIED / NOT A STATUTORY RETURN")
+                    appendLine("Fingerprint (drift check only): ${r.fingerprint}")
+                    appendLine("Open blockers: ${r.blockerCount}; reviews: ${r.reviewCount}")
+                    appendLine("Bills: ${money(r.billGrossPaise)}; dues: ${money(r.billDuePaise)}; salary included: ${money(r.salaryGrossPaise)}")
+                    appendLine("Tax evidence payable: ${money(r.taxEvidencePayablePaise)}; open: ${money(r.taxEvidenceOpenPaise)}")
+                    appendLine("Potential credits (not verified/netted): ${money(r.potentialTaxCreditsPaise)}; separate rent taxes open: ${money(r.rentTaxOpenPaise)}")
+                    appendLine("Unposted stock consumption: ${r.stockConsumedPaise?.let(::money)?:"UNAVAILABLE"}")
+                    appendLine("PMS revenue evidence: ${money(r.revenueEvidencePaise)}; entry locked: ${r.provisionalLock}")
+                    r.issues.forEach{appendLine("${it.severity} | ${it.code} | ${it.detail}")}
+                    fresh.receipts.firstOrNull()?.let{appendLine("Latest reviewer: ${it.reviewer}; source matches: ${it.fingerprint==r.fingerprint&&it.token==fresh.token}; note: ${it.note}")}
+                    appendLine("Not bank reconciliation, source invoices, audited accounts or GST filing.")
+                }
+                val send=Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_SUBJECT,"Finance audit exceptions · ${r.month}");putExtra(Intent.EXTRA_TEXT,content)}
+                host.startActivity(Intent.createChooser(send,"Share CA review summary"))
+            }catch(e:Exception){if(e is CancellationException)throw e;Toast.makeText(host,e.message?:"Review unavailable",Toast.LENGTH_LONG).show()}
+        }
+    }
+
     private fun bridgeAllocation(source:PmsProfitBridge.Source,saved:com.example.bookingregister.finance.domain.FinanceV23ProfitBridgePolicy.Assignment?){
         val policy=com.example.bookingregister.finance.domain.FinanceV23ProfitBridgePolicy
         val defaults=saved?.split?:source.suggested?.let(policy::single)

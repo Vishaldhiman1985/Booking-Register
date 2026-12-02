@@ -58,6 +58,22 @@ describe("native property purchasing and stock",()=>{
         expect((await root.collection("payments").get()).size).toBe(before);
         await expect(invoke("TAX_ADD",{...fields,kind:"TDS_WITHHELD"})).rejects.toThrow();
     },30000);
+    test("audit review receipt is provisional, property scoped and rejects stale source tokens",async()=>{
+        const audit=await executePmsFinance(db,"owner",{...scope,action:"AUDIT_REVIEW_LIST",month:m}) as any;
+        const receipt={month:m,token:audit.token,fingerprint:"a".repeat(64),reviewer:"Manager",note:"Reviewed source exceptions",blockers:1,reviews:3};
+        await expect(invoke("AUDIT_RECORD",receipt,randomUUID(),"staff")).rejects.toThrow();
+        const op=randomUUID();
+        await invoke("AUDIT_RECORD",receipt,op);
+        await invoke("AUDIT_RECORD",receipt,op);
+        const recorded=await executePmsFinance(db,"owner",{...scope,action:"AUDIT_REVIEW_LIST",month:m}) as any;
+        expect(recorded.token).toBe(audit.token);
+        expect(recorded.reviews).toHaveLength(1);
+        expect(recorded.locked).toBe(false);
+        const other=await executePmsFinance(db,"owner",{...scope,propertyKey:"p2",action:"AUDIT_REVIEW_LIST",month:m}) as any;
+        expect(other.reviews).toHaveLength(0);
+        await invoke("TAX_ADD",{kind:"INPUT_GST",date,documentRef:"AUDIT-CHANGED",party:"Vendor",propertyLabel:"Test property",amountPaise:100,gstin:"",section:"",note:""});
+        await expect(invoke("AUDIT_RECORD",receipt)).rejects.toThrow();
+    },30000);
     test("quantity policy rejects over-receipt and separates departments and packaging",()=>{
         const base={itemId:"rice",name:"Rice",unit:"kg",department:"Kitchen",quantity:q(10),received:0,unavailable:0};
         expect(()=>receiveLines([base],[{itemId:"rice",received:q(11),unavailable:false}],true)).toThrow();

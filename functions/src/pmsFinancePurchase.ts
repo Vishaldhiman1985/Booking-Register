@@ -181,7 +181,7 @@ function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
 /** Staging-only authenticated transaction handler. No client writes to orders, receipts or counts. */
 export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Promise<unknown>{
     const input=obj(data),hotel=id(input.hotelId),property=id(input.propertyKey),action=str(input.action,30);
-    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST"].includes(action);
+    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST","AUDIT_REVIEW_LIST"].includes(action);
     const op=read?"":operationId(input.operationId);
     const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
     return db.runTransaction(async tx=>{
@@ -195,6 +195,49 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         const stamp=FieldValue.serverTimestamp();
         const syncControl=(revisionChange:boolean)=>tx.set(controlRef,{...scope,...c,revision:c.revision+(revisionChange?1:0),closedEnd:c.closedThrough?timestamp(monthEnd(c.closedThrough)):timestamp("1970-01-01"),startDate:c.startMonth?timestamp(c.startMonth+"-01"):timestamp("1970-01-01"),updatedAt:stamp});
         const finish=(result:Bag)=>{tx.create(opRef,{...scope,hash,uid,result,createdAt:stamp});return result;};
+        // V24 provisional review receipt, not an approval, lock or final close.
+        if(action==="AUDIT_REVIEW_LIST"||action==="AUDIT_RECORD"){
+            const period=month(input.month),reviewRef=root.collection("auditReviewReceipts");
+            const lock=await tx.get(root.collection("financeEntryLocks").doc(period.slice(0,4)+"_"+Number(period.slice(5,7))));
+            const sourceRows:unknown[]=[];
+            const serialize=(v:unknown):unknown=>{
+                if(v instanceof Timestamp)return v.toMillis();
+                if(Array.isArray(v))return v.map(serialize);
+                if(v&&typeof v==="object")return Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,serialize(x)]));
+                return v;
+            };
+            const day=(v:unknown)=>v instanceof Timestamp?v.toDate().toISOString().slice(0,10):typeof v==="string"?v:"";
+            for(const name of ["bills","payments","vendorAdvances","peopleCharges","peoplePayments","peopleAdvances","taxEvidence","costCenterAssignments","stockReceipts","orders"]){
+                const docs=await tx.get(root.collection(name).limit(5001));
+                if(docs.size>5000)return precondition("Too many audit records");
+                for(const d of docs.docs){
+                    const row=d.data();
+                    if(row.period===period||row.month===period||day(row.date).slice(0,7)===period||day(row.reversedOn).slice(0,7)===period)sourceRows.push([name,d.id,serialize(row)]);
+                }
+            }
+            const approved=await tx.get(root.collection("stockMonths").doc(period));
+            if(approved.exists){
+                sourceRows.push(["stockMonth",period,serialize(approved.data())]);
+                const costs=await tx.get(approved.ref.collection("costEvidence").limit(3001));
+                if(costs.size>3000)return precondition("Too many stock cost entries");
+                for(const d of costs.docs)sourceRows.push(["costEvidence",d.id,serialize(d.data())]);
+            }
+            sourceRows.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+            const token=createHash("sha256").update(JSON.stringify([period,lock.get("locked")===true,sourceRows])).digest("hex");
+            if(action==="AUDIT_REVIEW_LIST"){
+                const docs=await tx.get(reviewRef.where("month","==",period).limit(10001));
+                if(docs.size>10000)return precondition("Review history limit reached");
+                return {token,locked:lock.get("locked")===true,reviews:docs.docs.map(d=>({fingerprint:d.get("fingerprint"),token:d.get("token"),reviewer:d.get("reviewer"),note:d.get("note"),blockers:d.get("blockers"),reviews:d.get("reviews"),recordedAt:d.get("recordedAt")?.toMillis()??0})).sort((a,b)=>b.recordedAt-a.recordedAt)};
+            }
+            if(input.token!==token)return precondition("Source records changed; reopen the audit review");
+            const fingerprint=str(input.fingerprint,64),reviewer=str(input.reviewer,80,2),note=str(input.note,500,12);
+            if(!/^[0-9a-f]{64}$/.test(fingerprint))return invalid("Report fingerprint missing");
+            const blockers=int(input.blockers,0,100000),reviews=int(input.reviews,0,100000);
+            const prior=await tx.get(reviewRef.where("month","==",period).limit(10000));
+            if(prior.size>=10000)return precondition("Review history limit reached");
+            tx.create(reviewRef.doc(op),{...scope,month:period,token,fingerprint,reviewer,note,blockers,reviews,recordedAt:stamp,uid,reviewScope:"PROVISIONAL_REVIEW_ONLY_NOT_FINAL_CLOSE"});
+            return finish({month:period,fingerprint,token});
+        }
         // V23 evidence-only cost-center assignments. No payable or cash mutation.
         if(action==="BRIDGE_LIST"||action==="BRIDGE_SAVE"){
             const period=month(input.month),splits=root.collection("costCenterAssignments");
