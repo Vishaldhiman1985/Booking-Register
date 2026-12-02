@@ -230,7 +230,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         if(action==="ALLOCATE_VENDOR_ADVANCE"){
             const advanceId=operationId(input.advanceId),billId=id(input.billId),amount=int(input.amount,1,100_000_000_000);
             const [advance,bill]=await Promise.all([tx.get(root.collection("vendorAdvances").doc(advanceId)),tx.get(bills.doc(billId))]);
-            if(!advance.exists||advance.get("reversedOn")||!bill.exists||advance.get("vendorId")!==bill.get("vendorId")||
+            if(!advance.exists||advance.get("reversedOn")||!bill.exists||bill.get("discarded")===true||advance.get("vendorId")!==bill.get("vendorId")||
                 advance.get("hotelRemoteId")!==hotel||advance.get("propertyKey")!==property||
                 bill.get("hotelRemoteId")!==hotel||bill.get("propertyKey")!==property)return precondition("Advance or bill unavailable");
             const date=today();await requireEntryOpen(tx,root,date);
@@ -259,7 +259,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             // Original FinancePayeeAllocationPolicy: oldest bill date, due date, then ID.
             // Supplier bills have the same bill date and due date in the original engine.
             const open=(await tx.get(bills.where("vendorId","==",vendorId))).docs
-                .filter(d=>d.get("date") instanceof Timestamp&&d.get("date").toDate().toISOString().slice(0,10)<=date)
+                .filter(d=>d.get("discarded")!==true&&d.get("date") instanceof Timestamp&&d.get("date").toDate().toISOString().slice(0,10)<=date)
                 .sort((a,b)=>a.get("date").toMillis()-b.get("date").toMillis()||(a.id<b.id?-1:a.id>b.id?1:0));
             let remaining=amount;
             const plan:{billId:string;amountPaise:number}[]=[];
@@ -286,6 +286,30 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                     date:timestamp(date),method,reference,groupId:op,groupAmount:amount,createdAt:stamp,createdByUid:uid});
             }
             return finish({paymentId:op,amount,allocations:plan});
+        }
+        if(action==="EDIT_MANUAL_BILL"||action==="DISCARD_MANUAL_BILL"){
+            const billId=operationId(input.billId),ref=bills.doc(billId);
+            const [bill,order,events]=await Promise.all([tx.get(ref),tx.get(orders.doc(billId)),tx.get(root.collection("payments").where("billId","==",billId).limit(1001))]);
+            if(!bill.exists||order.exists||bill.get("discarded")===true||bill.get("revision")!==int(input.revision,1,999999999))return precondition("Manual bill unavailable or changed");
+            if(events.size>1000)return precondition("Too much payment history");
+            const oldDate=bill.get("date").toDate().toISOString().slice(0,10),reason=str(input.reason,240);
+            await requireEntryOpen(tx,root,oldDate);
+            const linked=mandatoryStock.has(bill.get("typeCode"))&&bill.get("stockPending")!==true;
+            const before={amount:bill.get("amountPaise"),date:oldDate,gst:bill.get("gstBill"),notes:bill.get("notes"),revision:bill.get("revision")};
+            if(action==="DISCARD_MANUAL_BILL"){
+                if(linked||events.size||bill.get("paidPaise")!==0)return precondition("Payment or received stock history requires supervised correction");
+                tx.update(ref,{discarded:true,stockPending:false,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
+                if(bill.get("stockPending")===true)syncControl(true);
+                return finish({id:billId,before,discarded:true,reason});
+            }
+            const amount=int(input.amount,1,100_000_000_000),date=businessDate(input.date),gst=bool(input.gst),notes=str(input.notes,500,0);
+            await requireEntryOpen(tx,root,date);
+            if(linked&&(amount!==before.amount||date!==oldDate))return precondition("Received stock locks amount and invoice date");
+            if(amount<bill.get("paidPaise")||bill.get("vendorId")==="no_payee"&&amount!==bill.get("paidPaise")||events.docs.some(p=>p.get("date").toDate().toISOString().slice(0,10)<date))return precondition("Correction conflicts with payment history");
+            if(bill.get("stockPending")===true)openMonth(c,date.slice(0,7));
+            tx.update(ref,{amountPaise:amount,date:timestamp(date),gstBill:gst,notes,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
+            if(bill.get("stockPending")===true)syncControl(true);
+            return finish({id:billId,before,after:{amount,date,gst,notes},reason});
         }
         if(action==="CREATE_STOCK_BILL"){
             const a=obj(input.bill), type=str(a.typeCode,12),category=typeCategories[type],department=str(a.department,30);

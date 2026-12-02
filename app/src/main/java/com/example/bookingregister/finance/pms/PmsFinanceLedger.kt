@@ -16,7 +16,7 @@ internal data class PmsBill(
     val id: String, val vendorId: String, val vendorName: String,
     val categoryCode: String, val typeCode: String, val department: String,
     val amount: Long, val paid: Long, val date: LocalDate, val gstBill: Boolean,
-    val notes: String, val stockPending: Boolean
+    val notes: String, val stockPending: Boolean,val revision:Long=1
 ) {
     val due: Long get() = FinanceActivityPolicy.due(amount, paid, 0L)
 }

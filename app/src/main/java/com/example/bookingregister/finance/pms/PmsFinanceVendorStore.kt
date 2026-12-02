@@ -52,7 +52,7 @@ internal class PmsFinanceStore(
             requireNotNull(doc.getString("categoryCode")), requireNotNull(doc.getString("typeCode")),
             requireNotNull(doc.getString("department")), requireNotNull(doc.getLong("amountPaise")),
             requireNotNull(doc.getLong("paidPaise")), date(doc), requireNotNull(doc.getBoolean("gstBill")),
-            doc.getString("notes").orEmpty(), requireNotNull(doc.getBoolean("stockPending")))
+            doc.getString("notes").orEmpty(), requireNotNull(doc.getBoolean("stockPending")),requireNotNull(doc.getLong("revision")))
     }
     private fun payment(doc: DocumentSnapshot): PmsPayment {
         scope(doc)
@@ -93,7 +93,7 @@ internal class PmsFinanceStore(
                 if (e != null) failed = true
                 b = try {
                     if (s == null || s.metadata.isFromCache || s.metadata.hasPendingWrites()) null
-                    else s.documents.map(::bill)
+                    else s.documents.filter{it.getBoolean("discarded")!=true}.map(::bill)
                 } catch (_: Exception) { failed = true; null }
                 publish()
             },
@@ -202,7 +202,7 @@ internal class PmsFinanceStore(
             val existing = tx.get(ref)
             if (existing.exists()) {
                 val prior = bill(existing)
-                check(prior.copy(paid = selected.paid) == selected.copy(id = id) && prior.paid >= selected.paid) {
+                check(prior.copy(paid = selected.paid,revision=selected.revision) == selected.copy(id = id) && prior.paid >= selected.paid) {
                     "Expense ID already used"
                 }
                 return@runTransaction Unit

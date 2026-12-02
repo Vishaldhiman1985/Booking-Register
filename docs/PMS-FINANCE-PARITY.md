@@ -73,3 +73,6 @@ Lifetime dues now groups non-tax charges by stable employee or recurring contrac
 
 ## Checkpoint 14 — dated salary advance reconciliation
 Recording an eligible employee advance after salary issuance applies it to the already-issued salary atomically using the original same-month/partially-used carry-forward rule; no second cash payment is made. All new salary allocation events carry the actual allocation date. Historical staff advance balances use those dates; older staging records with undated allocations explicitly report unavailable historical data rather than inventing a date. The manual salary path now retains its next-month contracted due date.
+
+## Checkpoint 15 — manual bill correction
+Restore manual expense long-press correction with mandatory reason, revision check, original and corrected entry evidence and date-lock checks. Amount, date, GST status and notes may be corrected without erasing payments; received stock locks amount/date, and PO bills are source-locked. Only unpaid unlinked bills without any payment history can be discarded; original data is retained in the server. Reassignment of vendor/classification and correction of linked receipts require additional original-source treatment.

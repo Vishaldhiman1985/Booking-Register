@@ -680,6 +680,10 @@ internal class PmsFinanceWorkspace(
                 }
                 if (bill.notes.isNotBlank()) addView(label(bill.notes,13f,color=muted))
                 if (writable && bill.due > 0L) addView(button("Record payment",false) { paymentForm(bill) })
+                if(writable&&!bill.notes.startsWith("Purchase Order · ")){
+                    setOnLongClickListener{manualCorrection(bill);true}
+                    addView(button("Correct manual expense",false){manualCorrection(bill)})
+                }
             })
         }
         if(!pendingOnly){
@@ -1096,6 +1100,22 @@ internal class PmsFinanceWorkspace(
         }
     }
 
+    private fun manualCorrection(bill:PmsBill){
+        val f=col();val amount=edit("Corrected amount (₹)",java.math.BigDecimal.valueOf(bill.amount,2).toPlainString(),18,true)
+        val date=dateField(bill.date);val gst=CheckBox(host).apply{text="GST bill";isChecked=bill.gstBill}
+        val notes=edit("Invoice remarks",bill.notes,500);val reason=edit("Correction reason","",240)
+        val discard=CheckBox(host).apply{text="Discard erroneous unpaid bill";isEnabled=bill.paid==0L}
+        f.addView(label("Corrections retain payment and stock history. Received stock and PO bills are source-locked.",13f))
+        listOf(amount,date,gst,notes,reason,discard).forEach{f.addView(it)}
+        val op=UUID.randomUUID().toString()
+        saveDialog("Correct manual expense",f){
+            val fields=mapOf("billId" to bill.id,"revision" to bill.revision,"reason" to reason.text.toString())
+            val action=if(discard.isChecked)"DISCARD_MANUAL_BILL" else "EDIT_MANUAL_BILL"
+            val payload=if(discard.isChecked)fields else fields+mapOf("amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"date" to date.text.toString(),"gst" to gst.isChecked,"notes" to notes.text.toString())
+            val task:suspend ()->Unit={store.purchase(action,op,payload);Unit}
+            task
+        }
+    }
     private fun paymentForm(bill:PmsBill) {
         val form=col()
         val amount=edit("Payment amount (₹)", "",18,true)

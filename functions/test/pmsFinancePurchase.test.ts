@@ -159,4 +159,19 @@ describe("native property purchasing and stock",()=>{
 
     },30000);
 
+    test("manual bill corrections retain history and discard only unpaid unlinked records",async()=>{
+        const target={...scope,propertyKey:"p2"},r=db.doc("hotels/finance-test/financeProperties/p2"),billId=randomUUID();
+        await r.collection("bills").doc(billId).set({hotelRemoteId:scope.hotelId,propertyKey:"p2",vendorId,vendorName:"Supplier",date:Timestamp.fromDate(new Date(date+"T00:00:00Z")),amountPaise:10000,paidPaise:0,revision:1,typeCode:"HE0205",stockPending:false,gstBill:false,notes:"Original"});
+        const fields={billId,revision:1,reason:"Invoice amount corrected",amount:12000,date,gst:true,notes:"Corrected"};
+        await expect(invoke("EDIT_MANUAL_BILL",fields)).rejects.toThrow();
+        const op=randomUUID();
+        await invoke("EDIT_MANUAL_BILL",fields,op,"owner",target);
+        await invoke("EDIT_MANUAL_BILL",fields,op,"owner",target);
+        expect((await r.collection("bills").doc(billId).get()).get("amountPaise")).toBe(12000);
+        await expect(invoke("EDIT_MANUAL_BILL",fields,randomUUID(),"owner",target)).rejects.toThrow();
+        await invoke("DISCARD_MANUAL_BILL",{billId,revision:2,reason:"Duplicate erroneous bill"},randomUUID(),"owner",target);
+        expect((await r.collection("bills").doc(billId).get()).get("discarded")).toBe(true);
+        await expect(invoke("EDIT_MANUAL_BILL",{...fields,revision:3},randomUUID(),"owner",target)).rejects.toThrow();
+    },30000);
+
 });
