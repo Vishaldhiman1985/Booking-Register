@@ -97,6 +97,9 @@ internal class PmsFinanceWorkspace(
     private var duesOnly=false
     private var stockMonth=YearMonth.now()
     private var stockPreview:PmsStockPreview?=null
+    private var showStockCost=false
+    private var stockCost:PmsStockValuation?=null
+    private var stockCostError:String?=null
     private var stockJob:Job?=null
     private var stockLoading=false
     private var stockError:String?=null
@@ -1414,7 +1417,7 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun loadStock(){
-        stockJob?.cancel();stockPreview=null;stockError=null;stockLoading=true;countTexts.clear();stockDept="All departments"
+        stockJob?.cancel();stockPreview=null;stockCost=null;stockCostError=null;stockError=null;stockLoading=true;countTexts.clear();stockDept="All departments"
         render()
         val selected=stockMonth
         stockJob=host.lifecycleScope.launch {
@@ -1423,6 +1426,12 @@ internal class PmsFinanceWorkspace(
                 if(!sessionValid()||!isAttachedToWindow||selected!=stockMonth)return@launch
                 stockPreview=preview
                 preview.rows.forEach{r->r.closing?.let{countTexts[r.key]=PmsQuantity.format(it)}}
+                if(showStockCost&&preview.closed){
+                    try{
+                        val cost=PmsStockValuation.decode(store.purchase("VALUATION",null,mapOf("month" to selected.toString())))
+                        if(sessionValid()&&selected==stockMonth&&isAttachedToWindow)stockCost=cost
+                    }catch(e:Exception){if(e is CancellationException)throw e;stockCostError=e.message?.take(160) ?: "Cost evidence unavailable"}
+                }
             }catch(e:Exception){
                 if(e is CancellationException)throw e
                 stockError=e.message?.take(160) ?: "Stock unavailable"
@@ -1467,7 +1476,12 @@ internal class PmsFinanceWorkspace(
         if(!p.closed&&!p.canCount&&p.openingReady)controls.addView(label("Count on the last calendar day",13f,color=muted))
         if(p.expected.isNotBlank()&&p.expected!=stockMonth.toString()&&!p.closed)
             controls.addView(button("Open ${p.expected}",false){stockMonth=YearMonth.parse(p.expected);loadStock()})
+        if(p.closed)controls.addView(button(if(showStockCost)"Physical quantities" else "Stock cost evidence",false){
+            showStockCost=!showStockCost
+            if(showStockCost)loadStock() else render()
+        })
         views.addView(controls)
+        if(p.closed&&showStockCost){renderStockCost();return}
         val departments=listOf("All departments")+p.rows.map{it.department}.distinct()
         val filter=spinner(departments).apply{setSelection(departments.indexOf(stockDept).coerceAtLeast(0))}
         views.addView(filter)
@@ -1519,6 +1533,54 @@ internal class PmsFinanceWorkspace(
                 else saveStock(p,true)
             })
         })
+    }
+    private fun renderStockCost(){
+        val cost=stockCost
+        views.addView(card().apply{
+            addView(label("Stock cost review",20f,true,teal))
+            addView(label("Review only · Periodic weighted average. Manual documentary cost evidence is not a posted expense or certified COGS.",13f,color=muted))
+            if(cost==null){addView(label(if(stockLoading)"Loading cost evidence…" else stockCostError ?: "Cost evidence unavailable",13f,color=amber));return@apply}
+            if(cost.blocked)addView(label("Receipts changed after stock approval. Reconcile stock before valuation.",13f,true,amber))
+            if(cost.locked)addView(label("Period provisionally locked",13f,true,amber))
+            val totals=cost.totals()
+            if(totals!=null){
+                addView(label("Opening ${money(totals.openingPaise)} · Receipts ${money(totals.receivedPaise)}",14f))
+                addView(label("Closing ${money(totals.closingPaise)} · Indicative consumption ${money(totals.consumedPaise)}",15f,true,teal))
+            }else addView(label("Monetary total withheld · Missing/stale evidence or changed receipts",13f,true,amber))
+        })
+        cost?.lines?.forEach{line->
+            val q=line.quantity
+            views.addView(card().apply{
+                addView(label("${q.name} · ${q.unit}",15f,true))
+                addView(label("Opening ${q.opening} + Received ${q.received} − Closing ${q.closing}",13f,color=muted))
+                val v=line.value(cost.fingerprint)
+                addView(label(if(v!=null)"Consumed ${v.consumedQuantity} · ${money(v.consumedValuePaise)}" else if(line.evidence!=null)"Stale cost evidence — review again" else "Missing cost and invoice evidence",14f,true,if(v!=null)teal else amber))
+                if(writable&&!cost.blocked&&!cost.locked)addView(button(if(line.evidence==null)"Enter cost" else "Review cost",false){stockCostForm(cost,line)})
+            })
+        }
+    }
+    private fun stockCostForm(cost:PmsStockValuation,line:PmsStockCostLine){
+        val p=com.example.bookingregister.finance.domain.FinanceV22StockCostPolicy
+        val q=line.quantity;val old=line.evidence;val form=col()
+        fun rate(v:Long?)=v?.let{java.math.BigDecimal.valueOf(it,2).toPlainString()}.orEmpty()
+        val opening=edit("Opening unit cost ₹",rate(old?.openingUnitPaise),22,true)
+        val receipt=edit("Receipt unit cost ₹",rate(old?.receivedUnitPaise),22,true)
+        val openingRef=edit("Opening supporting reference",old?.openingReference.orEmpty(),160)
+        val receiptRef=edit("Purchase invoice / reference",old?.receivedReference.orEmpty(),160)
+        val reason=edit("Evidence / correction reason","",240)
+        form.addView(label("${q.name} · ${q.unit}",16f,true))
+        if(q.opening>0){form.addView(opening);form.addView(openingRef)}
+        if(q.received>0){form.addView(receipt);form.addView(receiptRef)}
+        form.addView(reason)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Stock cost evidence",form){
+            val evidence=com.example.bookingregister.finance.domain.FinanceV22StockCostPolicy.Evidence(if(q.opening>0)p.rupeesToPaise(opening.text.toString()) else null,if(q.received>0)p.rupeesToPaise(receipt.text.toString()) else null,openingRef.text.toString().trim(),receiptRef.text.toString().trim())
+            p.value(q,evidence)
+            val why=reason.text.toString().trim();require(why.length in 8..240){"Enter evidence/correction reason of 8–240 characters"}
+            val fields=mapOf("month" to cost.month,"fingerprint" to cost.fingerprint,"itemId" to q.itemId,"reason" to why,"evidence" to mapOf("openingUnitPaise" to evidence.openingUnitPaise,"receivedUnitPaise" to evidence.receivedUnitPaise,"openingReference" to evidence.openingReference,"receivedReference" to evidence.receivedReference))
+            val op:suspend ()->Unit={store.purchase("SAVE_COST",id,fields);if(isAttachedToWindow)loadStock()}
+            op
+        }
     }
     private fun initialForm(p:PmsStockPreview){
         val form=col();val picker=ItemPicker(true)

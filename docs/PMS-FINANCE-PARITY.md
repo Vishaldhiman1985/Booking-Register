@@ -82,3 +82,6 @@ Expenses now includes the original All/Bills/Payments/Advances view with six new
 
 ## Checkpoint 17 — original stock amendments
 Initial opening may be corrected only before any stock month approval; approved closing counts may be amended only for the latest approved month with manager and reason. Both require current revision, preserve before/after evidence in the operation record, and obey the period lock. Closing corrections verify current receipt quantities; approvals created from this checkpoint also retain sorted receipt identities. Corrected closing carries forward to the next month's opening and invalidates stale drafts.
+
+## Checkpoint 18 — original V22 stock cost evidence
+The original pure periodic weighted-average stock cost policy and tests are included unchanged. Native Monthly Stock now opens a cost evidence review for approved quantities only. Supporting references and reason are mandatory as in original; evidence is property/month/item scoped, audit-preserved, validated against the authoritative physical approval and receipt fingerprint, and blocked for locked periods. An amendment makes previous evidence stale. Monetary totals are withheld until all items are valid. Indicative consumption is review-only, never posted twice as an expense.

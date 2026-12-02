@@ -93,6 +93,35 @@ export function completeCounts(rows:StockRow[],raw:unknown,complete:boolean):Sto
         return {...r,closing:c};
     });
 }
+/** Original V22 costing aggregates departments only when the physical unit is identical. */
+export function valuationLines(rows:StockRow[]) {
+    const items=new Map<string,StockRow>();
+    for(const row of rows) {
+        if(row.closing===null)return precondition("Approve physical stock first");
+        const previous=items.get(row.itemId);
+        if(previous&&(previous.unit!==row.unit||previous.name!==row.name))return precondition("Item name/unit mismatch: "+row.name);
+        if(previous){
+            for(const field of ["opening","received","closing"] as const)previous[field]=int((previous[field]??0)+(row[field]??0),0,Number.MAX_SAFE_INTEGER);
+            int(previous.opening+previous.received,0,Number.MAX_SAFE_INTEGER);
+        }else items.set(row.itemId,{...row});
+    }
+    return [...items.values()].sort((a,b)=>a.itemId.localeCompare(b.itemId));
+}
+export function stockCostEvidence(row:StockRow,raw:unknown){
+    const data=obj(raw);
+    const openingUnitPaise=data.openingUnitPaise==null?null:int(data.openingUnitPaise,1,1_000_000_000_000);
+    const receivedUnitPaise=data.receivedUnitPaise==null?null:int(data.receivedUnitPaise,1,1_000_000_000_000);
+    const openingReference=str(data.openingReference,160,row.opening>0?5:0);
+    const receivedReference=str(data.receivedReference,160,row.received>0?5:0);
+    if(row.opening>0&&openingUnitPaise===null||row.received>0&&receivedUnitPaise===null)return invalid("Unit cost evidence required");
+    const scale=1000000n,available=BigInt(row.opening)+BigInt(row.received),ending=BigInt(row.closing??0);
+    if(ending>available)return invalid("Closing exceeds available quantity");
+    const round=(n:bigint,d:bigint)=>(n*2n+d)/(d*2n);
+    const opening=BigInt(row.opening)*BigInt(openingUnitPaise??0),received=BigInt(row.received)*BigInt(receivedUnitPaise??0);
+    const total=round(opening,scale)+round(received,scale);
+    if(total>9223372036854775807n)return invalid("Stock valuation exceeds monetary limits");
+    return {openingUnitPaise,receivedUnitPaise,openingReference,receivedReference};
+}
 export function receiveLines(lines:OrderLine[],raw:unknown,first:boolean):{lines:OrderLine[];received:Line[];status:string} {
     const updates=arr(raw,MAX_LINES,0).map(x=>{const o=obj(x);return {itemId:id(o.itemId),received:int(o.received,0,MAX_QTY),unavailable:bool(o.unavailable)};});
     unique(updates.map(x=>x.itemId));
@@ -152,7 +181,7 @@ function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
 /** Staging-only authenticated transaction handler. No client writes to orders, receipts or counts. */
 export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Promise<unknown>{
     const input=obj(data),hotel=id(input.hotelId),property=id(input.propertyKey),action=str(input.action,30);
-    const read=action==="PREVIEW";
+    const read=action==="PREVIEW"||action==="VALUATION";
     const op=read?"":operationId(input.operationId);
     const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
     return db.runTransaction(async tx=>{
@@ -399,9 +428,34 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             c.opening=after;syncControl(true);
             return finish({month:m,action,reason,before,after});
         }
-        if(!["PREVIEW","SAVE_DRAFT","CLOSE","AMEND_CLOSING"].includes(action))return invalid("Unknown Finance action");
+        if(!["PREVIEW","SAVE_DRAFT","CLOSE","AMEND_CLOSING","VALUATION","SAVE_COST"].includes(action))return invalid("Unknown Finance action");
         const existing=await tx.get(months.doc(m));
         if(existing.exists){
+            if(action==="VALUATION"||action==="SAVE_COST"){
+                const rows=existing.get("rows") as StockRow[];
+                const receiptDocs=await tx.get(receipts.where("month","==",m).limit(5001));
+                if(receiptDocs.size>5000)return precondition("Too many receipts for valuation");
+                const ids=receiptDocs.docs.map(d=>d.id).sort(),recorded=existing.get("receiptIds") as string[]|undefined;
+                const fresh=stockRows(rows.filter(r=>r.opening>0).map(r=>({itemId:r.itemId,name:r.name,unit:r.unit,department:r.department,quantity:r.opening})),receiptDocs.docs.flatMap(d=>d.get("lines") as Line[]));
+                const blocked=(recorded&&JSON.stringify(recorded)!==JSON.stringify(ids))||fresh.length!==rows.length||fresh.some(r=>!rows.some(b=>b.key===r.key&&b.opening===r.opening&&b.received===r.received));
+                const fingerprint=createHash("sha256").update(JSON.stringify([m,existing.get("approvedAt")?.toMillis(),rows,ids])).digest("hex");
+                const items=valuationLines(rows),costs=existing.ref.collection("costEvidence");
+                const lock=await tx.get(root.collection("financeEntryLocks").doc(m.slice(0,4)+"_"+Number(m.slice(5,7))));
+                if(action==="VALUATION"){
+                    const stored=await tx.get(costs.limit(3001));
+                    if(stored.size>3000)return precondition("Too many stock cost entries");
+                    return {month:m,fingerprint,blocked:!!blocked,locked:lock.get("locked")===true,items:items.map(row=>({ ...row,evidence:stored.docs.find(d=>d.id===row.itemId)?.data()??null}))};
+                }
+                if(blocked)return precondition("Receipts changed after approval; reconcile stock first");
+                if(lock.get("locked")===true)return precondition("Month provisionally locked");
+                if(input.fingerprint!==fingerprint)return stale();
+                const itemId=id(input.itemId),row=items.find(r=>r.itemId===itemId);
+                if(!row)return invalid("Unknown stock item");
+                const evidence=stockCostEvidence(row,input.evidence),reason=str(input.reason,240,8),ref=costs.doc(itemId),previous=await tx.get(ref);
+                const after={...evidence,fingerprint,updatedByUid:uid};
+                tx.set(ref,{...after,updatedAt:stamp});
+                return finish({month:m,itemId,reason,before:previous.data()??null,after});
+            }
             if(action==="AMEND_CLOSING"){
                 if(c.closedThrough!==m)return precondition("Later months are approved; reconcile them before changing this closing");
                 await requireEntryOpen(tx,root,m+"-01");
@@ -432,6 +486,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         const canCount=ready&&today()>=monthEnd(m);
         const draftRevision=draft.exists ? int(draft.get("draftRevision")??0,0,999999999) : 0;
         const firstMonth=c.startMonth||minMonth(c.firstReceiptMonth,...overdue.map(d=>(d.get("date") as Timestamp).toDate().toISOString().slice(0,7)));
+        if(action==="VALUATION"||action==="SAVE_COST")return precondition("Approve physical stock first");
         if(read){
             const withDraft=ready&&draft.exists&&draft.get("revision")===c.revision?completeCounts(rows,draft.get("counts"),false):rows;
             return {month:m,rows:withDraft,closed:false,openingReady:ready,expected,revision:c.revision,canCount,pending:overdue.length,firstMonth,initialSet:!!c.startMonth,draftRevision,canAmendOpening:c.startMonth===m&&!c.closedThrough};
