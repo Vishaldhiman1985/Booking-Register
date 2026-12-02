@@ -391,11 +391,37 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             c.startMonth=m;c.opening=physicalLines(input.lines,undefined,true);
             syncControl(true);return finish({month:m});
         }
-        if(!["PREVIEW","SAVE_DRAFT","CLOSE"].includes(action))return invalid("Unknown Finance action");
+        if(action==="AMEND_OPENING"){
+            if(c.startMonth!==m||c.closedThrough)return precondition("Opening cannot be changed after this or a later month was approved");
+            await requireEntryOpen(tx,root,m+"-01");
+            if(int(input.revision,0,999999999)!==c.revision)return stale();
+            const reason=str(input.reason,240,5),before=c.opening,after=physicalLines(input.lines,undefined,true);
+            c.opening=after;syncControl(true);
+            return finish({month:m,action,reason,before,after});
+        }
+        if(!["PREVIEW","SAVE_DRAFT","CLOSE","AMEND_CLOSING"].includes(action))return invalid("Unknown Finance action");
         const existing=await tx.get(months.doc(m));
         if(existing.exists){
+            if(action==="AMEND_CLOSING"){
+                if(c.closedThrough!==m)return precondition("Later months are approved; reconcile them before changing this closing");
+                await requireEntryOpen(tx,root,m+"-01");
+                if(int(input.revision,0,999999999)!==c.revision)return stale();
+                const reason=str(input.reason,240,5),manager=str(input.manager,120),before=existing.get("rows") as StockRow[];
+                const receiptDocs=await tx.get(receipts.where("month","==",m).limit(5001));
+                if(receiptDocs.size>5000)return precondition("Too many receipts for correction");
+                const receiptIds=receiptDocs.docs.map(d=>d.id).sort();
+                const recorded=existing.get("receiptIds") as string[]|undefined;
+                if(recorded&&JSON.stringify(recorded)!==JSON.stringify(receiptIds))return precondition("Receipts changed after approval");
+                const fresh=stockRows(before.filter(r=>r.opening>0).map(r=>({itemId:r.itemId,name:r.name,unit:r.unit,department:r.department,quantity:r.opening})),receiptDocs.docs.flatMap(d=>d.get("lines") as Line[]));
+                if(fresh.length!==before.length||fresh.some(r=>!before.some(b=>b.key===r.key&&b.opening===r.opening&&b.received===r.received)))return precondition("Receipts changed after approval");
+                const after=completeCounts(before,input.counts,true);
+                tx.update(existing.ref,{rows:after,receiptIds,approvedAt:stamp,approvedByUid:uid,approvedByName:manager,revision:c.revision});
+                c.opening=after.filter(r=>r.closing!>0).map(r=>({itemId:r.itemId,name:r.name,unit:r.unit,department:r.department,quantity:r.closing!}));
+                syncControl(true);
+                return finish({month:m,action,reason,manager,before,after});
+            }
             if(!read)return precondition("Month is already closed");
-            return {month:m,rows:existing.get("rows"),closed:true,openingReady:true,expected,revision:c.revision,canCount:false,pending:0,firstMonth:c.startMonth,draftRevision:0};
+            return {month:m,rows:existing.get("rows"),closed:true,openingReady:true,expected,revision:c.revision,canCount:false,pending:0,firstMonth:c.startMonth,draftRevision:0,canAmendClosing:c.closedThrough===m};
         }
         const [receiptDocs,overdue,draft]=await Promise.all([tx.get(receipts.where("month","==",m).limit(5001)),pending(m),tx.get(drafts.doc(m))]);
         if(receiptDocs.size>5000)return precondition("Too many receipts for closing");
@@ -408,17 +434,18 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         const firstMonth=c.startMonth||minMonth(c.firstReceiptMonth,...overdue.map(d=>(d.get("date") as Timestamp).toDate().toISOString().slice(0,7)));
         if(read){
             const withDraft=ready&&draft.exists&&draft.get("revision")===c.revision?completeCounts(rows,draft.get("counts"),false):rows;
-            return {month:m,rows:withDraft,closed:false,openingReady:ready,expected,revision:c.revision,canCount,pending:overdue.length,firstMonth,initialSet:!!c.startMonth,draftRevision};
+            return {month:m,rows:withDraft,closed:false,openingReady:ready,expected,revision:c.revision,canCount,pending:overdue.length,firstMonth,initialSet:!!c.startMonth,draftRevision,canAmendOpening:c.startMonth===m&&!c.closedThrough};
         }
         if(!canCount)return precondition("Set opening stock or close previous months; count on month end or later");
         if(int(input.revision,0,999999999)!==c.revision||int(input.draftRevision,0,999999999)!==draftRevision)return stale();
+        if(action==="AMEND_CLOSING")return precondition("Month has not been approved");
         const checked=completeCounts(rows,input.counts,action==="CLOSE");
         if(action==="SAVE_DRAFT"){
             tx.set(drafts.doc(m),{...scope,month:m,revision:c.revision,draftRevision:draftRevision+1,counts:checked.filter(r=>r.closing!==null).map(r=>({key:r.key,quantity:r.closing})),updatedAt:stamp,updatedByUid:uid});
             return finish({month:m});
         }
         if(overdue.length)return precondition("Complete stock pending expenses before closing");
-        tx.create(months.doc(m),{...scope,month:m,rows:checked,approvedAt:stamp,approvedByUid:uid,revision:c.revision});
+        tx.create(months.doc(m),{...scope,month:m,rows:checked,receiptIds:receiptDocs.docs.map(d=>d.id).sort(),approvedAt:stamp,approvedByUid:uid,revision:c.revision});
         c.closedThrough=m;c.opening=checked.filter(r=>r.closing!>0).map(r=>({itemId:r.itemId,name:r.name,unit:r.unit,department:r.department,quantity:r.closing!}));
         syncControl(true);tx.delete(drafts.doc(m));
         return finish({month:m});

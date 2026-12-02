@@ -79,3 +79,6 @@ Restore manual expense long-press correction with mandatory reason, revision che
 
 ## Checkpoint 16 — dated activity stream
 Expenses now includes the original All/Bills/Payments/Advances view with six newest activity rows by default and expansion. Cash movements are grouped by payment identity, reversals retain the original and correction entries, and advance applications are labelled non-cash. Bill and stock actions remain accessible. Revenue stays in PMS Reports rather than manual finance activity. The Bills view retains the accounting-period and separate tax obligation details.
+
+## Checkpoint 17 — original stock amendments
+Initial opening may be corrected only before any stock month approval; approved closing counts may be amended only for the latest approved month with manager and reason. Both require current revision, preserve before/after evidence in the operation record, and obey the period lock. Closing corrections verify current receipt quantities; approvals created from this checkpoint also retain sorted receipt identities. Corrected closing carries forward to the next month's opening and invalidates stale drafts.

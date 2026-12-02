@@ -55,7 +55,7 @@ internal data class PmsStockRow(val key:String,val itemId:String,val name:String
 }
 internal data class PmsStockPreview(val month:YearMonth,val rows:List<PmsStockRow>,val closed:Boolean,
     val openingReady:Boolean,val expected:String,val revision:Long,val canCount:Boolean,val pending:Int,
-    val firstMonth:String,val initialSet:Boolean,val draftRevision:Long)
+    val firstMonth:String,val initialSet:Boolean,val draftRevision:Long,val canAmendOpening:Boolean=false,val canAmendClosing:Boolean=false)
 internal object PmsPurchaseDecode {
     fun map(raw:Any?)=raw as? Map<*,*> ?: error("Invalid Finance data")
     fun str(raw:Map<*,*>,key:String)=raw[key] as? String ?: error("Invalid $key")
@@ -74,6 +74,6 @@ internal object PmsPurchaseDecode {
             PmsStockRow(str(it,"key"),str(it,"itemId"),str(it,"name"),str(it,"unit"),str(it,"department"),
                 long(it,"opening"),long(it,"received"),(it["closing"] as? Number)?.toLong())
         },flag(m,"closed"),flag(m,"openingReady"),str(m,"expected"),long(m,"revision"),flag(m,"canCount"),
-            long(m,"pending").toInt(),str(m,"firstMonth"),m["initialSet"] as? Boolean ?: true,long(m,"draftRevision"))
+            long(m,"pending").toInt(),str(m,"firstMonth"),m["initialSet"] as? Boolean ?: true,long(m,"draftRevision"),m["canAmendOpening"]==true,m["canAmendClosing"]==true)
     }
 }

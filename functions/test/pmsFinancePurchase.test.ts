@@ -80,6 +80,10 @@ describe("native property purchasing and stock",()=>{
         await expect(invoke("INITIAL",{month:current,lines:[]})).rejects.toThrow();
         await invoke("INITIAL",{month:m,lines:[entry("rice",2)]});
         let p=await preview();
+        expect(p.canAmendOpening).toBe(true);
+        await expect(invoke("AMEND_OPENING",{month:m,revision:p.revision,lines:[],reason:"bad"})).rejects.toThrow();
+        await invoke("AMEND_OPENING",{month:m,revision:p.revision,lines:[entry("rice",2)],reason:"Confirmed opening recount"});
+        p=await preview();
         expect(p.pending).toBe(1);
         expect(p.rows.find((r:any)=>r.itemId==="rice").received).toBe(q(9));
         const counts=p.rows.map((r:any)=>({key:r.key,quantity:0}));
@@ -99,6 +103,13 @@ describe("native property purchasing and stock",()=>{
         expect((await preview()).closed).toBe(true);
         const next=await preview(current);expect(next.openingReady).toBe(true);
         expect(next.rows.find((r:any)=>r.itemId==="rice").opening).toBe(q(3));
+        const approved=await preview();expect(approved.canAmendClosing).toBe(true);
+        const corrected={month:m,revision:approved.revision,reason:"Verified physical recount",manager:"Manager",counts:approved.rows.map((r:any)=>({key:r.key,quantity:r.itemId==="rice"?q(4):0}))};
+        const amendment=await invoke("AMEND_CLOSING",corrected);
+        expect(amendment.before.find((r:any)=>r.itemId==="rice").closing).toBe(q(3));
+        expect((await preview(current)).rows.find((r:any)=>r.itemId==="rice").opening).toBe(q(4));
+        await expect(invoke("AMEND_CLOSING",corrected)).rejects.toThrow();
+        await expect(invoke("AMEND_OPENING",{month:m,revision:approved.revision,lines:[],reason:"Not allowed"})).rejects.toThrow();
         await expect(invoke("CREATE_STOCK_BILL",manualFields)).rejects.toThrow();
         await expect(invoke("RECEIVE",{orderId:more[0].id,revision:1,date,lines:[{itemId:"rice",received:q(1),unavailable:false}]})).rejects.toThrow();
         expect((await root.collection("bills").get()).size).toBe(2);

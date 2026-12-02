@@ -1462,6 +1462,8 @@ internal class PmsFinanceWorkspace(
         if(writable&&!p.initialSet){
             controls.addView(button("Set opening stock",false){initialForm(p)})
         }
+        if(writable&&p.canAmendOpening)controls.addView(button("Edit opening stock",false){amendOpening(p)})
+        if(writable&&p.canAmendClosing)controls.addView(button("Correct approved closing",false){amendClosing(p)})
         if(!p.closed&&!p.canCount&&p.openingReady)controls.addView(label("Count on the last calendar day",13f,color=muted))
         if(p.expected.isNotBlank()&&p.expected!=stockMonth.toString()&&!p.closed)
             controls.addView(button("Open ${p.expected}",false){stockMonth=YearMonth.parse(p.expected);loadStock()})
@@ -1528,6 +1530,36 @@ internal class PmsFinanceWorkspace(
         saveDialog("Set initial opening",form){
             val fields=mapOf("month" to p.month.toString(),"lines" to picker.values(true))
             val op:suspend ()->Unit={store.purchase("INITIAL",id,fields);if(isAttachedToWindow)loadStock()}
+            op
+        }
+    }
+    private fun amendOpening(p:PmsStockPreview){
+        val form=col();val picker=ItemPicker(true);val reason=edit("Correction reason","",240)
+        form.addView(label("Replace the complete initial opening. Include every existing item and its corrected quantity.",14f,color=muted))
+        p.rows.filter{it.opening>0}.forEach{form.addView(label("${it.name} · ${PmsQuantity.format(it.opening)} ${it.unit}",13f))}
+        form.addView(picker.root);form.addView(reason)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Edit opening",form){
+            val why=reason.text.toString().trim();require(why.length>=5){"Enter a meaningful correction reason"}
+            val fields=mapOf("month" to p.month.toString(),"revision" to p.revision,"lines" to picker.values(true),"reason" to why)
+            val op:suspend ()->Unit={store.purchase("AMEND_OPENING",id,fields);if(isAttachedToWindow)loadStock()}
+            op
+        }
+    }
+    private fun amendClosing(p:PmsStockPreview){
+        val form=col();val manager=edit("Approving manager","",120);val reason=edit("Correction reason","",240)
+        val inputs=p.rows.map{r->
+            form.addView(label("${r.name} · ${r.unit} · Available ${PmsQuantity.format(r.opening+r.received)}",13f))
+            r to edit("Closing quantity",r.closing?.let(PmsQuantity::format).orEmpty(),22,true).also{form.addView(it)}
+        }
+        form.addView(manager);form.addView(reason)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Correct closing",form){
+            val why=reason.text.toString().trim();val approver=manager.text.toString().trim()
+            require(why.length>=5&&approver.isNotBlank()){"Enter approving manager and correction reason"}
+            val counts=inputs.map{(r,e)->val q=PmsQuantity.parse(e.text.toString(),true,6);require(q<=r.opening+r.received){"Closing exceeds available: ${r.name}"};mapOf("key" to r.key,"quantity" to q)}
+            val fields=mapOf("month" to p.month.toString(),"revision" to p.revision,"counts" to counts,"reason" to why,"manager" to approver)
+            val op:suspend ()->Unit={store.purchase("AMEND_CLOSING",id,fields);if(isAttachedToWindow)loadStock()}
             op
         }
     }
