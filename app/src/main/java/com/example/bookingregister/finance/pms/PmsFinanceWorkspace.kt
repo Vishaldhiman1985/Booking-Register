@@ -93,6 +93,9 @@ internal class PmsFinanceWorkspace(
     private var financialStart = currentFinancialStart()
     private var purchaseOrders:List<PmsPurchaseOrder>?=null
     private var purchaseError=false
+    private var catalogJob:Job?=null
+    private var catalogDefaultsReady=false
+    private var catalogDefaultsError:String?=null
     private var purchaseMode="Orders"
     private var orderFilter="Pending delivery"
     private var pendingOnly=false
@@ -148,11 +151,12 @@ internal class PmsFinanceWorkspace(
             if (syncError) dialog?.dismiss()
             if (section != "Catalog" && (syncError || !(section=="Purchase" && purchaseMode=="Stock" && stockPreview!=null))) render()
         }
+        loadCatalogDefaults()
         if(section in listOf("Expenses","Manpower","Fixed costs","Business health"))loadPeople()
         listeners += store.observePurchasing({ orders,error ->
             if(!isAttachedToWindow)return@observePurchasing
             purchaseOrders=orders.takeIf { sessionValid() };purchaseError=error
-            if(section=="Purchase"&&purchaseMode=="Orders")render()
+            if((section=="Purchase"&&purchaseMode=="Orders")||section=="Expenses")render()
         }, { revision ->
             if(!isAttachedToWindow)return@observePurchasing
             stockRevision=revision
@@ -169,7 +173,7 @@ internal class PmsFinanceWorkspace(
         listeners = emptyList()
         writeJob?.cancel()
         stockJob?.cancel()
-        peopleJob?.cancel();taxJob?.cancel();bridgeJob?.cancel()
+        peopleJob?.cancel();taxJob?.cancel();bridgeJob?.cancel();catalogJob?.cancel()
         people=null
         dialog?.dismiss()
         dialog = null
@@ -185,6 +189,7 @@ internal class PmsFinanceWorkspace(
                 section=name;statementVendor=null;pendingOnly=false;duesOnly=false;taxMode=false;taxJob?.cancel();bridgeMode=false;auditMode=false;bridgeJob?.cancel()
                 if(name=="Purchase")purchaseMode="Orders"
                 onSection(name);renderNav()
+                if(name in listOf("Catalog","Expenses","Purchase"))loadCatalogDefaults()
                 if(name in listOf("Expenses","Manpower","Fixed costs","Business health"))loadPeople() else render()
             }.apply { textSize=11f;setPadding(dp(3),paddingTop,dp(3),paddingBottom);minWidth=0 }, LinearLayout.LayoutParams(0,-2,1f))
             nav.addView(group)
@@ -2139,6 +2144,36 @@ internal class PmsFinanceWorkspace(
         }
     }
 
+    private fun loadCatalogDefaults(){
+        if(!isAttachedToWindow||!sessionValid())return
+        catalogJob?.cancel()
+        catalogJob=host.lifecycleScope.launch{
+            try{
+                val raw=store.purchase("CATALOG_DEFAULTS",null,emptyMap())
+                if(!isAttachedToWindow||!sessionValid())return@launch
+                catalog.loadDefaults(raw);catalogDefaultsReady=true;catalogDefaultsError=null
+            }catch(e:Exception){if(e is CancellationException)throw e;catalogDefaultsError=e.message?.take(120)?: "Catalog preferences unavailable"}
+            if(isAttachedToWindow&&section=="Catalog")render()
+        }
+    }
+    private fun catalogPreference(kind:String,key:String,name:String,options:List<String>,current:String){
+        val revision=catalog.preferenceRevision(kind,key)
+        val f=col()
+        f.addView(label(name,16f,true))
+        f.addView(label("Shared across all properties. Existing bills and receipts are unchanged.",13f,color=muted))
+        val choice=spinner(options)
+        choice.setSelection(options.indexOf(current).coerceAtLeast(0))
+        val reason=edit("Reason for change","",240)
+        f.addView(choice);f.addView(reason)
+        val id=UUID.randomUUID().toString()
+        saveDialog("Edit catalog default",f){
+            require(reason.text.toString().trim().length>=3){"Enter a reason for change"}
+            val fields=mapOf("kind" to kind,"key" to key,"value" to options[choice.selectedItemPosition],"revision" to revision,"reason" to reason.text.toString())
+            val task:suspend ()->Unit={store.purchase("CATALOG_DEFAULT_SAVE",id,fields);loadCatalogDefaults()}
+            task
+        }
+    }
+
     private fun renderCatalog() {
         val card=card()
         val mode=spinner(listOf("Expense categories & types","Purchase items"))
@@ -2146,6 +2181,9 @@ internal class PmsFinanceWorkspace(
         val groups=spinner(HotelPurchaseCatalog.categories.map { it.name })
         val results=col()
         card.addView(label("Global catalog",19f,true))
+        card.addView(label("Shared expense and item master for all properties.",13f,color=muted))
+        if(catalogDefaultsError!=null)card.addView(label(catalogDefaultsError.orEmpty(),12f,color=amber))
+        if(!catalogDefaultsReady||catalogDefaultsError!=null)card.addView(button("Refresh shared defaults",false){loadCatalogDefaults()})
         card.addView(button("Accounting Standards & Tax Rules",false){accountingRuleHistory()})
         card.addView(mode); card.addView(groups); card.addView(query); card.addView(results)
         views.addView(card)
@@ -2156,7 +2194,10 @@ internal class PmsFinanceWorkspace(
             if(mode.selectedItemPosition==1) {
                 val group=HotelPurchaseCatalog.categories[groups.selectedItemPosition].id
                 catalog.itemSearch(text,group).forEach { item ->
-                    results.addView(label("${FinanceOrderItemSearch.displayName(item)} · ${catalog.unit(item)}",14f))
+                    val summary="${FinanceOrderItemSearch.displayName(item)} · Stock ${catalog.unit(item)} · Purchase ${catalog.purchaseUnit(item)}"
+                    if(writable&&catalogDefaultsReady)results.addView(button(summary,false){
+                        catalogPreference("PURCHASE_UNIT",item.id,item.name,FinancePurchaseUnitPolicy.options(catalog.unit(item),catalog.purchaseUnit(item)),catalog.purchaseUnit(item))
+                    })else results.addView(label(summary,14f))
                 }
             } else {
                 val rows=if(text.trim().length>=3) catalog.search.search(text,40).suggestions.map { it.category to it.type }
@@ -2164,7 +2205,22 @@ internal class PmsFinanceWorkspace(
                 rows.groupBy { it.first }.forEach { (category, types) ->
                     results.addView(label("${category.code} · ${category.name}",15f,true,teal))
                     types.forEach { (_,type) ->
-                        results.addView(label(type.name + if(catalog.config(type.code).stockable) " · Stock required" else "",14f))
+                        val config=catalog.config(type.code)
+                        val summary=type.name+" · "+config.department+(if(config.stockable)" · Stock required" else "")
+                        val row=label(summary,14f)
+                        row.setOnClickListener{
+                            val f=col()
+                            f.addView(label("${type.code} · ${type.name}",17f,true))
+                            f.addView(label("Default department: ${config.department}",14f))
+                            f.addView(label(if(config.stockable)"Stock quantity required" else "Stock quantity not required",13f))
+                            f.addView(label("Linked physical item groups",14f,true))
+                            HotelPurchaseCatalog.categories.filter{it.id in config.groupIds}.forEach{group->f.addView(label(group.name,13f))}
+                            if(writable&&catalogDefaultsReady&&category.code!="HC01")f.addView(button("Edit default department",false){
+                                dialog?.dismiss();catalogPreference("DEPARTMENT",type.code,type.name,FinanceGlobalCatalogDefaults.departments,config.department)
+                            })
+                            dialog=AlertDialog.Builder(host).setTitle("Expense type settings").setView(ScrollView(host).apply{addView(f)}).setPositiveButton("Close",null).create().also{it.show()}
+                        }
+                        results.addView(row)
                     }
                 }
             }

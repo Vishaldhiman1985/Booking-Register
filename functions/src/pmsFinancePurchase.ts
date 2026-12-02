@@ -181,7 +181,7 @@ function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
 /** Staging-only authenticated transaction handler. No client writes to orders, receipts or counts. */
 export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Promise<unknown>{
     const input=obj(data),hotel=id(input.hotelId),property=id(input.propertyKey),action=str(input.action,30);
-    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST","AUDIT_REVIEW_LIST","RULE_LIST","ORDER_HISTORY"].includes(action);
+    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST","AUDIT_REVIEW_LIST","RULE_LIST","ORDER_HISTORY","CATALOG_DEFAULTS"].includes(action);
     const op=read?"":operationId(input.operationId);
     const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
     return db.runTransaction(async tx=>{
@@ -195,6 +195,27 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         const stamp=FieldValue.serverTimestamp();
         const syncControl=(revisionChange:boolean)=>tx.set(controlRef,{...scope,...c,revision:c.revision+(revisionChange?1:0),closedEnd:c.closedThrough?timestamp(monthEnd(c.closedThrough)):timestamp("1970-01-01"),startDate:c.startMonth?timestamp(c.startMonth+"-01"):timestamp("1970-01-01"),updatedAt:stamp});
         const finish=(result:Bag)=>{tx.create(opRef,{...scope,hash,uid,result,createdAt:stamp});return result;};
+        // Hotel-wide preferences only; immutable codes and historical physical units never change.
+        if(action==="CATALOG_DEFAULTS"||action==="CATALOG_DEFAULT_SAVE"){
+            const settings=db.collection("hotels").doc(hotel).collection("financeCatalogDefaults");
+            if(action==="CATALOG_DEFAULTS"){
+                const docs=await tx.get(settings.limit(3001));
+                if(docs.size>3000)return precondition("Catalog defaults limit reached");
+                return {entries:docs.docs.map(d=>({id:d.id,kind:d.get("kind"),key:d.get("key"),value:d.get("value"),revision:d.get("revision")}))};
+            }
+            const kind=str(input.kind,20),key=id(input.key),value=str(input.value,30),reason=str(input.reason,240,3);
+            if(kind==="DEPARTMENT"){
+                if(!typeCategories[key]||!financialDepartments.includes(value))return invalid("Invalid expense or department");
+            }else if(kind==="PURCHASE_UNIT"){
+                const item=Object.prototype.hasOwnProperty.call(itemMaster,key)?itemMaster[key]:undefined;
+                if(!item||!((item[2]==="service"&&value==="service")||(item[2]!=="service"&&units.includes(value))))return invalid("Invalid purchase unit");
+            }else return invalid("Unknown catalog preference");
+            const ref=settings.doc(kind+"_"+key),prior=await tx.get(ref),revision=prior.get("revision")??0;
+            if(revision!==int(input.revision,0,999999999))return stale();
+            tx.set(ref,{kind,key,value,revision:revision+1,updatedAt:stamp,updatedByUid:uid});
+            tx.create(ref.collection("history").doc(op),{kind,key,before:prior.get("value")??null,after:value,revision:revision+1,reason,propertyKey:property,uid,recordedAt:stamp});
+            return finish({kind,key,value,revision:revision+1});
+        }
         // Original pending CA review workflow. This never changes a catalog or posting rule.
         if(action==="RULE_LIST"||action==="RULE_SUBMIT"){
             const proposals=root.collection("accountingRuleProposals");

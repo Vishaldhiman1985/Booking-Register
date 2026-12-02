@@ -32,6 +32,23 @@ describe("native property purchasing and stock",()=>{
         await root.collection("vendors").doc(vendorId).set({hotelRemoteId:"finance-test",propertyKey:"p1",name:"Supplier",typeCodes:["HE0201","HE0403"],archived:false});
     });
     afterAll(async()=>{await deleteApp(app)});
+    test("catalog defaults are shared across properties and protected by revision",async()=>{
+        const change={kind:"DEPARTMENT",key:"HE0201",value:"Kitchen",revision:0,reason:"Shared default for food"};
+        const op=randomUUID();
+        await expect(invoke("CATALOG_DEFAULT_SAVE",change,randomUUID(),"staff")).rejects.toThrow();
+        expect((await invoke("CATALOG_DEFAULT_SAVE",change,op)).revision).toBe(1);
+        expect((await invoke("CATALOG_DEFAULT_SAVE",change,op)).revision).toBe(1);
+        await expect(invoke("CATALOG_DEFAULT_SAVE",change)).rejects.toThrow();
+        await expect(invoke("CATALOG_DEFAULT_SAVE",{...change,revision:1,value:"Invalid"})).rejects.toThrow();
+        const target={...scope,propertyKey:"p2"};
+        const values=await executePmsFinance(db,"owner",{...target,action:"CATALOG_DEFAULTS"}) as any;
+        expect(values.entries.find((x:any)=>x.id==="DEPARTMENT_HE0201").value).toBe("Kitchen");
+        const unit={kind:"PURCHASE_UNIT",key:"rice",value:"bag",revision:0,reason:"Purchase rice by bag"};
+        await invoke("CATALOG_DEFAULT_SAVE",unit,randomUUID(),"owner",target);
+        const other=await executePmsFinance(db,"owner",{...scope,action:"CATALOG_DEFAULTS"}) as any;
+        expect(other.entries.find((x:any)=>x.id==="PURCHASE_UNIT_rice").value).toBe("bag");
+        await expect(invoke("CATALOG_DEFAULT_SAVE",{...unit,revision:1,value:"service"})).rejects.toThrow();
+    },30000);
     test("accounting rule proposals are pending, versioned, scoped, and never applied",async()=>{
         const fields={typeCode:"HE1003",ruleKind:"LEDGER_MAPPING",previousMappingHint:"Other expenses",proposedValue:"Communication charges",proposedGroup:"Other expenses",effectiveFrom:"2027-04-01",sourceReference:"CA paper WP-27",reason:"Reviewed proposed change",status:"PENDING_CA_REVIEW"};
         const op=randomUUID();

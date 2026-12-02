@@ -30,8 +30,17 @@ internal class PmsFinanceCatalog(context: Context) {
         }
     fun itemSearch(query: String, group: String?) = FinanceOrderItemSearch.displayedItems(items, group, query)
     fun unit(item: HotelPurchaseItem): String = unitDefaults.optJSONObject(item.id)?.optString("stock", item.unit) ?: item.unit
-    fun purchaseUnit(item:HotelPurchaseItem):String=unitDefaults.optJSONObject(item.id)?.optString("purchase",item.unit) ?: item.unit
+    private var preferences:Map<String,Map<*,*>> = emptyMap()
+    fun loadDefaults(raw:Any?){
+        preferences=PmsPurchaseDecode.list(PmsPurchaseDecode.map(raw),"entries").associateBy{PmsPurchaseDecode.str(it,"id")}
+    }
+    fun preferenceRevision(kind:String,key:String):Long=(preferences[kind+"_"+key]?.get("revision") as? Number)?.toLong()?:0L
+    private fun preference(kind:String,key:String)=preferences[kind+"_"+key]?.get("value") as? String
+    fun purchaseUnit(item:HotelPurchaseItem):String=preference("PURCHASE_UNIT",item.id) ?: unitDefaults.optJSONObject(item.id)?.optString("purchase",item.unit) ?: item.unit
     fun physicalItems(type:String?):List<HotelPurchaseItem> = items.filter { it.active && it.unit != "service" &&
         (type==null || (it.categoryId in config(type).groupIds && FinanceFuelStockPolicy.allows(type,it))) }
-    fun config(code: String) = FinanceGlobalCatalogDefaults.forType(code)
+    fun config(code: String):FinanceCatalogTypeConfig{
+        val base=FinanceGlobalCatalogDefaults.forType(code)
+        return base.copy(department=preference("DEPARTMENT",code)?:base.department)
+    }
 }
