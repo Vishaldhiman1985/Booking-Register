@@ -67,3 +67,6 @@ Past months can be provisionally locked or reopened after a server-computed reco
 
 ## Checkpoint 12 — supplier cash reversals
 Original reasoned correction semantics for supplier payments and unallocated advances are restored. A grouped payment is reversed atomically across all invoices; original records and reasoned dated reversal remain visible, while current balances exclude reversed settlements. An allocated advance cannot be reversed. Historical advance availability remains as-of the selected date. No bank transfer or refund is initiated. Existing random cash purchases, people/tax payment corrections and bill edits require distinct original-source treatment.
+
+## Checkpoint 13 — oldest-first employee/recurring payee settlement
+Lifetime dues now groups non-tax charges by stable employee or recurring contract identity. The original oldest-first policy previews allocation and an atomic server transaction independently checks the same date/due-date/id order. One cash identity spans all applied invoices; employee and recurring statements group that identity once. Tax stays in its dedicated payment register. Distinct recurring contracts with the same free-text name are not silently merged.

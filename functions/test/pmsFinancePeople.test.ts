@@ -179,4 +179,23 @@ describe("native payroll and recurring costs",()=>{
         await invoke("PAY",pay,randomUUID(),"owner","p3");
     },30000);
 
+    test("payee settlement allocates oldest bills as a single cash event",async()=>{
+        const current=new Date(Date.now()+330*60000).toISOString().slice(0,7);
+        const sourceId=(await invoke("ADD_CONTRACT",{name:"Payee grouping",department:"Administration",typeCode:"HE1001",effective:m,amount:100000,mode:"NONE",rate:0,day:1,propertyGst:"UNKNOWN",landlordStatus:"UNKNOWN"},randomUUID(),"owner","p3")).id;
+        const b1=(await invoke("ISSUE_FIXED",{contractId:sourceId,period:m,revision:1},randomUUID(),"owner","p3")).id;
+        const b2=(await invoke("ISSUE_FIXED",{contractId:sourceId,period:current,revision:1},randomUUID(),"owner","p3")).id;
+        const fields={sourceId,date:current+"-01",amount:150000,method:"Cash",reference:"Combined payee",allocations:[{billId:b1,amountPaise:100000},{billId:b2,amountPaise:50000}]};
+        await expect(invoke("PAY_PEOPLE",fields)).rejects.toThrow();
+        await expect(invoke("PAY_PEOPLE",{...fields,allocations:fields.allocations.slice().reverse()},randomUUID(),"owner","p3")).rejects.toThrow();
+        const op=randomUUID();
+        const result=await invoke("PAY_PEOPLE",fields,op,"owner","p3");
+        expect(await invoke("PAY_PEOPLE",fields,op,"owner","p3")).toEqual(result);
+        const list=await invoke("LIST",{},randomUUID(),"owner","p3");
+        expect(list.charges.find((c:any)=>c.id===b1).paid).toBe(100000);
+        expect(list.charges.find((c:any)=>c.id===b2).paid).toBe(50000);
+        const payments=list.payments.filter((p:any)=>p.groupId===op);
+        expect(payments).toHaveLength(2);
+        expect(payments.every((p:any)=>p.groupAmount===150000)).toBe(true);
+    },30000);
+
 });

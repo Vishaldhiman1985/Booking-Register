@@ -536,7 +536,7 @@ internal class PmsFinanceWorkspace(
         val rows=mutableListOf<Triple<LocalDate,String,Long>>()
         p.charges.filter{it.sourceId==id}.forEach{rows.add(Triple(it.date,"Issued "+it.kind,it.gross))}
         p.advances.filter{it.sourceId==id}.forEach{rows.add(Triple(it.date,"Advance paid",-it.amount))}
-        p.payments.filter{it.sourceId==id}.forEach{rows.add(Triple(it.date,"Payment · "+it.party,-it.amount))}
+        p.payments.filter{it.sourceId==id}.groupBy{it.groupId?:it.id}.values.forEach{g->val first=g.first();rows.add(Triple(first.date,"Payment · "+first.party,-g.sumOf{it.amount}))}
         var balance=0L
         val lines=rows.sortedWith(compareBy<Triple<LocalDate,String,Long>>{it.first}.thenBy{it.third<0}).map{balance+=it.third;"${it.first}  ${it.second}  ${money(it.third)}  ·  Balance ${money(balance)}"}
         AlertDialog.Builder(host).setTitle(name+" · Statement").setMessage(lines.joinToString("\n\n").ifEmpty{"No entries"}).setPositiveButton("Close",null).show()
@@ -752,12 +752,19 @@ internal class PmsFinanceWorkspace(
                 else if(data.vendors.none{it.id==vendorId})addView(label("Missing payee · review before payment",12f,color=red))
             })
         }
-        for(c in charges.filter{it.due>0L||it.governmentDue>0L}.sortedWith(compareBy<PmsCharge>{it.name}.thenBy{it.date})){
+        for((id,group) in charges.filter{!it.isTax&&it.due>0}.groupBy{it.sourceId}){
+            views.addView(card().apply{
+                addView(label(group.first().name+" · "+money(group.sumOf{it.due}),17f,true))
+                group.sortedWith(compareBy<PmsCharge>{it.date}.thenBy{it.dueDate}.thenBy{it.id}).forEach{c->addView(label("${c.period} · ${c.kind} · ${money(c.due)}",13f))}
+                if(writable)addView(button("Pay ${group.first().name}"){peoplePayeeForm(id,group.first().name)})
+            })
+        }
+        for(c in charges.filter{(it.isTax&&it.due>0L)||it.governmentDue>0L}.sortedWith(compareBy<PmsCharge>{it.name}.thenBy{it.date})){
             views.addView(card().apply {
                 addView(label(c.name+(if(c.isTax)" · ${c.taxMode}" else ""),17f,true))
                 addView(label("${c.period} · ${c.kind} · Due ${money(c.due)}",14f))
                 if(c.governmentDue>0L)addView(label("Government due ${money(c.governmentDue)}",14f))
-                if(writable&&c.due>0L)addView(button("Record payment"){peoplePayment(c,false)})
+                if(writable&&c.isTax&&c.due>0L)addView(button("Record landlord GST payment"){peoplePayment(c,false)})
                 if(writable&&c.governmentDue>0L)addView(button("Record government payment",false){peoplePayment(c,true)})
             })
         }
@@ -765,6 +772,26 @@ internal class PmsFinanceWorkspace(
             views.addView(label("No recorded outstanding bills",14f,color=muted))
     }
 
+    private fun peoplePayeeForm(id:String,name:String){
+        val p=people?:return
+        val total=p.charges.filter{it.sourceId==id&&!it.isTax&&it.date<=LocalDate.now()}.sumOf{it.due}
+        if(total<=0L)return
+        val f=col();val amount=edit("Amount (₹)",java.math.BigDecimal.valueOf(total,2).toPlainString(),18,true)
+        val date=dateField(LocalDate.now());val method=spinner(PmsFinanceLedger.methods);val ref=edit("Reference","",120)
+        val review=label("",14f)
+        fun plan()=(people?:error("Refresh accounts")).payeePlan(id,LocalDate.parse(date.text.toString()),PmsFinanceLedger.parseMoney(amount.text.toString()))
+        fun update(){review.text=runCatching{plan().joinToString("\n"){a->val c=p.charges.first{it.id==a.billId};"${c.period} · ${money(a.amountPaise)}"}}.getOrElse{it.message?:"Check payment"}}
+        f.addView(label("Oldest bills first · $name",16f,true));listOf(amount,date,method,ref,review).forEach{f.addView(it)}
+        listOf(amount,date).forEach{v->v.addTextChangedListener(object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int)=update()
+            override fun afterTextChanged(s:Editable?)=Unit
+        })};update()
+        saveDialog("Review payee payment",f){
+            val a=PmsFinanceLedger.parseMoney(amount.text.toString())
+            peopleAction("PAY_PEOPLE",mapOf("sourceId" to id,"amount" to a,"date" to date.text.toString(),"method" to method.selectedItem.toString(),"reference" to ref.text.toString(),"allocations" to plan().map{mapOf("billId" to it.billId,"amountPaise" to it.amountPaise)}))
+        }
+    }
     /** The legacy payee payment workflow: review an oldest-first allocation, then record once. */
     private fun vendorPaymentForm(vendorId:String,name:String) {
         if(!writable||!sessionValid())return

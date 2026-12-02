@@ -358,6 +358,30 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(split.tax>0)tx.create(charges.doc("lease_tax_"+c.ref.id+"_"+period),{kind:"LEASE_TAX",sourceId:c.ref.id,name:c.data.name,department:c.data.department,typeCode:c.data.typeCode,period,date:due,amount:term.mode==="LANDLORD_GST"?split.tax:0,paid:0,government:split.government,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,taxSeparate:true,rentChargeId:ref.id,...audit});
             return complete({id:ref.id});
         }
+        if(action==="PAY_PEOPLE"){
+            const sourceId=uuid(input.sourceId),d=pastDate(input.date),amount=number(input.amount,1),method=string(input.method,30),reference=string(input.reference,120,0);
+            if(!methods.includes(method))return fail("Invalid payment method");
+            await requireEntryOpen(tx,root,d);
+            const [bills,prior]=await Promise.all([tx.get(charges.where("sourceId","==",sourceId).limit(1001)),tx.get(payments.where("sourceId","==",sourceId).limit(5001))]);
+            if(bills.size>1000||prior.size>5000)return conflict("Too many payee entries");
+            if(reference&&prior.docs.some(p=>p.get("method")===method&&p.get("reference")===reference))return conflict("Reference already recorded");
+            const candidates=bills.docs.filter(c=>c.get("kind")!=="LEASE_TAX"&&String(c.get("date"))<=d).sort((a,b)=>String(a.get("date")).localeCompare(String(b.get("date")))||String(a.get("dueDate")||a.get("date")).localeCompare(String(b.get("dueDate")||b.get("date")))||a.id.localeCompare(b.id));
+            let remaining=amount;
+            const plan:{billId:string;amountPaise:number}[]=[];
+            for(const c of candidates){
+                const applied=Math.min(remaining,number(c.get("amount"))-number(c.get("paid")));
+                if(applied>0){plan.push({billId:c.id,amountPaise:applied});remaining-=applied;}
+                if(!remaining)break;
+            }
+            if(remaining||!plan.length||plan.length>200)return conflict("Payment exceeds available dues or too many invoices");
+            if(!Array.isArray(input.allocations)||JSON.stringify(canonical(input.allocations))!==JSON.stringify(canonical(plan)))return conflict("Outstanding bills changed; review again");
+            for(const a of plan){
+                const c=candidates.find(b=>b.id===a.billId)!;
+                tx.update(c.ref,{paid:c.get("paid")+a.amountPaise,...edit});
+                tx.create(payments.doc(op+"_"+c.id),{chargeId:c.id,sourceId,name:c.get("name"),party:"PAYEE",amount:a.amountPaise,date:d,method,reference,groupId:op,groupAmount:amount,...audit});
+            }
+            return complete({id:op,amount,allocations:plan});
+        }
         if(action==="PAY"){
             const chargeId=id(input.chargeId),ref=charges.doc(chargeId),snap=await tx.get(ref);
             if(!snap.exists)return conflict("Charge not found");
