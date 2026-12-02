@@ -147,23 +147,27 @@ service cloud.firestore {
       }
 
       function validFinanceClassification(category, type) {
-        return (category == 'HC02' && type in ['HE0201', 'HE0202', 'HE0203', 'HE0204', 'HE0205', 'HE0206', 'HE0207'])
-          || (category == 'HC03' && type in ['HE0301', 'HE0302', 'HE0303', 'HE0304', 'HE0305', 'HE0306', 'HE0307', 'HE0309', 'HE0310'])
-          || (category == 'HC04' && type in ['HE0401', 'HE0402', 'HE0403', 'HE0404', 'HE0405', 'HE0406', 'HE0407', 'HE0408', 'HE0409', 'HE0410', 'HE0411'])
-          || (category == 'HC05' && type in ['HE0501', 'HE0502', 'HE0503', 'HE0504', 'HE0505', 'HE0506'])
-          || (category == 'HC06' && type in ['HE0601', 'HE0602', 'HE0603', 'HE0604', 'HE0605', 'HE0606', 'HE0607', 'HE0608', 'HE0609', 'HE0610'])
-          || (category == 'HC07' && type in ['HE0701', 'HE0702', 'HE0703', 'HE0704', 'HE0705', 'HE0706', 'HE0707', 'HE0708', 'HE0709', 'HE0710', 'HE0711', 'HE0712', 'HE0713', 'HE0714', 'HE0715', 'HE0716'])
-          || (category == 'HC08' && type in ['HE0801', 'HE0802', 'HE0803', 'HE0804', 'HE0805', 'HE0806', 'HE0807', 'HE0808'])
-          || (category == 'HC09' && type in ['HE0901', 'HE0902', 'HE0903', 'HE0904', 'HE0905', 'HE0906', 'HE0907', 'HE0908', 'HE0909', 'HE0910', 'HE0911'])
-          || (category == 'HC10' && type in ['HE1001', 'HE1002', 'HE1003', 'HE1004', 'HE1005', 'HE1006', 'HE1007', 'HE1008', 'HE1009', 'HE1010', 'HE1011', 'HE1012'])
-          || (category == 'HC11' && type in ['HE1101', 'HE1102', 'HE1103', 'HE1104', 'HE1105', 'HE1106', 'HE1107', 'HE1108', 'HE1109', 'HE1110', 'HE1111', 'HE1112'])
-          || (category == 'HC12' && type in ['HE1201', 'HE1202', 'HE1203', 'HE1204', 'HE1205', 'HE1206', 'HE1207', 'HE1208', 'HE1209'])
-          || (category == 'HC13' && type in ['HE1301', 'HE1302', 'HE1303', 'HE1304', 'HE1305', 'HE1306', 'HE1307', 'HE1308', 'HE1309', 'HE1310'])
-          || (category == 'HC14' && type in ['HE1401', 'HE1402', 'HE1403', 'HE1404', 'HE1405', 'HE1406', 'HE1407', 'HE1408', 'HE1409'])
-          || (category == 'HC15' && type in ['HE1501', 'HE1502', 'HE1503', 'HE1504', 'HE1505', 'HE1506', 'HE1507', 'HE1508'])
-          || (category == 'HC16' && type in ['HE1601', 'HE1602', 'HE1603', 'HE1604', 'HE1605', 'HE1606', 'HE1607', 'HE1608'])
-          || (category == 'HC17' && type in ['HE1701', 'HE1702', 'HE1703', 'HE1704', 'HE1705', 'HE1706', 'HE1707', 'HE1708', 'HE1709', 'HE1710'])
-          || (category == 'HC18' && type in ['HE1801', 'HE1802', 'HE1803', 'HE1804', 'HE1805', 'HE1806']);
+        let patterns = {
+          'HC02': '^HE02(01|02|03|04|05|06|07)$',
+          'HC03': '^HE03(01|02|03|04|05|06|07|09|10)$',
+          'HC04': '^HE04(01|02|03|04|05|06|07|08|09|10|11)$',
+          'HC05': '^HE05(01|02|03|04|05|06)$',
+          'HC06': '^HE06(01|02|03|04|05|06|07|08|09|10)$',
+          'HC07': '^HE07(01|02|03|04|05|06|07|08|09|10|11|12|13|14|15|16)$',
+          'HC08': '^HE08(01|02|03|04|05|06|07|08)$',
+          'HC09': '^HE09(01|02|03|04|05|06|07|08|09|10|11)$',
+          'HC10': '^HE10(01|02|03|04|05|06|07|08|09|10|11|12)$',
+          'HC11': '^HE11(01|02|03|04|05|06|07|08|09|10|11|12)$',
+          'HC12': '^HE12(01|02|03|04|05|06|07|08|09)$',
+          'HC13': '^HE13(01|02|03|04|05|06|07|08|09|10)$',
+          'HC14': '^HE14(01|02|03|04|05|06|07|08|09)$',
+          'HC15': '^HE15(01|02|03|04|05|06|07|08)$',
+          'HC16': '^HE16(01|02|03|04|05|06|07|08)$',
+          'HC17': '^HE17(01|02|03|04|05|06|07|08|09|10)$',
+          'HC18': '^HE18(01|02|03|04|05|06)$'
+        };
+        return category is string && type is string && category in patterns
+          && type.matches(patterns[category]);
       }
 
       function mandatoryStockType(type) {
@@ -331,7 +335,10 @@ service cloud.firestore {
           && (request.resource.data.paidPaise == 0 ||
             hasMatchingNewPayment(request.resource.data, propertyKey, billId, request.resource.data.paidPaise));
         allow update: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
-          && validBill(request.resource.data, propertyKey, billId)
+          && financeEditor(request.resource.data)
+          && request.resource.data.paidPaise is int
+          && request.resource.data.paidPaise <= resource.data.amountPaise
+          && financeId(request.resource.data.lastPaymentId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
             ['paidPaise', 'lastPaymentId', 'revision', 'updatedAt', 'updatedByUid'])
           && request.resource.data.revision == resource.data.revision + 1
