@@ -160,7 +160,9 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 }
                 const term=terms.filter(t=>String(t.effective)<=m).pop()!;
                 const credits=Math.floor(Number(term.rest)*covered/Number(end(m).slice(-2)));
-                net+=credits-absent;unresolved+=Math.max(0,absent-credits);
+                const approval=number(recorded.docs.find(x=>x.get("period")===m)?.get("approvedExtraPaid")??0,0,31);
+                const extra=Math.min(approval,Math.max(0,absent-credits));
+                net+=credits-absent+extra;unresolved+=Math.max(0,absent-credits-extra);
                 const next=new Date(m+"-01T00:00:00Z");next.setUTCMonth(next.getUTCMonth()+1);m=next.toISOString().slice(0,7);
             }
             const term=terms.filter(t=>String(t.effective)<=period).pop()!;
@@ -184,6 +186,27 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(!b.data.active||(await tx.get(charges.doc("salary_"+b.data.sourceId+"_"+b.data.period))).exists)return conflict("Bonus cancelled or salary already issued");
             tx.update(b.ref,{active:false,voidReason:reason,...edit});
             return complete({id:b.ref.id});
+        }
+        if(action==="APPROVE_EXTRA_LEAVE"){
+            const e=await target(employees,input.employeeId),period=month(input.period);
+            if(e.data.exitReview)return conflict("Exit approved; accountant review required");
+            const first=String(e.data.joined)>period+"-01"?String(e.data.joined):period+"-01",last=e.data.exit&&e.data.exit<end(period)?String(e.data.exit):end(period);
+            if(first>last||last>today())return conflict("Complete attendance before approving extra days");
+            const ref=attendance.doc(e.ref.id+"_"+period),snap=await tx.get(ref);
+            const days=(snap.get("days")||{}) as Record<string,string>;
+            let covered=0,absent=0;
+            for(let d=first;d<=last;d=new Date(Date.parse(d)+86400000).toISOString().slice(0,10)){
+                if(!["P","A"].includes(days[d]))return conflict("Complete attendance first");
+                covered++;if(days[d]==="A")absent++;
+            }
+            const term=(e.data.terms as Bag[]).filter(t=>String(t.effective)<=period).pop();
+            if(!term)return conflict("No employee terms");
+            const credits=Math.floor(Number(term.rest)*covered/Number(end(period).slice(-2))),maxExtra=Math.max(0,absent-credits);
+            const previous=number(snap.get("approvedExtraPaid")??0,0,31),extra=number(input.approvedExtra,0,maxExtra);
+            if(number(input.previous,0,31)!==previous||number(input.absent,0,31)!==absent||number(input.credits,0,10)!==credits)return conflict("Attendance or approval changed; refresh");
+            const reason=string(input.reason,240);
+            tx.update(ref,{approvedExtraPaid:extra,approvalReason:reason,...edit});
+            return complete({id:ref.id,period,before:previous,after:extra,absent,credits,reason});
         }
         if(action==="ATTENDANCE_DAY"||action==="ATTENDANCE_BULK"){
             const e=await target(employees,input.employeeId),period=month(input.period);
@@ -209,8 +232,19 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 }
             }
             // A separate immutable operation includes before/after and reason, even for clears.
-            tx.set(ref,{sourceId:e.ref.id,period,days,...edit});
-            return complete({id:ref.id,before,after:days,reason});
+            const oldExtra=number(snap.get("approvedExtraPaid")??0,0,31);
+            let approvedExtraPaid=oldExtra;
+            if(last<=today()){
+                let covered=0,absent=0,completeMonth=true;
+                for(let d=first;d<=last;d=new Date(Date.parse(d)+86400000).toISOString().slice(0,10)){
+                    if(!["P","A"].includes(days[d]))completeMonth=false;
+                    covered++;if(days[d]==="A")absent++;
+                }
+                const term=(e.data.terms as Bag[]).filter(t=>String(t.effective)<=period).pop();
+                if(completeMonth&&term)approvedExtraPaid=Math.min(oldExtra,Math.max(0,absent-Math.floor(Number(term.rest)*covered/Number(end(period).slice(-2)))));
+            }
+            tx.set(ref,{sourceId:e.ref.id,period,days,approvedExtraPaid,approvalReason:snap.get("approvalReason")??"",...edit});
+            return complete({id:ref.id,before,after:days,reason,previousApprovedExtra:oldExtra,approvedExtraPaid});
         }
         if(action==="ADVANCE"){
             const e=await target(employees,input.employeeId),d=pastDate(input.date),amount=number(input.amount,1),method=string(input.method,30);
@@ -245,7 +279,8 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             const bonusTotal=bonusDocs.docs.filter(b=>b.get("period")===period&&b.get("active")===true).reduce((t,b)=>t+number(b.get("amount"),1),0);
             if(number(input.bonusTotal??0)!==bonusTotal)return conflict("Bonus total changed; refresh salary review");
             const calc=salaryPreview(period,e.data.joined,e.data.exit,Number(terms.monthly),Number(terms.rest),number(input.absence,0,31),number(input.extra,0,31),number(input.adjustment,-100_000_000_000));
-            const reason=string(input.reason,240,0);if(calc.adjustment!==0&&reason.length<5)return fail("Enter adjustment reason");
+            if(calc.gross<=0)return fail("Zero salary requires a separate approved exception");
+            const reason=string(input.reason,240,0);if((calc.adjustment!==0||calc.extra>0)&&!reason)return fail("Enter approval reason");
             const a=await tx.get(advances.where("sourceId","==",e.ref.id).limit(1001));
             if(a.size>1000)return conflict("Too many advances");
             const plan=advancePlan(period,calc.gross,a.docs.map(d=>({id:d.id,date:d.get("date"),amount:d.get("amount"),available:d.get("available")})));

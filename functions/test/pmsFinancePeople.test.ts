@@ -98,6 +98,25 @@ describe("native payroll and recurring costs",()=>{
         expect((await invoke("LIST")).attendance.some((a:any)=>a.sourceId===employee)).toBe(false);
     },30000);
 
+    test("manager leave exceptions preserve full salary and clamp after attendance corrections",async()=>{
+        const employee=(await invoke("ADD_EMPLOYEE",{name:"Extra leave",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:7},randomUUID(),"owner","p2")).id;
+        const fields={employeeId:employee,period:m,previous:0,absent:6,credits:4,approvedExtra:2,reason:"Manager approved"};
+        await expect(invoke("APPROVE_EXTRA_LEAVE",fields,randomUUID(),"owner","p2")).rejects.toThrow();
+        await invoke("ATTENDANCE_BULK",{employeeId:employee,period:m},randomUUID(),"owner","p2");
+        for(let n=1;n<=6;n++)await invoke("ATTENDANCE_DAY",{employeeId:employee,period:m,date:m+"-"+String(n).padStart(2,"0"),previous:"P",status:"A",reason:"Verified absence"},randomUUID(),"owner","p2");
+        await expect(invoke("APPROVE_EXTRA_LEAVE",{...fields,approvedExtra:3},randomUUID(),"owner","p2")).rejects.toThrow();
+        await expect(invoke("APPROVE_EXTRA_LEAVE",{...fields,reason:""},randomUUID(),"owner","p2")).rejects.toThrow();
+        await invoke("APPROVE_EXTRA_LEAVE",fields,randomUUID(),"owner","p2");
+        await expect(invoke("APPROVE_EXTRA_LEAVE",fields,randomUUID(),"owner","p2")).rejects.toThrow();
+        const salary={employeeId:employee,period:m,revision:1,absence:6,extra:2,adjustment:0,reason:""};
+        await expect(invoke("ISSUE_SALARY",salary,randomUUID(),"owner","p2")).rejects.toThrow();
+        await invoke("ISSUE_SALARY",{...salary,reason:"Approved leave exception"},randomUUID(),"owner","p2");
+        await invoke("ATTENDANCE_DAY",{employeeId:employee,period:m,date:m+"-06",previous:"A",status:"P",reason:"Verified correction"},randomUUID(),"owner","p2");
+        const list=await invoke("LIST",{},randomUUID(),"owner","p2");
+        expect(list.attendance.find((a:any)=>a.sourceId===employee).approvedExtraPaid).toBe(1);
+        expect(list.charges.find((c:any)=>c.sourceId===employee&&c.kind==="SALARY").amount).toBe(1500000);
+    },30000);
+
     test("approved bonuses retain cancellation history and cannot change issued payroll",async()=>{
         const employee=(await invoke("ADD_EMPLOYEE",{name:"Bonus",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:7},randomUUID(),"owner","p2")).id;
         const fields={employeeId:employee,date,title:"Performance bonus",amount:10000,reason:"Manager approved"};

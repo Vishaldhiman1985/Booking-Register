@@ -397,6 +397,22 @@ internal class PmsFinanceWorkspace(
             saveDialog("Mark $missing days present?",f){peopleAction("ATTENDANCE_BULK",mapOf("employeeId" to e.id,"period" to period.toString()))}
         })
         parent.addView(label(if(last>today)"Leave credits are calculated after the month ends." else if(missing>0)"Leave credits pending: complete the attendance register." else "Month complete · company leave credits calculated.",12f,color=muted))
+        val summary=p.leaveMonths(e).firstOrNull{it.period==period.toString()}
+        val record=p.attendance.firstOrNull{it.sourceId==e.id&&it.period==period}
+        if(summary!=null&&record!=null){
+            parent.addView(label("Credits ${summary.credits} · Used ${summary.usedCredits} · Approved extra ${summary.managerPaidExtra} · Unresolved ${summary.unresolvedExtra} · Unused ${summary.unusedCredits}",13f,true))
+            if(record.approvalReason.isNotBlank())parent.addView(label(record.approvalReason,12f,color=muted))
+            if(writable&&e.exitReview==null&&(summary.unresolvedExtra+summary.managerPaidExtra)>0)parent.addView(button("Manager-approved extra paid days",false){
+                val f=col();val extra=edit("Approved extra days (0–${summary.unresolvedExtra+summary.managerPaidExtra})",summary.managerPaidExtra.toString(),2,true);val reason=edit("Manager approval / correction reason","",240)
+                f.addView(label("Discretionary company leave only; this does not change issued salary.",13f,color=muted));f.addView(extra);f.addView(reason)
+                saveDialog("Approve extra paid days",f){
+                    val value=extra.text.toString().toInt()
+                    require(value in 0..(summary.unresolvedExtra+summary.managerPaidExtra)&&reason.text.toString().isNotBlank()){"Enter valid days and manager approval reason"}
+                    peopleAction("APPROVE_EXTRA_LEAVE",mapOf("employeeId" to e.id,"period" to period.toString(),"previous" to record.approvedExtraPaid,"absent" to summary.nonWorking,"credits" to summary.credits,"approvedExtra" to value,"reason" to reason.text.toString()))
+                }
+            })
+        }
+
     }
     private fun changeAttendance(e:PmsPerson,period:YearMonth,d:LocalDate,old:String,value:String,closed:Boolean){
         if(old==value||!writable||!sessionValid()||peopleLoading||writeJob?.isActive==true)return
@@ -501,6 +517,7 @@ internal class PmsFinanceWorkspace(
         update()
         saveDialog("Issue salary · "+e.name,f){
             val c=calc()
+            require((c.additionalApprovedPaidDays==0&&c.adjustmentPaise==0L)||reason.text.toString().isNotBlank()){"Reason required for extra paid days or salary adjustment"}
             peopleAction("ISSUE_SALARY",mapOf("employeeId" to e.id,"revision" to e.revision,"period" to period.toString(),"absence" to c.nonWorkingDays,"extra" to c.additionalApprovedPaidDays,"adjustment" to c.adjustmentPaise,"bonusTotal" to bonus,"reason" to reason.text.toString()))
         }
     }

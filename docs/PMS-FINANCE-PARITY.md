@@ -88,3 +88,6 @@ The original pure periodic weighted-average stock cost policy and tests are incl
 
 ## Checkpoint 19 — original V21 documentary tax register
 The unchanged V21 policy and tests now drive native Expenses > Tax evidence register. The five original types, required document references and TDS/TCS sections, partial settlements, duplicate prevention, cancellation and settlement void with mandatory reasons are server-validated. The selected property is the scope, not free-text identity. Historical payments and audit events remain visible; period lock applies to the same dates as the original. Rent GST/RCM stays in its original dedicated ledger, and the evidence register makes no tax or cash ledger postings.
+
+## Checkpoint 20 — original manager-paid extra leave
+Completed attendance months now permit the original manager-approved extra paid days with a reason, bounded by excess non-working days. Reopened/incomplete months earn no credits; subsequent completed corrections retain only still-valid approved extra days. The exact leave balance and exit benefit calculation include these approvals. Salary issue requires a reason for extra days or adjustments, rejects zero salary, and issued salary is never rewritten by leave corrections. The exception remains discretionary company leave, not a statutory calculation.
