@@ -560,14 +560,44 @@ internal class PmsFinanceWorkspace(
         listOf(amt,date,method,ref).forEach{f.addView(it)}
         saveDialog("Record payment",f){peopleAction("PAY",mapOf("chargeId" to c.id,"party" to if(gov)"GOVERNMENT" else "PAYEE","amount" to PmsFinanceLedger.parseMoney(amt.text.toString()),"date" to date.text.toString(),"method" to method.selectedItem.toString(),"reference" to ref.text.toString()))}
     }
-    private fun personStatement(p:PmsPeopleSnapshot,id:String,name:String){
-        val rows=mutableListOf<Triple<LocalDate,String,Long>>()
-        p.charges.filter{it.sourceId==id}.forEach{rows.add(Triple(it.date,"Issued "+it.kind,it.gross))}
-        p.advances.filter{it.sourceId==id}.forEach{rows.add(Triple(it.date,"Advance paid",-it.amount))}
-        p.payments.filter{it.sourceId==id}.groupBy{it.groupId?:it.id}.values.forEach{g->val first=g.first();rows.add(Triple(first.date,"Payment · "+first.party,-g.sumOf{it.amount}))}
-        var balance=0L
-        val lines=rows.sortedWith(compareBy<Triple<LocalDate,String,Long>>{it.first}.thenBy{it.third<0}).map{balance+=it.third;"${it.first}  ${it.second}  ${money(it.third)}  ·  Balance ${money(balance)}"}
-        AlertDialog.Builder(host).setTitle(name+" · Statement").setMessage(lines.joinToString("\n\n").ifEmpty{"No entries"}).setPositiveButton("Close",null).show()
+    private fun personStatement(p:PmsPeopleSnapshot,id:String,name:String,from:LocalDate?=null,to:LocalDate?=null){
+        val entries=PmsPeopleStatement.entries(p,id)
+        val selected=entries.filter{(from==null||it.date>=from)&&(to==null||it.date<=to)}
+        val opening=from?.let{start->entries.lastOrNull{it.date<start}?.balance}?:0L
+        val range=if(from==null)"All dates" else "$from – $to"
+        val f=col()
+        val d=AlertDialog.Builder(host).setTitle(name+" · Statement").setView(ScrollView(host).apply{addView(f)}).setPositiveButton("Close",null).create()
+        dialog=d
+        f.addView(label(range,15f,true))
+        f.addView(row().apply{
+            addView(button("All dates",false){d.dismiss();personStatement(p,id,name)})
+            addView(button("Custom",false){d.dismiss();chooseRange(from?:month.atDay(1),to?:LocalDate.now()){a,b->personStatement(p,id,name,a,b)}})
+        })
+        f.addView(label("Opening balance · ${money(opening)}",14f,true))
+        val exportRows=listOf(PmsStatementExport.Row(from?.toString().orEmpty(),"Opening balance",0L,opening))+selected.map{PmsStatementExport.Row(it.date.toString(),it.description,it.amount,it.balance)}
+        f.addView(row().apply{
+            addView(button("PDF",false){PmsStatementExport.share(host,name+" · "+propertyLabel,range,exportRows,false)})
+            addView(button("Excel",false){PmsStatementExport.share(host,name+" · "+propertyLabel,range,exportRows,true)})
+        })
+        for(e in selected){
+            f.addView(label("${e.date.format(format)} · ${e.description}",13f,color=muted))
+            f.addView(label("${money(e.amount)} · Balance ${money(e.balance)}",15f,true,if(e.amount<0)teal else ink))
+            if(writable&&(e.paymentId!=null||e.advanceId!=null))f.addView(button("Correct recorded payment",false){
+                d.dismiss();peopleReversal(id,e.paymentId,e.advanceId)
+            })
+        }
+        if(selected.isEmpty())f.addView(label("No entries",14f,color=muted))
+        f.addView(label("Closing balance · ${money(selected.lastOrNull()?.balance?:opening)}",16f,true))
+        d.show()
+    }
+    private fun peopleReversal(sourceId:String,paymentId:String?,advanceId:String?){
+        val f=col();val reason=edit("Specific reversal reason (8–240 characters)","",240)
+        f.addView(label("Corrects the record only. The original payment remains in the statement. No bank refund or money transfer is made.",14f,color=muted));f.addView(reason)
+        saveDialog("Reverse recorded payment",f){
+            val why=reason.text.toString().trim();require(why.length in 8..240){"Provide a specific reason (8–240 characters)"}
+            if(advanceId!=null)peopleAction("REVERSE_EMPLOYEE_ADVANCE",mapOf("employeeId" to sourceId,"advanceId" to advanceId,"reason" to why))
+            else peopleAction("REVERSE_PEOPLE_PAYMENT",mapOf("sourceId" to sourceId,"paymentId" to requireNotNull(paymentId),"reason" to why))
+        }
     }
 
     private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
@@ -715,6 +745,16 @@ internal class PmsFinanceWorkspace(
                         if(writable&&e.kind=="BILL"&&!bill.notes.startsWith("Purchase Order · "))setOnLongClickListener{manualCorrection(bill);true}
                     }
                     if(charge!=null&&writable&&charge.due>0)addView(button("Record payment",false){peoplePayment(charge,false)})
+                    if(writable&&e.id.startsWith("people-payment:")){
+                        val pid=e.id.removePrefix("people-payment:")
+                        val payment=accounts?.payments?.firstOrNull{(it.groupId?:it.id)==pid&&it.reversedOn==null}
+                        if(payment!=null)addView(button("Correct recorded payment",false){peopleReversal(payment.sourceId,pid,null)})
+                    }
+                    if(writable&&e.id.startsWith("employee-advance:")){
+                        val aid=e.id.removePrefix("employee-advance:")
+                        val advance=accounts?.advances?.firstOrNull{it.id==aid&&it.reversedOn==null&&it.available==it.amount}
+                        if(advance!=null)addView(button("Correct recorded advance",false){peopleReversal(advance.sourceId,null,aid)})
+                    }
                 })
                 if(events.isEmpty())views.addView(label("No transactions in this period",14f,color=muted))
                 if(!allActivity&&events.size>6)views.addView(button("View all ${events.size} activities",false){allActivity=true;render()})

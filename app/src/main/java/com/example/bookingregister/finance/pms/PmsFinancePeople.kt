@@ -22,8 +22,8 @@ internal data class PmsCharge(val id:String,val kind:String,val sourceId:String,
     val due get()=amount-paid
     val governmentDue get()=government-governmentPaid
 }
-internal data class PmsAdvance(val id:String,val sourceId:String,val name:String,val date:LocalDate,val amount:Long,val available:Long,val method:String)
-internal data class PmsPeoplePayment(val id:String,val chargeId:String,val sourceId:String,val name:String,val party:String,val date:LocalDate,val amount:Long,val method:String,val groupId:String?=null,val groupAmount:Long?=null)
+internal data class PmsAdvance(val id:String,val sourceId:String,val name:String,val date:LocalDate,val amount:Long,val available:Long,val method:String,val reversedOn:LocalDate?=null,val reversalReason:String="")
+internal data class PmsPeoplePayment(val id:String,val chargeId:String,val sourceId:String,val name:String,val party:String,val date:LocalDate,val amount:Long,val method:String,val groupId:String?=null,val groupAmount:Long?=null,val reversedOn:LocalDate?=null,val reversalReason:String="")
 internal data class PmsBonus(val id:String,val sourceId:String,val period:YearMonth,val date:LocalDate,val title:String,val amount:Long,val active:Boolean,val reason:String,val voidReason:String)
 internal data class PmsAttendance(val sourceId:String,val period:YearMonth,val days:Map<LocalDate,String>,val approvedExtraPaid:Int=0,val approvalReason:String="")
 internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contracts:List<PmsContract>,val charges:List<PmsCharge>,val advances:List<PmsAdvance>,val payments:List<PmsPeoplePayment>,val food:Map<LocalDate,Long>,val attendance:List<PmsAttendance> = emptyList(),val bonuses:List<PmsBonus> = emptyList()) {
@@ -41,7 +41,7 @@ internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contract
     /** Old staging records did not contain allocation dates: do not guess a historical balance. */
     fun employeeAdvancesAsOf(asOf:LocalDate):List<PmsAdvance>?{
         val allocations=charges.flatMap{it.salaryAllocations}
-        val relevant=advances.filter{it.date<=asOf}
+        val relevant=advances.filter{it.date<=asOf&&(it.reversedOn==null||it.reversedOn>asOf)}
         if(relevant.any{a->allocations.filter{it.id==a.id}.sumOf{it.amount}!=a.amount-a.available||allocations.any{it.id==a.id&&it.allocatedOn==null}})return null
         return relevant.map{a->a.copy(available=a.amount-allocations.filter{it.id==a.id&&it.allocatedOn!!<=asOf}.sumOf{it.amount})}.filter{it.available>0}
     }
@@ -49,11 +49,11 @@ internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contract
         charges.filter{it.sourceId==sourceId&&!it.isTax&&it.date<=d}.map{com.example.bookingregister.finance.dev.FinancePayeeAllocationPolicy.OpenBill(it.id,it.date.toString(),it.dueDate.toString(),it.due)},amount)
     fun reconciles():Boolean {
         if(payments.any{(it.groupId==null)!=(it.groupAmount==null)})return false
-        if(payments.filter{it.groupId!=null}.groupBy{it.groupId}.values.any{g->g.sumOf{it.amount}!=g.first().groupAmount||g.any{it.sourceId!=g.first().sourceId||it.party!="PAYEE"||it.date!=g.first().date||it.groupAmount!=g.first().groupAmount}})return false
+        if(payments.filter{it.groupId!=null}.groupBy{it.groupId}.values.any{g->g.sumOf{it.amount}!=g.first().groupAmount||g.any{it.sourceId!=g.first().sourceId||it.party!="PAYEE"||it.date!=g.first().date||it.groupAmount!=g.first().groupAmount||it.reversedOn!=g.first().reversedOn}})return false
         val byCharge=charges.associateBy { it.id }
         if(payments.any { p->p.amount<=0||byCharge[p.chargeId]?.sourceId!=p.sourceId||p.party !in listOf("PAYEE","GOVERNMENT") })return false
         return charges.all { c->
-            val pay=payments.filter { it.chargeId==c.id }
+            val pay=payments.filter { it.chargeId==c.id&&it.reversedOn==null }
             c.amount>=0&&c.government>=0&&c.paid in 0..c.amount&&c.governmentPaid in 0..c.government&&c.allocated in 0..c.paid&&
                 pay.filter { it.party=="PAYEE" }.sumOf { it.amount }+c.allocated==c.paid&&
                 pay.filter { it.party=="GOVERNMENT" }.sumOf { it.amount }==c.governmentPaid
@@ -75,8 +75,8 @@ internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contract
                     e.rows("terms").map { t->PmsContractTerm(YearMonth.parse(t.s("effective")),t.n("amount"),t.s("mode"),t.n("rate").toInt(),t.n("day").toInt(),t.s("propertyGst"),t.s("landlordStatus")) },(e["lastMonth"] as? String)?.takeIf{it.isNotBlank()}?.let{YearMonth.parse(it)}) },
                 r.rows("charges").map { c->PmsCharge(c.s("id"),c.s("kind"),c.s("sourceId"),c.s("name"),c.s("department"),c.s("typeCode"),YearMonth.parse(c.s("period")),LocalDate.parse(c.s("date")),c.n("amount"),c.n("paid"),c.n("government"),c.n("governmentPaid"),(c["allocated"] as? Number)?.toLong()?:0L,((c["calculation"] as? Map<*,*>)?.get("unused") as? Number)?.toInt()?:0,((c["calculation"] as? Map<*,*>)?.get("unresolved") as? Number)?.toInt()?:0,(c["taxMode"] as? String)?:"NONE",c["taxSeparate"]==true,(c["base"] as? Number)?.toLong(),(c["dueDate"] as? String)?.let(LocalDate::parse)?:LocalDate.parse(c.s("date")),
                     (if(c["allocations"]==null)emptyList() else c.rows("allocations")).map{a->PmsSalaryAllocation(a.s("id"),a.n("amount"),(a["allocatedOn"] as? String)?.let(LocalDate::parse))}) },
-                r.rows("advances").map { a->PmsAdvance(a.s("id"),a.s("sourceId"),a.s("name"),LocalDate.parse(a.s("date")),a.n("amount"),a.n("available"),a.s("method")) },
-                r.rows("payments").map { p->PmsPeoplePayment(p.s("id"),p.s("chargeId"),p.s("sourceId"),p.s("name"),p.s("party"),LocalDate.parse(p.s("date")),p.n("amount"),p.s("method"),p["groupId"] as? String,(p["groupAmount"] as? Number)?.toLong()) },
+                r.rows("advances").map { a->PmsAdvance(a.s("id"),a.s("sourceId"),a.s("name"),LocalDate.parse(a.s("date")),a.n("amount"),a.n("available"),a.s("method"),(a["reversedOn"] as? String)?.let(LocalDate::parse),(a["reversalReason"] as? String).orEmpty()) },
+                r.rows("payments").map { p->PmsPeoplePayment(p.s("id"),p.s("chargeId"),p.s("sourceId"),p.s("name"),p.s("party"),LocalDate.parse(p.s("date")),p.n("amount"),p.s("method"),p["groupId"] as? String,(p["groupAmount"] as? Number)?.toLong(),(p["reversedOn"] as? String)?.let(LocalDate::parse),(p["reversalReason"] as? String).orEmpty()) },
                 PmsPurchaseDecode.map(r["foodByDate"]).entries.associate { (k,v)->LocalDate.parse(k as String) to (v as Number).toLong() },
                 (if(r["attendance"]==null) emptyList() else r.rows("attendance")).map { a->
                     PmsAttendance(a.s("sourceId"),YearMonth.parse(a.s("period")),PmsPurchaseDecode.map(a["days"]).entries.associate { (k,v)->LocalDate.parse(k as String) to (v as String) },(a["approvedExtraPaid"] as? Number)?.toInt()?:0,(a["approvalReason"] as? String).orEmpty())

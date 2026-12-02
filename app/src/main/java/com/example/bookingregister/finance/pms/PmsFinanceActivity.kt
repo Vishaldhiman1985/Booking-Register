@@ -25,8 +25,10 @@ internal object PmsFinanceActivity {
             p.charges.filterNot{it.isTax}.forEach{c->result+=Event("charge:"+c.id,c.date,"BILL",if(c.kind=="FIXED")"Recurring bill" else "Payroll",c.name,c.amount,chargeId=c.id)}
             p.payments.groupBy{it.groupId?:it.id}.values.forEach{g->
                 val first=g.first();result+=Event("people-payment:"+(first.groupId?:first.id),first.date,"PAYMENT","Payment",first.name+" · "+first.method,g.sumOf{it.amount},chargeId=first.chargeId.takeIf{g.size==1})
+                first.reversedOn?.let{result+=Event("people-reversal:"+(first.groupId?:first.id),it,"REVERSAL","Payment reversal",first.name+" · "+first.reversalReason,g.sumOf{a->a.amount})}
             }
-            p.advances.forEach{a->result+=Event("employee-advance:"+a.id,a.date,"ADVANCE","Salary advance",a.name,a.amount)}
+            p.advances.forEach{a->result+=Event("employee-advance:"+a.id,a.date,"ADVANCE","Salary advance",a.name,a.amount)
+                a.reversedOn?.let{result+=Event("employee-advance-reversal:"+a.id,it,"REVERSAL","Salary advance reversal",a.name+" · "+a.reversalReason,a.amount)}}
             p.charges.forEach{c->c.salaryAllocations.forEachIndexed{i,a->a.allocatedOn?.let{d->result+=Event("employee-allocation:"+c.id+":"+i,d,"ADJUSTMENT","Salary advance applied",c.name,a.amount,chargeId=c.id)}}}
         }
         val order=listOf("PAYMENT","REVERSAL","ADVANCE","ADJUSTMENT","BILL")

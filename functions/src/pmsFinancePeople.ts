@@ -89,6 +89,9 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                     const value=r.date as {toDate?:()=>Date}|string|undefined;
                     const day=typeof value==="string"?value:value?.toDate?.().toISOString().slice(0,10);
                     if(day?.slice(0,7)===period)rows.push({collection,id:r.id,amount:r.amount??r.amountPaise??0,paid:r.paid??r.paidPaise??0,government:r.government??0,taxPaid:r.governmentPaid??0,allocated:r.allocated??r.allocatedPaise??0,revision:r.revision??0,date:day});
+                    const reversal=r.reversedOn as {toDate?:()=>Date}|string|undefined;
+                    const reversedDay=typeof reversal==="string"?reversal:reversal?.toDate?.().toISOString().slice(0,10);
+                    if(reversedDay?.slice(0,7)===period)rows.push({collection,id:"reversal:"+r.id,amount:r.amount??r.amountPaise??0,date:reversedDay,reason:r.reversalReason??""});
                 }
             }
             rows.sort((a,b)=>String(a.collection).localeCompare(String(b.collection))||String(a.id).localeCompare(String(b.id)));
@@ -283,7 +286,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             const reason=string(input.reason,240,0);if((calc.adjustment!==0||calc.extra>0)&&!reason)return fail("Enter approval reason");
             const a=await tx.get(advances.where("sourceId","==",e.ref.id).limit(1001));
             if(a.size>1000)return conflict("Too many advances");
-            const plan=advancePlan(period,calc.gross,a.docs.map(d=>({id:d.id,date:d.get("date"),amount:d.get("amount"),available:d.get("available")})));
+            const plan=advancePlan(period,calc.gross,a.docs.filter(d=>!d.get("reversedOn")).map(d=>({id:d.id,date:d.get("date"),amount:d.get("amount"),available:d.get("available")})));
             if(plan.length>200)return conflict("Too many advance allocations for one salary");
             const allocated=plan.reduce((t,x)=>t+x.amount,0);
             for(const x of plan){const d=a.docs.find(v=>v.id===x.id)!;tx.update(d.ref,{available:d.get("available")-x.amount,...edit});}
@@ -343,7 +346,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                     if(issued.some(c=>c.kind==="FIXED"&&c.period===period&&String(c.name).trim().toLowerCase()===String(e.name).trim().toLowerCase()&&/salary|wage/i.test(String(c.title||c.typeCode)))){review++;continue;}
                     const bonusTotal=bonusRows.filter(b=>b.sourceId===e.id&&b.period===period&&b.active===true).reduce((t,b)=>t+number(b.amount,1),0);
                     const calc=salaryPreview(period,String(e.joined),String(e.exit||""),Number(terms.monthly),Number(terms.rest),0,0,bonusTotal);
-                    const plan=advancePlan(period,calc.gross,employeeAdvances.filter(a=>a.sourceId===e.id).map(a=>({id:a.id,date:String(a.date),amount:Number(a.amount),available:pendingAdvanceEdits.get(a.id)??Number(a.available)})));
+                    const plan=advancePlan(period,calc.gross,employeeAdvances.filter(a=>a.sourceId===e.id&&!a.reversedOn).map(a=>({id:a.id,date:String(a.date),amount:Number(a.amount),available:pendingAdvanceEdits.get(a.id)??Number(a.available)})));
                     if(plan.length>200){review++;continue;}
                     if(created>=100||allocationWrites+plan.length>250){more=true;break outer;}
                     const allocated=plan.reduce((t,x)=>t+x.amount,0);
@@ -402,6 +405,38 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             tx.create(ref,{kind:"FIXED",sourceId:c.ref.id,name:c.data.name,department:c.data.department,typeCode:c.data.typeCode,period,date:due,amount:split.base,paid:0,government:0,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,taxSeparate:true,propertyGst:term.propertyGst,landlordStatus:term.landlordStatus,...audit});
             if(split.tax>0)tx.create(charges.doc("lease_tax_"+c.ref.id+"_"+period),{kind:"LEASE_TAX",sourceId:c.ref.id,name:c.data.name,department:c.data.department,typeCode:c.data.typeCode,period,date:due,amount:term.mode==="LANDLORD_GST"?split.tax:0,paid:0,government:split.government,governmentPaid:0,base:split.base,tax:split.tax,taxMode:term.mode,taxSeparate:true,rentChargeId:ref.id,...audit});
             return complete({id:ref.id});
+        }
+        if(action==="REVERSE_PEOPLE_PAYMENT"){
+            const sourceId=uuid(input.sourceId),paymentId=id(input.paymentId),reason=string(input.reason,240,8),d=today();
+            await requireEntryOpen(tx,root,d);
+            const prior=await tx.get(payments.where("sourceId","==",sourceId).limit(5001));
+            if(prior.size>5000)return conflict("Too many payee payments");
+            const group=prior.docs.filter(p=>p.get("groupId")===paymentId||p.id===paymentId&&!p.get("groupId"));
+            if(!group.length||group.length>200||group.some(p=>p.get("reversedOn")))return conflict("Payment not found or already reversed");
+            if(group.some(p=>p.get("groupId"))&&(group.some(p=>p.get("groupId")!==paymentId||p.get("party")!=="PAYEE"||p.get("groupAmount")!==group[0].get("groupAmount"))||group.reduce((a,p)=>a+number(p.get("amount"),1),0)!==group[0].get("groupAmount")))return conflict("Payment group does not reconcile");
+            const chargeIds=[...new Set(group.map(p=>String(p.get("chargeId"))))];
+            const bills=await Promise.all(chargeIds.map(cid=>tx.get(charges.doc(cid))));
+            const updates=bills.map(c=>{
+                if(!c.exists||c.get("sourceId")!==sourceId)return conflict("Charge not found");
+                const payee=group.filter(p=>p.get("chargeId")===c.id&&p.get("party")==="PAYEE").reduce((a,p)=>a+number(p.get("amount"),1),0);
+                const government=group.filter(p=>p.get("chargeId")===c.id&&p.get("party")==="GOVERNMENT").reduce((a,p)=>a+number(p.get("amount"),1),0);
+                const paid=number(c.get("paid"))-payee,governmentPaid=number(c.get("governmentPaid"))-government;
+                if(paid<number(c.get("allocated")??0)||governmentPaid<0)return conflict("Payment history does not reconcile");
+                return {ref:c.ref,paid,governmentPaid};
+            });
+            for(const u of updates)tx.update(u.ref,{paid:u.paid,governmentPaid:u.governmentPaid,...edit});
+            for(const p of group)tx.update(p.ref,{reversedOn:d,reversalReason:reason,reversedByUid:uid,...edit});
+            return complete({id:paymentId,amount:group.reduce((a,p)=>a+number(p.get("amount"),1),0),reversedOn:d,reason});
+        }
+        if(action==="REVERSE_EMPLOYEE_ADVANCE"){
+            const e=await target(employees,input.employeeId),aid=uuid(input.advanceId),reason=string(input.reason,240,8),d=today();
+            await requireEntryOpen(tx,root,d);
+            const a=await tx.get(advances.doc(aid));
+            if(!a.exists||a.get("sourceId")!==e.ref.id||a.get("reversedOn")||a.get("available")!==a.get("amount"))return conflict("Allocated or already reversed advances require accountant review");
+            const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
+            if(issued.size>1000||issued.docs.some(c=>(c.get("allocations")||[]).some((x:Bag)=>x.id===aid)))return conflict("Allocated advance requires accountant review");
+            tx.update(a.ref,{reversedOn:d,reversalReason:reason,reversedByUid:uid,...edit});
+            return complete({id:aid,reversedOn:d,reason});
         }
         if(action==="PAY_PEOPLE"){
             const sourceId=uuid(input.sourceId),d=pastDate(input.date),amount=number(input.amount,1),method=string(input.method,30),reference=string(input.reference,120,0);

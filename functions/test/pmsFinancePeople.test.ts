@@ -214,6 +214,27 @@ describe("native payroll and recurring costs",()=>{
         const payments=list.payments.filter((p:any)=>p.groupId===op);
         expect(payments).toHaveLength(2);
         expect(payments.every((p:any)=>p.groupAmount===150000)).toBe(true);
+        const reversal={sourceId,paymentId:op,reason:"Duplicate payment entered"};
+        await expect(invoke("REVERSE_PEOPLE_PAYMENT",reversal)).rejects.toThrow();
+        const correction=randomUUID();
+        await invoke("REVERSE_PEOPLE_PAYMENT",reversal,correction,"owner","p3");
+        await invoke("REVERSE_PEOPLE_PAYMENT",reversal,correction,"owner","p3");
+        await expect(invoke("REVERSE_PEOPLE_PAYMENT",reversal,randomUUID(),"owner","p3")).rejects.toThrow();
+        const revised=await invoke("LIST",{},randomUUID(),"owner","p3");
+        expect(revised.charges.find((c:any)=>c.id===b1).paid).toBe(0);
+        expect(revised.charges.find((c:any)=>c.id===b2).paid).toBe(0);
+        expect(revised.payments.filter((p:any)=>p.groupId===op).every((p:any)=>p.reversedOn&&p.reversalReason===reversal.reason)).toBe(true);
+    },30000);
+
+    test("unallocated advance reversal retains history and never allocates to salary",async()=>{
+        const employeeId=(await invoke("ADD_EMPLOYEE",{name:"Advance reversal",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:7},randomUUID(),"owner","p3")).id;
+        const advanceId=randomUUID();
+        await invoke("ADVANCE",{employeeId,date,amount:50000,method:"Cash",reference:"Entered twice"},advanceId,"owner","p3");
+        await invoke("REVERSE_EMPLOYEE_ADVANCE",{employeeId,advanceId,reason:"Duplicate advance entry"},randomUUID(),"owner","p3");
+        const salary=(await invoke("ISSUE_SALARY",{employeeId,period:m,revision:1,absence:0,extra:0,adjustment:0,reason:""},randomUUID(),"owner","p3")).id;
+        const list=await invoke("LIST",{},randomUUID(),"owner","p3");
+        expect(list.advances.find((a:any)=>a.id===advanceId).reversedOn).toBeTruthy();
+        expect(list.charges.find((c:any)=>c.id===salary).allocated).toBe(0);
     },30000);
 
     test("advance recorded after issuance applies once to the eligible salary without new payment",async()=>{
@@ -224,6 +245,7 @@ describe("native payroll and recurring costs",()=>{
         const list=await invoke("LIST",{},randomUUID(),"owner","p3");
         expect(list.charges.find((c:any)=>c.id===salary)).toMatchObject({paid:50000,allocated:50000,allocations:[{id:op,amount:50000,allocatedOn:new Date(Date.now()+330*60000).toISOString().slice(0,10)}]});
         expect(list.advances.find((a:any)=>a.id===op).available).toBe(0);
+        await expect(invoke("REVERSE_EMPLOYEE_ADVANCE",{employeeId:e,advanceId:op,reason:"Incorrect advance record"},randomUUID(),"owner","p3")).rejects.toThrow();
         expect(list.payments.filter((p:any)=>p.sourceId===e)).toHaveLength(0);
     },30000);
 
