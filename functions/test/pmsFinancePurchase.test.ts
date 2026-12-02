@@ -300,4 +300,30 @@ describe("native property purchasing and stock",()=>{
         await expect(invoke("EDIT_MANUAL_BILL",{...fields,revision:4},randomUUID(),"owner",target)).rejects.toThrow();
     },30000);
 
+    test("shared operational catalog preserves historical stock classification and custom item units",async()=>{
+        const target={...scope,propertyKey:"p2"},r=db.doc("hotels/finance-test/financeProperties/p2");
+        const group="custom_"+randomUUID(),item="custom_"+randomUUID(),vendor=randomUUID();
+        const save=(kind:string,key:string,value:unknown,revision=0)=>invoke("CATALOG_DEFAULT_SAVE",{kind,key,value,revision,reason:"Catalog update"},randomUUID(),"owner",target);
+        await save("GROUP",group,{name:"Custom test group",active:true});
+        await save("ITEM",item,{name:"Custom test ingredient",group,stockUnit:"kg",active:true,aliases:["test"]});
+        await save("ITEM",item,{name:"Edited test ingredient",group,stockUnit:"gram",active:true,aliases:["test"]},1);
+        await r.collection("vendors").doc(vendor).set({name:"Custom supplier",typeCodes:["HE0205"],archived:false});
+        const bill={vendorId:vendor,vendorName:"Custom supplier",categoryCode:"HC02",typeCode:"HE0205",department:"Kitchen",amount:1000,paid:0,date,gst:false,notes:"",method:"Cash",reference:"",stockPending:false};
+        const first=randomUUID();await invoke("CREATE_STOCK_BILL",{bill},first,"owner",target);
+        await save("TYPE","HE0205",{stockable:true,groups:[group]});
+        await expect(invoke("CREATE_STOCK_BILL",{bill},randomUUID(),"owner",target)).rejects.toThrow();
+        const second=randomUUID();await invoke("CREATE_STOCK_BILL",{bill:{...bill,stockPending:true}},second,"owner",target);
+        expect((await r.collection("bills").doc(first).get()).get("stockTracked")).toBe(false);
+        expect((await r.collection("bills").doc(second).get()).get("stockTracked")).toBe(true);
+        await expect(save("GROUP",group,{name:"Custom test group",active:false},1)).rejects.toThrow();
+        await invoke("DIRECT_STOCK",{billId:second,date,lines:[entry(item,1,"kg")]},randomUUID(),"owner",target);
+        await expect(save("ITEM",item,{name:"Edited test ingredient",group,stockUnit:"kg",active:true,aliases:["test"]},2)).rejects.toThrow();
+        await save("ITEM",item,{name:"Edited test ingredient",group,stockUnit:"gram",active:false,aliases:["test"]},2);
+        await expect(invoke("PLACE",{vendorId:vendor,typeCode:"HE0205",department:"Kitchen",date,lines:[entry(item,1,"kg")]},randomUUID(),"owner",target)).rejects.toThrow();
+        await save("ITEM",item,{name:"Edited test ingredient",group,stockUnit:"gram",active:true,aliases:["test"]},3);
+        const preview=await executePmsFinance(db,"owner",{...target,action:"PREVIEW",month:m}) as any;
+        expect(preview.rows.find((x:any)=>x.itemId===item).received).toBe(q(1000));
+        expect(preview.rows.find((x:any)=>x.itemId===item).unit).toBe("gram");
+    },30000);
+
 });

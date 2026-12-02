@@ -11,7 +11,9 @@ const MAX_QTY = 1_000_000_000_000; // 1 million units, exact millionths.
 const MAX_LINES = 200;
 const mandatoryStock=new Set(["HE0201","HE0202","HE0203","HE0204","HE0302","HE0303","HE0402","HE0403","HE0404","HE0405","HE0407","HE0604","HE0605","HE0606","HE0610","HE1708"]);
 type Bag = Record<string, unknown>;
-type Line = {itemId:string; name:string; unit:string; department:string; quantity:number};
+type Line = {itemId:string; name:string; unit:string; department:string; quantity:number; stockUnit?:string};
+type CatalogRow={kind:string;key:string;value:any;revision:number;used?:boolean};
+type CatalogItem={group:string;name:string;unit:string;stockUnit:string;active:boolean};
 type OrderLine = Line & {received:number; unavailable:number};
 type StockRow = {key:string; itemId:string; name:string; unit:string; department:string; opening:number; received:number; closing:number|null};
 type Control = {serial:number; revision:number; firstReceiptMonth:string; startMonth:string; closedThrough:string; opening:Line[]};
@@ -36,32 +38,42 @@ export function nextMonth(m:string):string { const d=new Date(m+"-01T00:00:00Z")
 function monthEnd(m:string):string { return new Date(new Date(nextMonth(m)+"-01T00:00:00Z").getTime()-86400000).toISOString().slice(0,10); }
 const family=(u:string)=>["kg","gram"].includes(u)?"kg":["litre","ml"].includes(u)?"litre":u;
 const factor=(u:string)=>["kg","litre"].includes(u)?1000:1;
-function canUse(type:string,itemId:string):boolean {
-    const x=Object.prototype.hasOwnProperty.call(itemMaster,itemId)?itemMaster[itemId]:undefined;
-    if(!x||x[2]==="service"||!(typeGroups[type]||[]).includes(x[0]))return false;
+const seedGroups=new Set(Object.values(itemMaster).map(i=>i[0]));
+function itemOf(itemId:string,rows:CatalogRow[]=[]):CatalogItem|undefined{
+    const seed=Object.prototype.hasOwnProperty.call(itemMaster,itemId)?itemMaster[itemId]:undefined;
+    const v=rows.find(r=>r.kind==="ITEM"&&r.key===itemId)?.value;
+    if(v)return {group:v.group,name:v.name,unit:v.stockUnit,stockUnit:v.stockUnit,active:v.active};
+    return seed?{group:seed[0],name:seed[1],unit:seed[2],stockUnit:seed[3],active:true}:undefined;
+}
+function activeGroup(group:string,rows:CatalogRow[]){const v=rows.find(r=>r.kind==="GROUP"&&r.key===group)?.value;return v?v.active===true:seedGroups.has(group);}
+function groupsOf(type:string,rows:CatalogRow[]){return (rows.find(r=>r.kind==="TYPE"&&r.key===type)?.value.groups??typeGroups[type]??[]) as string[];}
+function tracks(type:string,rows:CatalogRow[]){return (rows.find(r=>r.kind==="TYPE"&&r.key===type)?.value.stockable??mandatoryStock.has(type))===true;}
+function historicalTracks(b:FirebaseFirestore.DocumentSnapshot){return (b.get("stockTracked")??mandatoryStock.has(b.get("typeCode")))===true;}
+function canUse(type:string,itemId:string,rows:CatalogRow[]=[],snapshotGroups?:string[]):boolean {
+    const x=itemOf(itemId,rows);
+    if(!x||x.unit==="service"||!(snapshotGroups??groupsOf(type,rows)).includes(x.group))return false;
     if(["HE0604","HE0605","HE0606","HE0610"].includes(type)) {
-        if(x[0]==="garden")return ["master_1126","master_1127"].includes(itemId)&&["HE0606","HE0610"].includes(type);
-        if(x[0]==="fuel")return type==="HE0604"?!["fuel_diesel","fuel_coal"].includes(itemId):type==="HE0605"?!["fuel_lpg_refill","fuel_coal"].includes(itemId):true;
+        if(x.group==="garden")return ["master_1126","master_1127"].includes(itemId)&&["HE0606","HE0610"].includes(type);
+        if(x.group==="fuel")return type==="HE0604"?!["fuel_diesel","fuel_coal"].includes(itemId):type==="HE0605"?!["fuel_lpg_refill","fuel_coal"].includes(itemId):true;
     }
     return true;
 }
-function physicalLines(value:unknown,type?:string,allowEmpty=false):Line[] {
-    const rows=arr(value,MAX_LINES,allowEmpty?0:1).map(raw=>{
-        const a=obj(raw), itemId=id(a.itemId), item=Object.prototype.hasOwnProperty.call(itemMaster,itemId)?itemMaster[itemId]:undefined;
-        if(!item||item[2]==="service"||(type&&!canUse(type,itemId)))return invalid("Item not available for this expense type");
+function physicalLines(value:unknown,type?:string,allowEmpty=false,rows:CatalogRow[]=[],snapshotGroups?:string[]):Line[] {
+    const result=arr(value,MAX_LINES,allowEmpty?0:1).map(raw=>{
+        const a=obj(raw), itemId=id(a.itemId), item=itemOf(itemId,rows);
+        if(!item||item.unit==="service"||(!snapshotGroups&&(!item.active||!activeGroup(item.group,rows)))||(type&&!canUse(type,itemId,rows,snapshotGroups)))return invalid("Item not available for this expense type");
         const unit=str(a.unit,15), department=str(a.department,24);
         if(!units.includes(unit)||!owners.includes(department as typeof owners[number]))return invalid("Select a physical unit and owning department");
         const quantity=int(a.quantity,1,MAX_QTY);
-        // Purchase quantities: 3 decimals; opening quantities may use 6 (for converted counts).
         if(type&&quantity%1000!==0)return invalid("Use at most three decimal places for purchases");
-        return {itemId,name:item[1],unit,department,quantity};
+        return {itemId,name:item.name,unit,department,quantity,...(!Object.prototype.hasOwnProperty.call(itemMaster,itemId)?{stockUnit:item.stockUnit}:{})};
     });
-    unique(rows.map(x=>x.itemId+"|"+x.department+"|"+x.unit));
-    if(type)unique(rows.map(x=>x.itemId)); // One line per catalog item on an order/receipt.
-    return rows;
+    unique(result.map(x=>x.itemId+"|"+x.department+"|"+x.unit));
+    if(type)unique(result.map(x=>x.itemId));
+    return result;
 }
 export function normalizeLine(line:Line):Line {
-    const target=itemMaster[line.itemId][3];
+    const target=line.stockUnit??itemMaster[line.itemId]?.[3]??line.unit;
     const unit=family(line.unit)===family(target)?target:line.unit;
     const quantity=line.quantity*factor(line.unit)/factor(unit);
     if(!Number.isSafeInteger(quantity)||quantity<0)return invalid("Quantity cannot be converted exactly");
@@ -134,7 +146,7 @@ export function receiveLines(lines:OrderLine[],raw:unknown,first:boolean):{lines
         const left=l.quantity-l.received-l.unavailable;
         if(left<=0||x.received>left||x.received%1000||first&&x.unavailable)return invalid("Quantity exceeds outstanding or invalid unavailable selection");
         const unavailable=x.unavailable?left-x.received:0;
-        if(x.received>0){received.push({itemId:l.itemId,name:l.name,unit:l.unit,department:l.department,quantity:x.received});changed=true;}
+        if(x.received>0){received.push({itemId:l.itemId,name:l.name,unit:l.unit,department:l.department,quantity:x.received,...(l.stockUnit?{stockUnit:l.stockUnit}:{})});changed=true;}
         if(unavailable>0)changed=true;
         return {...l,received:l.received+x.received,unavailable:l.unavailable+unavailable};
     });
@@ -195,24 +207,52 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         const stamp=FieldValue.serverTimestamp();
         const syncControl=(revisionChange:boolean)=>tx.set(controlRef,{...scope,...c,revision:c.revision+(revisionChange?1:0),closedEnd:c.closedThrough?timestamp(monthEnd(c.closedThrough)):timestamp("1970-01-01"),startDate:c.startMonth?timestamp(c.startMonth+"-01"):timestamp("1970-01-01"),updatedAt:stamp});
         const finish=(result:Bag)=>{tx.create(opRef,{...scope,hash,uid,result,createdAt:stamp});return result;};
-        // Hotel-wide preferences only; immutable codes and historical physical units never change.
-        if(action==="CATALOG_DEFAULTS"||action==="CATALOG_DEFAULT_SAVE"){
-            const settings=db.collection("hotels").doc(hotel).collection("financeCatalogDefaults");
-            if(action==="CATALOG_DEFAULTS"){
-                const docs=await tx.get(settings.limit(3001));
-                if(docs.size>3000)return precondition("Catalog defaults limit reached");
-                return {entries:docs.docs.map(d=>({id:d.id,kind:d.get("kind"),key:d.get("key"),value:d.get("value"),revision:d.get("revision")}))};
+        const settings=db.collection("hotels").doc(hotel).collection("financeCatalogDefaults");
+        const needsCatalog=["CATALOG_DEFAULTS","CATALOG_DEFAULT_SAVE","CREATE_STOCK_BILL","PLACE","DIRECT_STOCK","INITIAL","AMEND_OPENING","EDIT_MANUAL_BILL"].includes(action);
+        const catalogDocs=needsCatalog?await tx.get(settings.limit(3001)):null;
+        if(catalogDocs&&catalogDocs.size>3000)return precondition("Catalog limit reached");
+        const catalogRows:CatalogRow[]=catalogDocs?.docs.map(d=>d.data() as CatalogRow)??[];
+        const markUsed=(lines:Line[])=>{
+            for(const itemId of new Set(lines.map(l=>l.itemId))){
+                const item=catalogRows.find(r=>r.kind==="ITEM"&&r.key===itemId);
+                if(item&&!item.used)tx.update(settings.doc("ITEM_"+itemId),{used:true});
             }
-            const kind=str(input.kind,20),key=id(input.key),value=str(input.value,30),reason=str(input.reason,240,3);
-            if(kind==="DEPARTMENT"){
-                if(!typeCategories[key]||!financialDepartments.includes(value))return invalid("Invalid expense or department");
-            }else if(kind==="PURCHASE_UNIT"){
-                const item=Object.prototype.hasOwnProperty.call(itemMaster,key)?itemMaster[key]:undefined;
-                if(!item||!((item[2]==="service"&&value==="service")||(item[2]!=="service"&&units.includes(value))))return invalid("Invalid purchase unit");
-            }else return invalid("Unknown catalog preference");
+        };
+        // All catalog writes go through this authenticated, hotel-scoped operation.
+        if(action==="CATALOG_DEFAULTS"||action==="CATALOG_DEFAULT_SAVE"){
+            if(action==="CATALOG_DEFAULTS")return {entries:catalogDocs!.docs.map(d=>({id:d.id,kind:d.get("kind"),key:d.get("key"),value:d.get("value"),revision:d.get("revision"),used:d.get("used")===true}))};
+            const kind=str(input.kind,20),key=id(input.key),reason=str(input.reason,240,3);
             const ref=settings.doc(kind+"_"+key),prior=await tx.get(ref),revision=prior.get("revision")??0;
             if(revision!==int(input.revision,0,999999999))return stale();
-            tx.set(ref,{kind,key,value,revision:revision+1,updatedAt:stamp,updatedByUid:uid});
+            let value:unknown;
+            if(kind==="DEPARTMENT"){
+                value=str(input.value,30);
+                if(!/^HE[0-9]{4}$/.test(key)||!typeCategories[key]||!financialDepartments.includes(value as string))return invalid("Invalid expense or department");
+            }else if(kind==="PURCHASE_UNIT"){
+                value=str(input.value,30);
+                const item=itemOf(key,catalogRows);
+                if(!item||!((item.unit==="service"&&value==="service")||(item.unit!=="service"&&units.includes(value as string))))return invalid("Invalid purchase unit");
+            }else if(kind==="TYPE"){
+                const v=obj(input.value),stockable=bool(v.stockable),groups=unique(arr(v.groups,100,0).map(id));
+                if(!/^HE[0-9]{4}$/.test(key)||!typeCategories[key]||groups.some(g=>!activeGroup(g,catalogRows))||stockable&&!groups.length)return invalid("Select valid linked groups");
+                value={stockable,groups};
+            }else if(kind==="GROUP"){
+                const v=obj(input.value),name=str(v.name,120,2),active=bool(v.active);
+                if(!seedGroups.has(key)&&!/^custom_[a-f0-9-]{36}$/.test(key))return invalid("Invalid group ID");
+                if(!active&&Object.keys(typeCategories).some(t=>tracks(t,catalogRows)&&groupsOf(t,catalogRows).includes(key)&&!groupsOf(t,catalogRows).some(g=>g!==key&&activeGroup(g,catalogRows))))return precondition("Relink stock-tracked types before archiving the final group");
+                value={name,active};
+            }else if(kind==="ITEM"){
+                const v=obj(input.value),name=str(v.name,120,2),group=id(v.group),stockUnit=str(v.stockUnit,15),active=bool(v.active);
+                const aliases=unique(arr(v.aliases,30,0).map(x=>str(x,80)));
+                const seed=Object.prototype.hasOwnProperty.call(itemMaster,key)?itemMaster[key]:undefined,old=itemOf(key,catalogRows);
+                if(!seed&&!/^custom_[a-f0-9-]{36}$/.test(key)||!activeGroup(group,catalogRows)&&active||![...units,"service"].includes(stockUnit))return invalid("Invalid item settings");
+                if(old&&(seed||prior.get("used")===true)&&(old.name!==name||old.stockUnit!==stockUnit||old.group!==group))return precondition("Used or seeded item name, group and stock unit are protected");
+                const purchasePref=catalogRows.find(r=>r.kind==="PURCHASE_UNIT"&&r.key===key)?.value;
+                if(purchasePref&&(purchasePref==="service")!==(stockUnit==="service"))return precondition("Update the purchase-unit preference before changing service classification");
+                value={name,group,stockUnit,active,aliases};
+            }else return invalid("Unknown catalog preference");
+            const used=prior.get("used")===true;
+            tx.set(ref,{kind,key,value,revision:revision+1,used,updatedAt:stamp,updatedByUid:uid});
             tx.create(ref.collection("history").doc(op),{kind,key,before:prior.get("value")??null,after:value,revision:revision+1,reason,propertyKey:property,uid,recordedAt:stamp});
             return finish({kind,key,value,revision:revision+1});
         }
@@ -296,7 +336,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 const bill=await tx.get(root.collection(source==="vendor"?"bills":"peopleCharges").doc(id(value)));
                 if(!bill.exists||bill.get("discarded")===true)return precondition("Source bill unavailable");
                 const date=bill.get("date"),billMonth=source==="vendor"?date.toDate().toISOString().slice(0,7):bill.get("period");
-                const inventory=source==="vendor"&&(String(bill.get("notes")??"").startsWith("Purchase Order · ")||mandatoryStock.has(bill.get("typeCode"))&&bill.get("stockPending")===false);
+                const inventory=source==="vendor"&&(String(bill.get("notes")??"").startsWith("Purchase Order · ")||historicalTracks(bill)&&bill.get("stockPending")===false);
                 const current=source==="vendor"?bill.get("amountPaise"):bill.get("kind")==="LEASE_TAX"?0:bill.get("kind")==="FIXED"&&bill.get("taxMode")==="LANDLORD_GST"&&bill.get("taxSeparate")!==true?(bill.get("base")??bill.get("amount")):bill.get("amount");
                 if(billMonth!==period||inventory||current!==amountPaise)return precondition("Cost source changed or is inventory; refresh");
             }else if(kind==="stock"&&source&&!value){
@@ -522,7 +562,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             if(events.size>1000)return precondition("Too much payment history");
             const oldDate=bill.get("date").toDate().toISOString().slice(0,10),reason=str(input.reason,240,3);
             await requireEntryOpen(tx,root,oldDate);
-            const linked=mandatoryStock.has(bill.get("typeCode"))&&bill.get("stockPending")!==true;
+            const linked=historicalTracks(bill)&&bill.get("stockPending")!==true;
             const before={amount:bill.get("amountPaise"),date:oldDate,gst:bill.get("gstBill"),notes:bill.get("notes"),revision:bill.get("revision"),vendorId:bill.get("vendorId"),vendorName:bill.get("vendorName"),typeCode:bill.get("typeCode"),categoryCode:bill.get("categoryCode")??typeCategories[bill.get("typeCode")],department:bill.get("department")??"",stockPending:bill.get("stockPending")===true};
             if(action==="DISCARD_MANUAL_BILL"){
                 if(linked||events.size||bill.get("paidPaise")!==0)return precondition("Payment or received stock history requires supervised correction");
@@ -544,16 +584,20 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 if(!v.exists||v.get("archived")===true||!(v.get("typeCodes")||[]).includes(typeCode))return precondition("Vendor does not supply this expense type");
                 vendorName=str(v.get("name"),120);
             }
-            const stockPending=mandatoryStock.has(typeCode);
+            const stockPending=typeCode===before.typeCode?before.stockPending:tracks(typeCode,catalogRows);
+            const stockGroups=typeCode===before.typeCode?(bill.get("stockGroups")??typeGroups[typeCode]??[]):groupsOf(typeCode,catalogRows);
             if(stockPending)openMonth(c,date.slice(0,7));
-            tx.update(ref,{amountPaise:amount,date:timestamp(date),gstBill:gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
+            tx.update(ref,{amountPaise:amount,date:timestamp(date),gstBill:gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending,stockTracked:stockPending,stockGroups,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
             if(before.stockPending||stockPending)syncControl(true);
             return finish({id:billId,before,after:{amount,date,gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending},reason});
         }
         if(action==="CREATE_STOCK_BILL"){
             const a=obj(input.bill), type=str(a.typeCode,12),category=typeCategories[type],department=str(a.department,30);
-            if(!mandatoryStock.has(type)||a.categoryCode!==category||!financialDepartments.includes(department))return invalid("Invalid stockable bill classification");
-            const date=businessDate(a.date);openMonth(c,date.slice(0,7));await requireEntryOpen(tx,root,date);
+            if(!category||a.categoryCode!==category||!financialDepartments.includes(department))return invalid("Invalid bill classification");
+            const stockPending=tracks(type,catalogRows);
+            if(a.stockPending!==undefined&&bool(a.stockPending)!==stockPending)return precondition("Catalog changed; refresh expense form");
+            if(a.stockPending===undefined&&!stockPending)return invalid("Invalid stockable bill classification");
+            const date=businessDate(a.date);if(stockPending)openMonth(c,date.slice(0,7));await requireEntryOpen(tx,root,date);
             const amount=int(a.amount,1,100_000_000_000),paid=int(a.paid,0,amount),gst=bool(a.gst),notes=str(a.notes,500,0);
             const vendorId=a.vendorId==="no_payee"?"no_payee":operationId(a.vendorId);
             let vendorName="Random Purchase";
@@ -568,20 +612,20 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             const method=str(a.method,24),reference=str(a.reference,240,0);
             if(!["Cash","UPI","Bank transfer","Card","Other"].includes(method))return invalid("Invalid payment method");
             tx.create(bills.doc(op),{...scope,vendorId,vendorName,categoryCode:category,typeCode:type,department,
-                amountPaise:amount,paidPaise:paid,date:timestamp(date),gstBill:gst,notes,stockPending:true,
+                amountPaise:amount,paidPaise:paid,date:timestamp(date),gstBill:gst,notes,stockPending,stockTracked:stockPending,stockGroups:groupsOf(type,catalogRows),
                 lastPaymentId:paid>0?op:"",revision:1,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
             if(paid>0)tx.create(root.collection("payments").doc(op),{...scope,billId:op,vendorId,amountPaise:paid,
                 date:timestamp(date),method,reference,createdAt:stamp,createdByUid:uid});
-            syncControl(true);return finish({id:op});
+            if(stockPending)syncControl(true);return finish({id:op});
         }
         if(action==="PLACE"){
             const vendorId=operationId(input.vendorId),type=str(input.typeCode,12),category=typeCategories[type];
             const department=str(input.department,30), date=businessDate(input.date);
-            if(!/^HE[0-9]{4}$/.test(type)||!category||!typeGroups[type]||!financialDepartments.includes(department))return invalid("Select valid expense type and department");
+            if(!/^HE[0-9]{4}$/.test(type)||!category||!groupsOf(type,catalogRows).length||!financialDepartments.includes(department))return invalid("Select valid expense type and department");
             const v=await tx.get(root.collection("vendors").doc(vendorId));
             if(!v.exists||v.get("archived")===true||!(v.get("typeCodes")||[]).includes(type))return precondition("Vendor does not supply this expense type");
-            const lines=physicalLines(input.lines,type).map(l=>({...l,received:0,unavailable:0}));
-            c.serial=int(c.serial+1,1,999999999);
+            const lines=physicalLines(input.lines,type,false,catalogRows).map(l=>({...l,received:0,unavailable:0}));
+            markUsed(lines);c.serial=int(c.serial+1,1,999999999);
             tx.create(orders.doc(op),{...scope,vendorId,vendorName:v.get("name"),categoryCode:category,typeCode:type,department,date,serial:c.serial,
                 status:"PENDING_DELIVERY",lines,revision:1,invoiceAmount:null,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
             syncControl(false);
@@ -628,7 +672,8 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         if(action==="DIRECT_STOCK"){
             const billId=operationId(input.billId),ref=bills.doc(billId),snap=await tx.get(ref);
             if(!snap.exists||snap.get("stockPending")!==true)return precondition("Bill stock is already recorded or not required");
-            const date=businessDate(input.date),lines=physicalLines(input.lines,snap.get("typeCode"));
+            const date=businessDate(input.date),lines=physicalLines(input.lines,snap.get("typeCode"),false,catalogRows,snap.get("stockGroups"));
+            markUsed(lines);
             addReceipt(lines,date,"BILL",billId);
             tx.update(ref,{stockPending:false,revision:snap.get("revision")+1,updatedAt:stamp,updatedByUid:uid});
             syncControl(true);return finish({id:billId});
@@ -639,14 +684,14 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             const overdue=await pending(today().slice(0,7));
             const first=minMonth(c.firstReceiptMonth,...overdue.map(d=>(d.get("date") as Timestamp).toDate().toISOString().slice(0,7)));
             if(first&&m>first)return precondition("Opening month cannot skip earlier stock activity: "+first);
-            c.startMonth=m;c.opening=physicalLines(input.lines,undefined,true);
+            c.startMonth=m;c.opening=physicalLines(input.lines,undefined,true,catalogRows);markUsed(c.opening);
             syncControl(true);return finish({month:m});
         }
         if(action==="AMEND_OPENING"){
             if(c.startMonth!==m||c.closedThrough)return precondition("Opening cannot be changed after this or a later month was approved");
             await requireEntryOpen(tx,root,m+"-01");
             if(int(input.revision,0,999999999)!==c.revision)return stale();
-            const reason=str(input.reason,240,5),before=c.opening,after=physicalLines(input.lines,undefined,true);
+            const reason=str(input.reason,240,5),before=c.opening,after=physicalLines(input.lines,undefined,true,catalogRows);markUsed(after);
             c.opening=after;syncControl(true);
             return finish({month:m,action,reason,before,after});
         }

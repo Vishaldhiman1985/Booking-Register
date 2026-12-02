@@ -36,7 +36,7 @@ internal object PmsAuditReview {
                 if(order==null)review("CORE_PO_UNAVAILABLE","Delivery evidence unavailable: ${b.id}")
                 else if(order.lines.any{it.unavailable>0})review("CORE_PO_SHORT","Unavailable goods on ${order.number}")
             }
-            Policy.Bill("vendor:"+b.id,period,if(po)"PO" else "MANUAL",b.department,b.amount,b.paid,b.due,po||b.typeCode in FinanceGlobalCatalogDefaults.initiallyStockable&&!b.stockPending)
+            Policy.Bill("vendor:"+b.id,period,if(po)"PO" else "MANUAL",b.department,b.amount,b.paid,b.due,po||b.stockTracked&&!b.stockPending)
         }+charges.filterNot{it.isTax}.map{c->
             Policy.Bill("charge:"+c.id,period,if(c.kind=="SALARY")"PAYROLL" else "FIXED",c.department,c.amount,c.paid,c.due,false)
         }

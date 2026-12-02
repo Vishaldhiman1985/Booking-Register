@@ -168,6 +168,15 @@ describe("firestore.rules", () => {
     await assertFails(setDoc(br,{...bill,categoryCode:"HC03"}));
     await assertFails(setDoc(br,{...bill,vendorId:"no_payee",vendorName:"Random Purchase"}));
     await assertFails(setDoc(br,{...bill,paidPaise:50000,lastPaymentId:p1}));
+    await assertFails(setDoc(br,{...bill,stockTracked:false,stockGroups:[]}));
+    const catalogPath=["hotels","hotel-a","financeCatalogDefaults","TYPE_HE0205"];
+    await assertFails(setDoc(doc(db,...catalogPath),{kind:"TYPE",key:"HE0205",value:{stockable:false,groups:[]}}));
+    await env.withSecurityRulesDisabled(async ctx=>{
+      await setDoc(doc(ctx.firestore(),...catalogPath),{kind:"TYPE",key:"HE0205",value:{stockable:true,groups:["grocery"]},revision:1});
+    });
+    await assertFails(setDoc(br,bill));
+    await assertFails(getDoc(doc(db,...catalogPath)));
+    await env.withSecurityRulesDisabled(async ctx=>{await deleteDoc(doc(ctx.firestore(),...catalogPath));});
     await assertSucceeds(setDoc(br,bill));
     const pay=(amountPaise:number)=>({...scope,billId,vendorId,amountPaise,date,method:"UPI",reference:"",
       createdByUid:"owner-a",createdAt:serverTimestamp()});

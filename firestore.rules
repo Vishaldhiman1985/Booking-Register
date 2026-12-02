@@ -1,4 +1,8 @@
 // Native PMS Finance namespace (staging candidate).
+// hotels/{hotelId}/financeCatalogDefaults/{kind_key}: server-only catalogue overrides;
+// kind/key/value/revision/used/updatedAt/updatedByUid. History subcollections server-only.
+// Bills may additionally have server-owned stockTracked boolean and stockGroups list
+// (up to 100 group IDs); these are immutable to direct client changes.
 // hotels/{hotelId}/financeProperties/{propertyKey}/vendors/{vendorId}
 // propertyKey is Booking Register's managed property document ID, or reserved
 // __MAIN_PROPERTY__ for the original single-property hotel.
@@ -235,7 +239,9 @@ service cloud.firestore {
           'categoryCode', 'typeCode', 'department', 'amountPaise', 'paidPaise',
           'date', 'gstBill', 'notes', 'stockPending', 'lastPaymentId', 'revision',
           'createdAt', 'createdByUid', 'updatedAt', 'updatedByUid'];
-        return data.keys().hasAll(fields) && data.keys().hasOnly(fields)
+        return data.keys().hasAll(fields) && data.keys().hasOnly(fields.concat(['stockTracked', 'stockGroups']))
+          && (!data.keys().hasAny(['stockTracked']) || data.stockTracked is bool)
+          && (!data.keys().hasAny(['stockGroups']) || (data.stockGroups is list && data.stockGroups.size() <= 100))
           && financeScope(data, propertyKey) && financeCreator(data) && financeEditor(data)
           && financeId(billId) && (data.vendorId == 'no_payee' || financeId(data.vendorId))
           && data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 120
@@ -316,6 +322,8 @@ service cloud.firestore {
           && financeEntryOpen(propertyKey, request.resource.data.date)
           && request.resource.data.stockPending == false
           && !mandatoryStockType(request.resource.data.typeCode)
+          && !exists(/databases/$(database)/documents/hotels/$(hotelId)/financeCatalogDefaults/$('TYPE_' + request.resource.data.typeCode))
+          && !request.resource.data.keys().hasAny(['stockTracked', 'stockGroups'])
           && billVendorAllowed(request.resource.data, propertyKey)
           && request.resource.data.createdAt == request.time
           && request.resource.data.createdByUid == request.auth.uid

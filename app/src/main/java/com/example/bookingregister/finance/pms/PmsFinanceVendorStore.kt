@@ -52,7 +52,7 @@ internal class PmsFinanceStore(
             requireNotNull(doc.getString("categoryCode")), requireNotNull(doc.getString("typeCode")),
             requireNotNull(doc.getString("department")), requireNotNull(doc.getLong("amountPaise")),
             requireNotNull(doc.getLong("paidPaise")), date(doc), requireNotNull(doc.getBoolean("gstBill")),
-            doc.getString("notes").orEmpty(), requireNotNull(doc.getBoolean("stockPending")),requireNotNull(doc.getLong("revision")))
+            doc.getString("notes").orEmpty(), requireNotNull(doc.getBoolean("stockPending")),requireNotNull(doc.getLong("revision")),doc.getBoolean("stockTracked") ?: (doc.getString("typeCode").orEmpty() in com.example.bookingregister.finance.dev.FinanceGlobalCatalogDefaults.initiallyStockable),(doc.get("stockGroups") as? List<*>)?.map{it as String}?.toSet())
     }
     private fun payment(doc: DocumentSnapshot): PmsPayment {
         scope(doc)
@@ -186,47 +186,14 @@ internal class PmsFinanceStore(
         require(selected.vendorId != RANDOM_PURCHASE || selected.paid == selected.amount)
         require(selected.date <= LocalDate.now() && selected.date.year >= 2020)
         require(method in PmsFinanceLedger.methods && reference.length <= 240 && selected.notes.length <= 500)
-        // Stockable bills use the same server transaction lock as month approval.
-        if(selected.stockPending){
-            purchase("CREATE_STOCK_BILL",id,mapOf("bill" to mapOf(
-                "vendorId" to selected.vendorId,"vendorName" to selected.vendorName,
-                "categoryCode" to selected.categoryCode,"typeCode" to selected.typeCode,
-                "department" to selected.department,"amount" to selected.amount,"paid" to selected.paid,
-                "date" to selected.date.toString(),"gst" to selected.gstBill,"notes" to selected.notes,"method" to method,"reference" to reference
-            )))
-            return
-        }
-        val ref = bills.document(id)
-        firestore.runTransaction { tx ->
-            checkSession()
-            val existing = tx.get(ref)
-            if (existing.exists()) {
-                val prior = bill(existing)
-                check(prior.copy(paid = selected.paid,revision=selected.revision) == selected.copy(id = id) && prior.paid >= selected.paid) {
-                    "Expense ID already used"
-                }
-                return@runTransaction Unit
-            }
-            if (selected.vendorId != RANDOM_PURCHASE) {
-                val supplier = vendor(tx.get(vendors.document(selected.vendorId)))
-                check(!supplier.archived && selected.typeCode in supplier.typeCodes && supplier.name == selected.vendorName) {
-                    "Vendor changed. Refresh."
-                }
-            }
-            val initialId = if (selected.paid > 0L) id else ""
-            tx.set(ref, base() + mapOf(
-                "vendorId" to selected.vendorId, "vendorName" to selected.vendorName,
-                "categoryCode" to selected.categoryCode, "typeCode" to selected.typeCode,
-                "department" to selected.department, "amountPaise" to selected.amount, "paidPaise" to selected.paid,
-                "date" to timestamp(selected.date), "gstBill" to selected.gstBill, "notes" to selected.notes,
-                "stockPending" to selected.stockPending, "lastPaymentId" to initialId, "revision" to 1L,
-                "createdAt" to FieldValue.serverTimestamp(), "createdByUid" to uid,
-                "updatedAt" to FieldValue.serverTimestamp(), "updatedByUid" to uid
-            ))
-            if (initialId.isNotEmpty()) tx.set(payments.document(initialId),
-                paymentFields(id, selected.vendorId, selected.paid, selected.date, method, reference))
-            Unit
-        }.await()
+        // All new expenses are classified by the current shared server catalog.
+        purchase("CREATE_STOCK_BILL",id,mapOf("bill" to mapOf(
+            "vendorId" to selected.vendorId,"vendorName" to selected.vendorName,
+            "categoryCode" to selected.categoryCode,"typeCode" to selected.typeCode,
+            "department" to selected.department,"amount" to selected.amount,"paid" to selected.paid,
+            "date" to selected.date.toString(),"gst" to selected.gstBill,"notes" to selected.notes,"method" to method,"reference" to reference,
+            "stockPending" to selected.stockPending
+        )))
     }
 
     private fun paymentFields(billId: String, vendorId: String, amount: Long, date: LocalDate,

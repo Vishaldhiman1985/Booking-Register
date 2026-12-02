@@ -31,7 +31,7 @@ internal object PmsProfitBridge{
                 if(order==null)issues+="PO ${b.id.take(8)}: delivery evidence unavailable"
                 else if(order.lines.any{it.unavailable>0})issues+="PO ${order.number} includes unavailable goods; review vendor charges"
             }
-            Policy.Expense("vendor:"+b.id,period,b.department,b.amount,po||b.typeCode in FinanceGlobalCatalogDefaults.initiallyStockable&&!b.stockPending)
+            Policy.Expense("vendor:"+b.id,period,b.department,b.amount,po||b.stockTracked&&!b.stockPending)
         }+people.charges.filter{it.period==month&&it.date<=today&&it.expenseAmount>0}.map{
             Policy.Expense("charge:"+it.id,period,it.department,it.expenseAmount)
         }

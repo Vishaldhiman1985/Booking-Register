@@ -32,6 +32,7 @@ import com.example.bookingregister.finance.dev.FinanceDemoAccountingRuleProposal
 import com.example.bookingregister.finance.dev.FinanceActivityPolicy
 import com.example.bookingregister.finance.dev.FinanceGlobalCatalogDefaults
 import com.example.bookingregister.finance.dev.FinanceOrderItemSearch
+import com.example.bookingregister.finance.dev.HotelPurchaseCategory
 import com.example.bookingregister.finance.dev.HotelPurchaseCatalog
 import com.example.bookingregister.finance.dev.HotelPurchaseItem
 import com.example.bookingregister.finance.dev.FinancePurchaseUnitPolicy
@@ -1506,7 +1507,7 @@ internal class PmsFinanceWorkspace(
     private fun manualCorrection(bill:PmsBill){
         val current=snapshot ?: return
         if(bill.paid>0L || current.payments.any{it.billId==bill.id&&it.reversedOn==null} ||
-            catalog.config(bill.typeCode).stockable&&!bill.stockPending || bill.vendorId==RANDOM_PURCHASE){
+            bill.stockTracked&&!bill.stockPending || bill.vendorId==RANDOM_PURCHASE){
             AlertDialog.Builder(host).setTitle("Expense correction protected")
                 .setMessage("Correct recorded payments or confirmed stock through the ledger first. Random purchases are immediately paid.")
                 .setPositiveButton("Close",null).show()
@@ -1673,7 +1674,8 @@ internal class PmsFinanceWorkspace(
     private data class RowFields(val item:HotelPurchaseItem,val unit:Spinner,val dept:Spinner,val qty:EditText,val view:LinearLayout)
     private inner class ItemPicker(private val initialOpening:Boolean=false) {
         val root=col()
-        private val group=spinner(listOf("All groups")+HotelPurchaseCatalog.categories.map{it.name})
+        private val pickerGroups=catalog.allGroups.map{it.first}
+        private val group=spinner(listOf("All groups")+pickerGroups.map{it.name})
         private val query=edit("Search items · adrak, chinni, doodh","",80)
         private val results=col()
         private val chosen=col()
@@ -1691,14 +1693,14 @@ internal class PmsFinanceWorkspace(
             })
             if(initialOpening)setType(null,true)
         }
-        fun setType(value:String?,enabled:Boolean){
-            type=value;rows.clear();chosen.removeAllViews();items=if(enabled)catalog.physicalItems(value) else emptyList()
+        fun setType(value:String?,enabled:Boolean,snapshotGroups:Set<String>?=null){
+            type=value;rows.clear();chosen.removeAllViews();items=if(enabled)catalog.physicalItems(value,snapshotGroups).map{if(snapshotGroups!=null)it.copy(active=true) else it} else emptyList()
             showResults()
         }
         private fun showResults(){
             results.removeAllViews()
             val q=query.text.toString()
-            val groupId=HotelPurchaseCatalog.categories.getOrNull(group.selectedItemPosition-1)?.id
+            val groupId=pickerGroups.getOrNull(group.selectedItemPosition-1)?.id
             val matches=if(q.isBlank()) items.filter{groupId==null||it.categoryId==groupId}
                 else FinanceOrderItemSearch.displayedItems(items,groupId,q)
             val available=matches.filter{ item -> initialOpening||rows.none { it.item.id==item.id } }
@@ -1837,7 +1839,7 @@ internal class PmsFinanceWorkspace(
     }
     private fun directStockForm(bill:PmsBill){
         val form=col();val date=dateField(bill.date);val picker=ItemPicker()
-        picker.setType(bill.typeCode,true)
+        picker.setType(bill.typeCode,true,bill.stockGroups)
         form.addView(label("Received date",12f,color=muted));form.addView(date);form.addView(picker.root)
         val id=UUID.randomUUID().toString()
         saveDialog("Stock receipt · ${bill.vendorName}",form){
@@ -2174,11 +2176,60 @@ internal class PmsFinanceWorkspace(
         }
     }
 
+    private fun saveCatalogRecord(title:String,kind:String,key:String,f:LinearLayout,reason:EditText,value:()->Any){
+        val revision=catalog.preferenceRevision(kind,key)
+        val id=UUID.randomUUID().toString()
+        f.addView(reason)
+        saveDialog(title,f){
+            val why=reason.text.toString().trim();require(why.length>=3){"Enter a reason for change"}
+            val fields=mapOf("kind" to kind,"key" to key,"value" to value(),"revision" to revision,"reason" to why)
+            val task:suspend ()->Unit={store.purchase("CATALOG_DEFAULT_SAVE",id,fields);loadCatalogDefaults()}
+            task
+        }
+    }
+    private fun editCatalogType(code:String){
+        val c=catalog.config(code);val f=col()
+        val tracked=CheckBox(host).apply{text="Track physical stock";isChecked=c.stockable}
+        f.addView(tracked);f.addView(label("Linked item groups",14f,true))
+        val checks=catalog.groups.map{g->g.id to CheckBox(host).apply{text=g.name;isChecked=g.id in c.groupIds;f.addView(this)}}
+        saveCatalogRecord("Expense type settings","TYPE",code,f,edit("Reason","",240)){
+            val selected=checks.filter{it.second.isChecked}.map{it.first}
+            require(!tracked.isChecked||selected.isNotEmpty()){"Select at least one group"}
+            mapOf("stockable" to tracked.isChecked,"groups" to selected)
+        }
+    }
+    private fun editCatalogGroup(existing:HotelPurchaseCategory?,active:Boolean=true){
+        val f=col();val name=edit("Group name",existing?.name.orEmpty(),120)
+        val enabled=CheckBox(host).apply{text="Active (uncheck to archive)";isChecked=active}
+        f.addView(name);f.addView(enabled)
+        saveCatalogRecord("Item group","GROUP",existing?.id?:"custom_"+UUID.randomUUID(),f,edit("Reason","",240)){
+            mapOf("name" to name.text.toString().trim(),"active" to enabled.isChecked)
+        }
+    }
+    private fun editCatalogItem(existing:HotelPurchaseItem?,initialGroup:String?){
+        val f=col();val groups=catalog.allGroups.filter{it.second||it.first.id==existing?.categoryId}.map{it.first}
+        if(groups.isEmpty())return
+        val name=edit("Item name",existing?.name.orEmpty(),120)
+        val group=spinner(groups.map{it.name});group.setSelection(groups.indexOfFirst{it.id==(existing?.categoryId?:initialGroup)}.coerceAtLeast(0))
+        val units=FinancePurchaseUnitPolicy.units
+        val unit=spinner(units);unit.setSelection(units.indexOf(existing?.let(catalog::unit)?:"piece").coerceAtLeast(0))
+        val locked=existing?.let(catalog::itemLocked)==true
+        name.isEnabled=!locked;unit.isEnabled=!locked;group.isEnabled=!locked
+        if(locked)f.addView(label("Seeded or previously used item: name, group and stock unit protected.",12f,color=muted))
+        val aliases=edit("Alternative names (comma separated)",existing?.synonyms?.joinToString(", ").orEmpty(),500)
+        val enabled=CheckBox(host).apply{text="Active (uncheck to archive)";isChecked=existing?.active?:true}
+        listOf<View>(name,group,unit,aliases,enabled).forEach{f.addView(it)}
+        saveCatalogRecord("Catalogue item","ITEM",existing?.id?:"custom_"+UUID.randomUUID(),f,edit("Reason","",240)){
+            mapOf("name" to name.text.toString().trim(),"group" to groups[group.selectedItemPosition].id,"stockUnit" to units[unit.selectedItemPosition],"aliases" to aliases.text.toString().split(",").map{it.trim()}.filter{it.isNotEmpty()}.distinct(),"active" to enabled.isChecked)
+        }
+    }
+
     private fun renderCatalog() {
         val card=card()
-        val mode=spinner(listOf("Expense categories & types","Purchase items"))
+        val mode=spinner(listOf("Expense categories & types","Purchase items","Item groups"))
         val query=edit("Search catalog", "",80)
-        val groups=spinner(HotelPurchaseCatalog.categories.map { it.name })
+        val catalogGroups=catalog.allGroups
+        val groups=spinner(catalogGroups.map{it.first.name+(if(it.second)"" else " · Archived")})
         val results=col()
         card.addView(label("Global catalog",19f,true))
         card.addView(label("Shared expense and item master for all properties.",13f,color=muted))
@@ -2191,12 +2242,22 @@ internal class PmsFinanceWorkspace(
             results.removeAllViews()
             val text=query.text.toString()
             groups.visibility=if(mode.selectedItemPosition==1) View.VISIBLE else View.GONE
-            if(mode.selectedItemPosition==1) {
-                val group=HotelPurchaseCatalog.categories[groups.selectedItemPosition].id
-                catalog.itemSearch(text,group).forEach { item ->
-                    val summary="${FinanceOrderItemSearch.displayName(item)} · Stock ${catalog.unit(item)} · Purchase ${catalog.purchaseUnit(item)}"
+            if(mode.selectedItemPosition==2){
+                if(writable&&catalogDefaultsReady)results.addView(button("+ Add item group"){editCatalogGroup(null)})
+                catalogGroups.filter{it.first.name.contains(text,true)}.forEach{(g,active)->
+                    val title=g.name+(if(active)"" else " · Archived")
+                    if(writable&&catalogDefaultsReady)results.addView(button(title,false){editCatalogGroup(g,active)})else results.addView(label(title,14f))
+                }
+            }else if(mode.selectedItemPosition==1) {
+                val group=catalogGroups.getOrNull(groups.selectedItemPosition)?.first?.id ?: return
+                if(writable&&catalogDefaultsReady)results.addView(button("+ Add item"){editCatalogItem(null,group)})
+                catalog.items.filter{it.categoryId==group&&(text.isBlank()||it.name.contains(text,true)||it.synonyms.any{a->a.contains(text,true)})}.forEach { item ->
+                    val summary="${FinanceOrderItemSearch.displayName(item)} · Stock ${catalog.unit(item)} · Purchase ${catalog.purchaseUnit(item)}"+(if(item.active)"" else " · Archived")
                     if(writable&&catalogDefaultsReady)results.addView(button(summary,false){
-                        catalogPreference("PURCHASE_UNIT",item.id,item.name,FinancePurchaseUnitPolicy.options(catalog.unit(item),catalog.purchaseUnit(item)),catalog.purchaseUnit(item))
+                        val f=col()
+                        f.addView(button("Edit / archive / restore item",false){dialog?.dismiss();editCatalogItem(item,group)})
+                        f.addView(button("Edit purchase unit",false){dialog?.dismiss();catalogPreference("PURCHASE_UNIT",item.id,item.name,FinancePurchaseUnitPolicy.options(catalog.unit(item),catalog.purchaseUnit(item)),catalog.purchaseUnit(item))})
+                        dialog=AlertDialog.Builder(host).setTitle(item.name).setView(f).setPositiveButton("Close",null).create().also{it.show()}
                     })else results.addView(label(summary,14f))
                 }
             } else {
@@ -2214,7 +2275,8 @@ internal class PmsFinanceWorkspace(
                             f.addView(label("Default department: ${config.department}",14f))
                             f.addView(label(if(config.stockable)"Stock quantity required" else "Stock quantity not required",13f))
                             f.addView(label("Linked physical item groups",14f,true))
-                            HotelPurchaseCatalog.categories.filter{it.id in config.groupIds}.forEach{group->f.addView(label(group.name,13f))}
+                            catalog.allGroups.map{it.first}.filter{it.id in config.groupIds}.forEach{group->f.addView(label(group.name,13f))}
+                            if(writable&&catalogDefaultsReady&&category.code!="HC01")f.addView(button("Edit stock tracking / linked groups",false){dialog?.dismiss();editCatalogType(type.code)})
                             if(writable&&catalogDefaultsReady&&category.code!="HC01")f.addView(button("Edit default department",false){
                                 dialog?.dismiss();catalogPreference("DEPARTMENT",type.code,type.name,FinanceGlobalCatalogDefaults.departments,config.department)
                             })
