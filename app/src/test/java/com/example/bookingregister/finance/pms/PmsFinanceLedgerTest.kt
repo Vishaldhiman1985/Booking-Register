@@ -45,4 +45,18 @@ class PmsFinanceLedgerTest {
         assertFalse(paid.copy(payments=paid.payments.dropLast(1)).reconciles())
     }
 
+    @Test fun advanceIsOneCashEventAndHistoricalAvailabilityUsesAllocationDate() {
+        val a=PmsVendorAdvance("advance","v",50000,30000,date.minusDays(1),"Cash","")
+        val p=pay("allocation","bill",30000).copy(advanceId=a.id)
+        val data=PmsLedgerSnapshot(emptyList(),listOf(bill("bill",30000)),listOf(p),listOf(a))
+        assertTrue(data.reconciles())
+        assertEquals(50000L,PmsFinanceLedger.availableVendorAdvances(data,date.minusDays(1)).single().available)
+        assertEquals(20000L,PmsFinanceLedger.availableVendorAdvances(data,date).single().available)
+        val events=PmsFinanceLedger.statement(data,"v")
+        assertEquals(listOf(-50000L,100000L,0L),events.map{it.amount})
+        assertEquals(50000L,events.last().balance)
+        assertEquals(70000L,data.bills.single().due)
+        assertFalse(data.copy(advances=listOf(a.copy(allocated=0))).reconciles())
+    }
+
 }

@@ -130,6 +130,19 @@ describe("native property purchasing and stock",()=>{
         expect((await r.collection("bills").doc(first).get()).get("paidPaise")).toBe(10000);
         expect((await r.collection("bills").doc(second).get()).get("paidPaise")).toBe(5000);
         expect((await root.collection("payments").where("groupId","==",op).get()).size).toBe(0);
+        const advance=randomUUID(),adv={vendorId,date,amount:9000,method:"Cash",reference:"ADV-1"};
+        await invoke("VENDOR_ADVANCE",adv,advance,"owner",target);
+        await invoke("VENDOR_ADVANCE",adv,advance,"owner",target);
+        await expect(invoke("VENDOR_ADVANCE",adv,randomUUID(),"owner",target)).rejects.toThrow();
+        const allocation=randomUUID(),alloc={advanceId:advance,billId:second,amount:5000};
+        await expect(invoke("ALLOCATE_VENDOR_ADVANCE",alloc,randomUUID(),"owner",scope)).rejects.toThrow();
+        await invoke("ALLOCATE_VENDOR_ADVANCE",alloc,allocation,"owner",target);
+        await invoke("ALLOCATE_VENDOR_ADVANCE",alloc,allocation,"owner",target);
+        await expect(invoke("ALLOCATE_VENDOR_ADVANCE",alloc,randomUUID(),"owner",target)).rejects.toThrow();
+        expect((await r.collection("vendorAdvances").doc(advance).get()).get("allocatedPaise")).toBe(5000);
+        expect((await r.collection("bills").doc(second).get()).get("paidPaise")).toBe(10000);
+        expect((await r.collection("payments").doc(allocation).get()).get("advanceId")).toBe(advance);
+
     },30000);
 
 });

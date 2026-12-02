@@ -335,6 +335,11 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      match /financeProperties/{propertyKey}/vendorAdvances/{advanceId} {
+        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow write: if false;
+      }
+
       // Physical quantities, order progress, stock approvals and PO-linked bills
       // use the authenticated staging callable transaction. No client mutation path.
       match /financeProperties/{propertyKey}/orders/{orderId} {

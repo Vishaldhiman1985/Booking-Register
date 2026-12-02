@@ -474,7 +474,19 @@ internal class PmsFinanceWorkspace(
             duesOnly=true
             loadPeople()
         })
-        controls.addView(label("Supplier bills only. Payroll and fixed liabilities are included in Business health.",12f,color=muted))
+        controls.addView(label("Supplier bills only. Payroll and fixed liabilities are included in Reports.",12f,color=muted))
+        val advanceDate=minOf(to,LocalDate.now())
+        val available=PmsFinanceLedger.availableVendorAdvances(data,advanceDate)
+        controls.addView(button("Vendor advances · ${money(available.fold(0L){a,v->Math.addExact(a,v.available)})}",false) {
+            val detail=col()
+            detail.addView(label("Available on ${advanceDate.format(format)}",16f,true))
+            for((id,rows) in available.groupBy{it.vendorId})detail.addView(label(
+                (data.vendors.firstOrNull{it.id==id}?.name ?: "Vendor")+
+                " · "+money(rows.fold(0L){a,v->Math.addExact(a,v.available)}),14f))
+            if(available.isEmpty())detail.addView(label("No unallocated vendor advances",14f))
+            AlertDialog.Builder(host).setTitle("Advance paid").setView(ScrollView(host).apply{addView(detail)})
+                .setPositiveButton("Close",null).show()
+        })
         val pending = data.bills.count { it.stockPending }
         if (pending > 0) controls.addView(button(if(pendingOnly)"‹ All expenses" else "Stock pending · $pending",false) {
             pendingOnly=!pendingOnly;render()
@@ -626,6 +638,7 @@ internal class PmsFinanceWorkspace(
                 if (vendor.phone.isNotBlank()) addView(label(vendor.phone,13f,color=muted))
                 addView(label(if(vendor.archived) "Archived" else if(vendor.typeCodes.isEmpty()) "Assign expense types" else "${vendor.typeCodes.size} expense types",13f,color=muted))
                 addView(label("Due ${money(due)}",16f,true,if(due>0L) red else teal))
+                addView(label("Advance available ${money(data.advances.filter{it.vendorId==vendor.id}.fold(0L){a,v->Math.addExact(a,v.available)})}",13f,color=teal))
                 val actions = row()
                 actions.addView(button("Statement",false) {
                     statementVendor=vendor.id; statementFrom=null; statementTo=null; render()
@@ -639,6 +652,8 @@ internal class PmsFinanceWorkspace(
 
     private fun renderStatement(data: PmsLedgerSnapshot,vendor:PmsVendor) {
         val entries = PmsFinanceLedger.statement(data,vendor.id)
+        val due=data.bills.filter{it.vendorId==vendor.id&&!it.date.isAfter(LocalDate.now())}.fold(0L){a,b->Math.addExact(a,b.due)}
+        val advances=PmsFinanceLedger.availableVendorAdvances(data,LocalDate.now()).filter{it.vendorId==vendor.id}
         val from = statementFrom
         val to = statementTo
         val selected = entries.filter { (from == null || it.date >= from) &&
@@ -646,9 +661,11 @@ internal class PmsFinanceWorkspace(
         views.addView(card().apply {
             addView(button("‹ Vendors",false) { statementVendor=null; render() })
             addView(label(vendor.name,21f,true))
-            addView(label("Outstanding ${money(entries.lastOrNull()?.balance ?: 0L)}",20f,true,red))
-            if(writable && (entries.lastOrNull()?.balance ?: 0L)>0L)
+            addView(label("Outstanding ${money(due)}",20f,true,red))
+            addView(label("Advance available ${money(advances.fold(0L){a,v->Math.addExact(a,v.available)})}",15f,true,teal))
+            if(writable && due>0L)
                 addView(button("Record payment") { vendorPaymentForm(vendor.id,vendor.name) })
+            if(writable&&!vendor.archived)addView(button("+ Record vendor advance",false){vendorAdvanceForm(vendor)})
             val filters=row()
             filters.addView(button("All dates",false) { statementFrom=null; statementTo=null; render() },LinearLayout.LayoutParams(0,-2,1f))
             filters.addView(button("Custom",false) {
@@ -658,6 +675,13 @@ internal class PmsFinanceWorkspace(
             },LinearLayout.LayoutParams(0,-2,1f))
             addView(filters)
             if(statementFrom!=null) addView(label("${statementFrom!!.format(format)} – ${statementTo!!.format(format)}",13f,color=muted))
+        })
+        if(advances.isNotEmpty())views.addView(card().apply{
+            addView(label("Available vendor advances",17f,true))
+            for(a in advances.sortedByDescending{it.date}){
+                addView(label("${a.date.format(format)} · ${a.method} · ${money(a.available)}",14f))
+                if(writable)addView(button("Allocate to bill",false){allocateVendorAdvanceForm(a)})
+            }
         })
         val opening=statementFrom?.let { start -> entries.lastOrNull { it.date < start }?.balance } ?: 0L
         if (statementFrom!=null) views.addView(card().apply { addView(label("Opening balance · ${money(opening)}",14f,true)) })
@@ -686,6 +710,38 @@ internal class PmsFinanceWorkspace(
             })
         }
         if(selected.isEmpty()) views.addView(card().apply { addView(label("No activity",14f,color=muted)) })
+    }
+
+    private fun vendorAdvanceForm(vendor:PmsVendor) {
+        val f=col();val amount=edit("Advance amount (₹)","",18,true);val date=dateField(LocalDate.now())
+        val methods=listOf("Bank","UPI","Cash","Other");val method=spinner(methods);val ref=edit("Transaction reference","",240)
+        f.addView(label(vendor.name,16f,true))
+        listOf(amount,date,method,ref).forEach{f.addView(it)}
+        val op=UUID.randomUUID().toString()
+        saveDialog("Vendor advance",f){
+            val a=PmsFinanceLedger.parseMoney(amount.text.toString());val day=LocalDate.parse(date.text.toString())
+            require(!day.isAfter(LocalDate.now()))
+            val m=methods[method.selectedItemPosition].let{if(it=="Bank")"Bank transfer" else it};val reference=ref.text.toString().trim()
+            val task:suspend ()->Unit={store.purchase("VENDOR_ADVANCE",op,mapOf("vendorId" to vendor.id,"amount" to a,"date" to day.toString(),"method" to m,"reference" to reference))}
+            task
+        }
+    }
+
+    private fun allocateVendorAdvanceForm(advance:PmsVendorAdvance) {
+        val bills=snapshot?.bills.orEmpty().filter{it.vendorId==advance.vendorId&&it.due>0L&&!it.date.isAfter(LocalDate.now())}.sortedWith(compareBy<PmsBill>{it.date}.thenBy{it.id})
+        if(bills.isEmpty()){Toast.makeText(host,"This vendor has no unpaid bill",Toast.LENGTH_SHORT).show();return}
+        AlertDialog.Builder(host).setTitle("Apply ${money(advance.available)} advance")
+            .setItems(bills.map{"${catalog.expense.findType(it.typeCode)?.second?.name ?: it.typeCode} · ${it.date} · Due ${money(it.due)}"}.toTypedArray()){_,index->
+                val bill=bills[index];val limit=minOf(advance.available,bill.due);val f=col()
+                val amount=edit("Amount to adjust (₹)",java.math.BigDecimal.valueOf(limit,2).stripTrailingZeros().toPlainString(),18,true)
+                f.addView(amount);f.addView(label("Uses an existing advance; no new cash payment will be recorded.",13f,color=muted))
+                val op=UUID.randomUUID().toString()
+                saveDialog("Allocate to bill",f){
+                    val a=PmsFinanceLedger.parseMoney(amount.text.toString());FinanceActivityPolicy.validateSettlement(a,limit)
+                    val task:suspend ()->Unit={store.purchase("ALLOCATE_VENDOR_ADVANCE",op,mapOf("advanceId" to advance.id,"billId" to bill.id,"amount" to a))}
+                    task
+                }
+            }.setNegativeButton("Cancel",null).show()
     }
 
     private fun vendorForm(existing:PmsVendor?) {

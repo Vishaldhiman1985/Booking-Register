@@ -31,6 +31,7 @@ internal class PmsFinanceStore(
     private val vendors = property.collection("vendors")
     private val bills = property.collection("bills")
     private val payments = property.collection("payments")
+    private val advances=property.collection("vendorAdvances")
     private fun checkSession() = check(auth.currentUser?.uid == uid) { "Sign in again" }
     private fun base() = mapOf("hotelRemoteId" to hotelId, "propertyKey" to propertyKey)
     private fun timestamp(date: LocalDate) = Timestamp(Date.from(date.atStartOfDay().toInstant(ZoneOffset.UTC)))
@@ -57,7 +58,13 @@ internal class PmsFinanceStore(
         scope(doc)
         return PmsPayment(doc.id, requireNotNull(doc.getString("billId")), requireNotNull(doc.getString("vendorId")),
             requireNotNull(doc.getLong("amountPaise")), date(doc), requireNotNull(doc.getString("method")),
-            doc.getString("reference").orEmpty(),doc.getString("groupId"),doc.getLong("groupAmount"))
+            doc.getString("reference").orEmpty(),doc.getString("groupId"),doc.getLong("groupAmount"),doc.getString("advanceId"))
+    }
+
+    private fun advance(doc:DocumentSnapshot):PmsVendorAdvance {
+        scope(doc)
+        return PmsVendorAdvance(doc.id,requireNotNull(doc.getString("vendorId")),requireNotNull(doc.getLong("amountPaise")),
+            requireNotNull(doc.getLong("allocatedPaise")),date(doc),requireNotNull(doc.getString("method")),doc.getString("reference").orEmpty())
     }
 
     fun observe(onChange: (PmsLedgerSnapshot?, Boolean) -> Unit): List<ListenerRegistration> {
@@ -65,11 +72,12 @@ internal class PmsFinanceStore(
         var a: List<PmsVendor>? = null
         var b: List<PmsBill>? = null
         var c: List<PmsPayment>? = null
+        var d: List<PmsVendorAdvance>? = null
         var failed = false
         fun publish() {
             if (auth.currentUser?.uid != uid || failed) { onChange(null, true); return }
             val snapshot = PmsLedgerSnapshot(a ?: return onChange(null, false),
-                b ?: return onChange(null, false), c ?: return onChange(null, false))
+                b ?: return onChange(null, false), c ?: return onChange(null, false), d ?: return onChange(null,false))
             onChange(snapshot.takeIf { runCatching { it.reconciles() }.getOrDefault(false) }, false)
         }
         return listOf(
@@ -95,6 +103,13 @@ internal class PmsFinanceStore(
                     if (s == null || s.metadata.isFromCache || s.metadata.hasPendingWrites()) null
                     else s.documents.map(::payment)
                 } catch (_: Exception) { failed = true; null }
+                publish()
+            },
+            advances.addSnapshotListener(MetadataChanges.INCLUDE) { s,e ->
+                if(e!=null)failed=true
+                d=try {
+                    if(s==null||s.metadata.isFromCache||s.metadata.hasPendingWrites())null else s.documents.map(::advance)
+                }catch(_:Exception){failed=true;null}
                 publish()
             }
         )

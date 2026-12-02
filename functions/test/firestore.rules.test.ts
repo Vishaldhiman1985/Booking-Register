@@ -220,11 +220,11 @@ describe("firestore.rules", () => {
     await env.withSecurityRulesDisabled(async ctx=>{
       const db=ctx.firestore();
       await setDoc(doc(db,"hotels","hotel-a","managedProperties","property-a"),{hotelRemoteId:"hotel-a",isDeleted:false});
-      for(const name of ["orders","stockReceipts","stockControl","stockMonths","stockDrafts","purchaseOperations"])
+      for(const name of ["orders","stockReceipts","stockControl","stockMonths","stockDrafts","vendorAdvances","purchaseOperations"])
         await setDoc(doc(db,...path,name,"record"),{hotelRemoteId:"hotel-a",propertyKey:"property-a",revision:1});
     });
     const owner=env.authenticatedContext("owner-a").firestore();
-    for(const name of ["orders","stockReceipts","stockControl","stockMonths","stockDrafts","purchaseOperations"]){
+    for(const name of ["orders","stockReceipts","stockControl","stockMonths","stockDrafts","vendorAdvances","purchaseOperations"]){
       const docRef=doc(owner,...path,name,"record");
       if(name==="purchaseOperations")await assertFails(getDoc(docRef));else await assertSucceeds(getDoc(docRef));
       await assertFails(setDoc(doc(owner,...path,name,"new"),{revision:1}));

@@ -178,12 +178,47 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 notes:"Purchase Order · PO-"+String(order.serial).padStart(4,"0")+(inv.note?" · "+inv.note:""),
                 stockPending:false,lastPaymentId:"",revision:1,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
         };
+        if(action==="VENDOR_ADVANCE"){
+            const vendorId=operationId(input.vendorId),date=businessDate(input.date),amount=int(input.amount,1,100_000_000_000);
+            const method=str(input.method,30),reference=str(input.reference,240,0);
+            if(!["Bank transfer","UPI","Cash","Other"].includes(method))return invalid("Invalid payment method");
+            const vendor=await tx.get(root.collection("vendors").doc(vendorId));
+            if(!vendor.exists||vendor.get("archived")===true||vendor.get("hotelRemoteId")!==hotel||vendor.get("propertyKey")!==property)return precondition("Vendor unavailable");
+            const advances=root.collection("vendorAdvances");
+            if(reference){
+                const [priorAdvances,priorPayments]=await Promise.all([tx.get(advances.where("vendorId","==",vendorId)),tx.get(root.collection("payments").where("vendorId","==",vendorId))]);
+                if([...priorAdvances.docs,...priorPayments.docs].some(d=>d.get("method")===method&&d.get("reference")===reference))return precondition("Reference already recorded for this vendor and method");
+            }
+            tx.create(advances.doc(op),{...scope,vendorId,amountPaise:amount,allocatedPaise:0,date:timestamp(date),method,reference,createdAt:stamp,createdByUid:uid});
+            return finish({id:op});
+        }
+        if(action==="ALLOCATE_VENDOR_ADVANCE"){
+            const advanceId=operationId(input.advanceId),billId=id(input.billId),amount=int(input.amount,1,100_000_000_000);
+            const [advance,bill]=await Promise.all([tx.get(root.collection("vendorAdvances").doc(advanceId)),tx.get(bills.doc(billId))]);
+            if(!advance.exists||!bill.exists||advance.get("vendorId")!==bill.get("vendorId")||
+                advance.get("hotelRemoteId")!==hotel||advance.get("propertyKey")!==property||
+                bill.get("hotelRemoteId")!==hotel||bill.get("propertyKey")!==property)return precondition("Advance or bill unavailable");
+            const date=today(),total=int(advance.get("amountPaise"),1,100_000_000_000),used=int(advance.get("allocatedPaise"),0,total);
+            const billAmount=int(bill.get("amountPaise"),1,100_000_000_000),paid=int(bill.get("paidPaise"),0,billAmount);
+            if(amount>Math.min(total-used,billAmount-paid))return precondition("Amount exceeds advance or bill balance");
+            if(bill.get("date").toDate().toISOString().slice(0,10)>date||advance.get("date").toDate().toISOString().slice(0,10)>date)return precondition("Future bill or advance");
+            tx.update(advance.ref,{allocatedPaise:used+amount});
+            tx.update(bill.ref,{paidPaise:paid+amount,lastPaymentId:op,revision:int(bill.get("revision"),1,Number.MAX_SAFE_INTEGER-1)+1,updatedAt:stamp,updatedByUid:uid});
+            // Allocation is stored alongside bill settlements but is NOT a second cash payment.
+            tx.create(root.collection("payments").doc(op),{...scope,billId,vendorId:bill.get("vendorId"),amountPaise:amount,date:timestamp(date),
+                method:advance.get("method"),reference:"",advanceId,createdAt:stamp,createdByUid:uid});
+            return finish({id:op});
+        }
         if(action==="PAY_VENDOR"){
             const vendorId=operationId(input.vendorId), date=businessDate(input.date), amount=int(input.amount,1,100_000_000_000);
             const method=str(input.method,30), reference=str(input.reference,240,0);
             if(!["Bank transfer","UPI","Cash","Other"].includes(method))return invalid("Invalid payment method");
             const vendor=await tx.get(root.collection("vendors").doc(vendorId));
             if(!vendor.exists||vendor.get("hotelRemoteId")!==hotel||vendor.get("propertyKey")!==property)return precondition("Vendor unavailable");
+            if(reference){
+                const [priorAdvances,priorPayments]=await Promise.all([tx.get(root.collection("vendorAdvances").where("vendorId","==",vendorId)),tx.get(root.collection("payments").where("vendorId","==",vendorId))]);
+                if([...priorAdvances.docs,...priorPayments.docs].some(d=>d.get("method")===method&&d.get("reference")===reference))return precondition("Reference already recorded for this vendor and method");
+            }
             // Original FinancePayeeAllocationPolicy: oldest bill date, due date, then ID.
             // Supplier bills have the same bill date and due date in the original engine.
             const open=(await tx.get(bills.where("vendorId","==",vendorId))).docs
