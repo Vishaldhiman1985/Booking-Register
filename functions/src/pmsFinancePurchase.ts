@@ -138,6 +138,11 @@ export async function checkedScope(tx:Transaction,db:Firestore,uid:string,hotel:
     }
     return h.collection("financeProperties").doc(property);
 }
+export async function requireEntryOpen(tx:Transaction,root:FirebaseFirestore.DocumentReference,date:string){
+    const key=date.slice(0,4)+"_"+Number(date.slice(5,7));
+    const lock=await tx.get(root.collection("financeEntryLocks").doc(key));
+    if(lock.get("locked")===true)return precondition("Month provisionally locked for dated entries; reopen with a reason");
+}
 function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
     const data=obj(raw), date=businessDate(data.date), amount=int(data.amount,1,100_000_000_000), gst=bool(data.gst);
     if(date<order.date||date>dateLimit)return invalid("Invoice date must be on/after order date");
@@ -180,6 +185,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         };
         if(action==="VENDOR_ADVANCE"){
             const vendorId=operationId(input.vendorId),date=businessDate(input.date),amount=int(input.amount,1,100_000_000_000);
+            await requireEntryOpen(tx,root,date);
             const method=str(input.method,30),reference=str(input.reference,240,0);
             if(!["Bank transfer","UPI","Cash","Other"].includes(method))return invalid("Invalid payment method");
             const vendor=await tx.get(root.collection("vendors").doc(vendorId));
@@ -198,7 +204,8 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             if(!advance.exists||!bill.exists||advance.get("vendorId")!==bill.get("vendorId")||
                 advance.get("hotelRemoteId")!==hotel||advance.get("propertyKey")!==property||
                 bill.get("hotelRemoteId")!==hotel||bill.get("propertyKey")!==property)return precondition("Advance or bill unavailable");
-            const date=today(),total=int(advance.get("amountPaise"),1,100_000_000_000),used=int(advance.get("allocatedPaise"),0,total);
+            const date=today();await requireEntryOpen(tx,root,date);
+            const total=int(advance.get("amountPaise"),1,100_000_000_000),used=int(advance.get("allocatedPaise"),0,total);
             const billAmount=int(bill.get("amountPaise"),1,100_000_000_000),paid=int(bill.get("paidPaise"),0,billAmount);
             if(amount>Math.min(total-used,billAmount-paid))return precondition("Amount exceeds advance or bill balance");
             if(bill.get("date").toDate().toISOString().slice(0,10)>date||advance.get("date").toDate().toISOString().slice(0,10)>date)return precondition("Future bill or advance");
@@ -211,6 +218,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         }
         if(action==="PAY_VENDOR"){
             const vendorId=operationId(input.vendorId), date=businessDate(input.date), amount=int(input.amount,1,100_000_000_000);
+            await requireEntryOpen(tx,root,date);
             const method=str(input.method,30), reference=str(input.reference,240,0);
             if(!["Bank transfer","UPI","Cash","Other"].includes(method))return invalid("Invalid payment method");
             const vendor=await tx.get(root.collection("vendors").doc(vendorId));
@@ -253,7 +261,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         if(action==="CREATE_STOCK_BILL"){
             const a=obj(input.bill), type=str(a.typeCode,12),category=typeCategories[type],department=str(a.department,30);
             if(!mandatoryStock.has(type)||a.categoryCode!==category||!financialDepartments.includes(department))return invalid("Invalid stockable bill classification");
-            const date=businessDate(a.date);openMonth(c,date.slice(0,7));
+            const date=businessDate(a.date);openMonth(c,date.slice(0,7));await requireEntryOpen(tx,root,date);
             const amount=int(a.amount,1,100_000_000_000),paid=int(a.paid,0,amount),gst=bool(a.gst),notes=str(a.notes,500,0);
             const vendorId=a.vendorId==="no_payee"?"no_payee":operationId(a.vendorId);
             let vendorName="Random Purchase";

@@ -189,6 +189,18 @@ describe("firestore.rules", () => {
     mismatch.update(br,patch(100000,p2,3));
     mismatch.set(doc(db,...path,"payments",p2),pay(50000));
     await assertFails(mismatch.commit());
+    await env.withSecurityRulesDisabled(async context=>{
+      await setDoc(doc(context.firestore(),...path,"financeEntryLocks","2026_1"),{locked:true});
+    });
+    await assertFails(setDoc(doc(db,...path,"bills","51234567-89ab-4cde-8f01-23456789abcd"),bill));
+    const blocked=writeBatch(db);
+    blocked.update(br,patch(100000,p2,3));
+    blocked.set(doc(db,...path,"payments",p2),pay(60000));
+    await assertFails(blocked.commit());
+    await assertFails(updateDoc(doc(db,...path,"financeEntryLocks","2026_1"),{locked:false}));
+    await env.withSecurityRulesDisabled(async context=>{
+      await setDoc(doc(context.firestore(),...path,"financeEntryLocks","2026_1"),{locked:false});
+    });
     // A bill stays payable when vendor is archived; new bills are blocked.
     await assertSucceeds(updateDoc(vr,{archived:true,revision:3,updatedByUid:"owner-a",updatedAt:serverTimestamp(),changeReason:"Supplier closed"}));
     const second=writeBatch(db);

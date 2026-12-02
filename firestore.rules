@@ -220,6 +220,12 @@ service cloud.firestore {
           && value == timestamp.date(value.year(), value.month(), value.day());
       }
 
+      function financeEntryOpen(propertyKey, value) {
+        let key = string(value.year()) + '_' + string(value.month());
+        let path = /databases/$(database)/documents/hotels/$(hotelId)/financeProperties/$(propertyKey)/financeEntryLocks/$(key);
+        return !exists(path) || get(path).data.get('locked', false) == false;
+      }
+
       function validPaise(value) {
         return value is int && value > 0 && value <= 100000000000;
       }
@@ -307,6 +313,7 @@ service cloud.firestore {
         allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
         allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
           && validBill(request.resource.data, propertyKey, billId)
+          && financeEntryOpen(propertyKey, request.resource.data.date)
           && request.resource.data.stockPending == false
           && !mandatoryStockType(request.resource.data.typeCode)
           && billVendorAllowed(request.resource.data, propertyKey)
@@ -331,6 +338,7 @@ service cloud.firestore {
         allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
         allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
           && validPayment(request.resource.data, propertyKey, paymentId)
+          && financeEntryOpen(propertyKey, request.resource.data.date)
           && paymentMatchesBill(request.resource.data, propertyKey, paymentId);
         allow update, delete: if false;
       }

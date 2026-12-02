@@ -163,4 +163,20 @@ describe("native payroll and recurring costs",()=>{
         expect(list.charges.find((c:any)=>c.id===tax)).toMatchObject({kind:"LEASE_TAX",amount:1800000,paid:900000,government:0,rentChargeId:rent});
     },30000);
 
+    test("provisional lock is reviewed, enforced on dated transfers and reversible",async()=>{
+        const list=await invoke("LIST",{},randomUUID(),"owner","p3");
+        const charge=list.charges.find((c:any)=>c.kind==="LEASE_TAX"&&c.amount>c.paid);
+        const before=await invoke("PERIOD_REVIEW",{period:m},randomUUID(),"owner","p3");
+        const fields={period:m,locked:true,fingerprint:before.fingerprint,reason:"Reviewed recorded entries"};
+        await expect(invoke("SET_PERIOD_LOCK",{...fields,fingerprint:"0".repeat(64)},randomUUID(),"owner","p3")).rejects.toThrow();
+        await invoke("SET_PERIOD_LOCK",fields,randomUUID(),"owner","p3");
+        const pay={chargeId:charge.id,party:"PAYEE",amount:1,date,method:"Cash",reference:"Tax evidence"};
+        await expect(invoke("PAY",pay,randomUUID(),"owner","p3")).rejects.toThrow();
+        const after=await invoke("PERIOD_REVIEW",{period:m},randomUUID(),"owner","p3");
+        expect(after.locked).toBe(true);
+        expect((await invoke("PERIOD_REVIEW",{period:m})).locked).toBe(false);
+        await invoke("SET_PERIOD_LOCK",{...fields,locked:false,fingerprint:after.fingerprint},randomUUID(),"owner","p3");
+        await invoke("PAY",pay,randomUUID(),"owner","p3");
+    },30000);
+
 });

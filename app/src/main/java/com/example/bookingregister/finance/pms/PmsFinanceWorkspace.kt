@@ -628,6 +628,7 @@ internal class PmsFinanceWorkspace(
             }, LinearLayout.LayoutParams(0,-2,1f))
         }
         controls.addView(summary)
+        if(writable&&periodMode=="Month"&&month<YearMonth.now())controls.addView(button("Provisional period controls",false){periodReview(month)})
         controls.addView(button("Payments & Dues · Lifetime",false) {
             duesOnly=true
             loadPeople()
@@ -690,6 +691,27 @@ internal class PmsFinanceWorkspace(
                 if(writable&&c.isTax&&c.due>0)addView(button("Record landlord GST payment",false){peoplePayment(c,false)})
                 if(writable&&c.governmentDue>0)addView(button("Record RCM payment",false){peoplePayment(c,true)})
             })
+        }
+    }
+
+    private fun periodReview(period:YearMonth){
+        if(!sessionValid()||writeJob?.isActive==true)return
+        host.lifecycleScope.launch{
+            try{
+                val result=store.people("PERIOD_REVIEW",null,mapOf("period" to period.toString())) as? Map<*,*> ?: error("Review unavailable")
+                if(!isAttachedToWindow||!sessionValid())return@launch
+                val locked=result["locked"] as Boolean
+                val fingerprint=result["fingerprint"] as String
+                val f=col();val reason=edit("Reason (at least 8 characters)","",240)
+                f.addView(label("$period · "+if(locked)"Provisionally locked" else "Open",17f,true))
+                f.addView(label("${result["records"]} recorded financial entries · Review fingerprint ${fingerprint.take(12)}",13f))
+                f.addView(label("This protects manual expenses and dated payments only. It does not close booking revenue, purchase orders, stock, payroll or statutory books.",13f))
+                f.addView(reason)
+                saveDialog(if(locked)"Reopen month" else "Provisionally lock month",f){peopleAction("SET_PERIOD_LOCK",mapOf("period" to period.toString(),"locked" to !locked,"fingerprint" to fingerprint,"reason" to reason.text.toString()))}
+            }catch(ex:Exception){
+                if(ex is CancellationException)throw ex
+                Toast.makeText(host,ex.message?:"Review unavailable",Toast.LENGTH_LONG).show()
+            }
         }
     }
 

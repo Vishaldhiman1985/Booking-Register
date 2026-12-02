@@ -2,7 +2,7 @@ import {getApp} from "firebase-admin/app";
 import {FieldValue, Firestore, getFirestore} from "firebase-admin/firestore";
 import {HttpsError,onCall} from "firebase-functions/v2/https";
 import {createHash} from "node:crypto";
-import {checkedScope} from "./pmsFinancePurchase";
+import {checkedScope,requireEntryOpen} from "./pmsFinancePurchase";
 import {typeCategories} from "./pmsFinanceMaster";
 
 type Bag=Record<string,unknown>;
@@ -51,7 +51,7 @@ export function advancePlan(period:string,due:number,advances:{id:string;date:st
 /** Private server-owned paths. Existing client rules deliberately grant no access. */
 export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Promise<unknown>{
     const input=object(raw),hotel=id(input.hotelId),property=id(input.propertyKey),action=string(input.action,30);
-    const read=action==="LIST",op=read?"":uuid(input.operationId);
+    const read=action==="LIST"||action==="PERIOD_REVIEW",op=read?"":uuid(input.operationId);
     const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
     return db.runTransaction(async tx=>{
         const root=await checkedScope(tx,db,uid,hotel,property);
@@ -63,7 +63,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(docs.length>5000)return conflict("Too many records for this view; contact support");
             return docs.map(d=>({...d.data(),id:d.id}));
         };
-        if(read){
+        if(action==="LIST"){
             const [e,p,c,a,m,at,b]=await Promise.all([all(employees),all(plans),all(charges),all(advances),all(payments),all(attendance),all(bonuses)]);
             const clean=(rows:Record<string,unknown>[])=>rows.map(({createdAt,updatedAt,createdByUid,updatedByUid,...rest})=>rest);
             const food=(await tx.get(root.parent.parent!.collection("foodBills").where("propertyRemoteId","==",property==="__MAIN_PROPERTY__"?null:property).limit(10001))).docs;
@@ -77,6 +77,35 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 foodByDate[key]=(foodByDate[key]||0)+Math.round(taxable*100);
             }
             return {employees:clean(e),contracts:clean(p),charges:clean(c),advances:clean(a),payments:clean(m),attendance:clean(at),bonuses:clean(b),foodByDate};
+        }
+        if(action==="PERIOD_REVIEW"||action==="SET_PERIOD_LOCK"){
+            const period=month(input.period),key=period.slice(0,4)+"_"+Number(period.slice(5)),ref=root.collection("financeEntryLocks").doc(key);
+            const lock=await tx.get(ref);
+            const collections=["bills","payments","vendorAdvances","peopleCharges","peoplePayments","peopleAdvances"];
+            const rows:Bag[]=[];
+            for(const collection of collections){
+                const records=await all(root.collection(collection));
+                for(const r of records){
+                    const value=r.date as {toDate?:()=>Date}|string|undefined;
+                    const day=typeof value==="string"?value:value?.toDate?.().toISOString().slice(0,10);
+                    if(day?.slice(0,7)===period)rows.push({collection,id:r.id,amount:r.amount??r.amountPaise??0,paid:r.paid??r.paidPaise??0,government:r.government??0,taxPaid:r.governmentPaid??0,allocated:r.allocated??r.allocatedPaise??0,revision:r.revision??0,date:day});
+                }
+            }
+            rows.sort((a,b)=>String(a.collection).localeCompare(String(b.collection))||String(a.id).localeCompare(String(b.id)));
+            const locked=lock.get("locked")===true;
+            const fingerprint=createHash("sha256").update(JSON.stringify(canonical({period,locked,rows}))).digest("hex");
+            const review={period,locked,fingerprint,records:rows.length};
+            if(action==="PERIOD_REVIEW")return review;
+            const existing=await tx.get(opRef);
+            if(existing.exists){if(existing.get("hash")!==hash||existing.get("uid")!==uid)return conflict("Operation ID reused");return existing.get("result");}
+            if(typeof input.locked!=="boolean"||input.locked===locked||input.locked&&period>=today().slice(0,7))return conflict("Only completed past months can be provisionally locked");
+            if(input.fingerprint!==fingerprint)return conflict("Financial review changed; refresh and review");
+            const reason=string(input.reason,240,8);
+            const result={...review,locked:input.locked,reason};
+            const stamp=FieldValue.serverTimestamp();
+            tx.set(ref,{period,locked:input.locked,fingerprint,reason,updatedAt:stamp,updatedByUid:uid});
+            tx.create(opRef,{hash,uid,result,createdAt:stamp,createdByUid:uid});
+            return result;
         }
         const existing=await tx.get(opRef);
         if(existing.exists){if(existing.get("hash")!==hash||existing.get("uid")!==uid)return conflict("Operation ID reused");return existing.get("result");}
@@ -185,6 +214,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
         }
         if(action==="ADVANCE"){
             const e=await target(employees,input.employeeId),d=pastDate(input.date),amount=number(input.amount,1),method=string(input.method,30);
+            await requireEntryOpen(tx,root,d);
             if(!methods.includes(method)||d<e.data.joined||(e.data.exit&&d>e.data.exit))return fail("Invalid advance date or payment method");
             const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
             if(issued.size>1000||issued.docs.some(x=>String(x.get("period"))>=d.slice(0,7)))return conflict("Salary already issued for advance month or later");
@@ -332,6 +362,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             const chargeId=id(input.chargeId),ref=charges.doc(chargeId),snap=await tx.get(ref);
             if(!snap.exists)return conflict("Charge not found");
             const c=snap.data()!,amount=number(input.amount,1),d=pastDate(input.date),method=string(input.method,30),party=string(input.party,20);
+            await requireEntryOpen(tx,root,d);
             if(!methods.includes(method)||!["PAYEE","GOVERNMENT"].includes(party)||d<c.period+"-01")return fail("Invalid payment");
             const gov=party==="GOVERNMENT",total=gov?c.government:c.amount,paid=gov?c.governmentPaid:c.paid;
             if(c.kind==="LEASE_TAX")string(input.reference,120,3);
