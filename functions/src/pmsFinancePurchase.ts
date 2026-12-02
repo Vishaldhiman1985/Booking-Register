@@ -183,6 +183,35 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 notes:"Purchase Order · PO-"+String(order.serial).padStart(4,"0")+(inv.note?" · "+inv.note:""),
                 stockPending:false,lastPaymentId:"",revision:1,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
         };
+        if(action==="REVERSE_VENDOR_PAYMENT"){
+            const vendorId=operationId(input.vendorId),target=id(input.paymentId),reason=str(input.reason,240,8),date=today();
+            await requireEntryOpen(tx,root,date);
+            const payments=root.collection("payments"),all=(await tx.get(payments.where("vendorId","==",vendorId).limit(5001))).docs;
+            if(all.length>5000)return precondition("Too many payments");
+            const advance=input.isAdvance===true;
+            if(advance){
+                const ref=root.collection("vendorAdvances").doc(target),a=await tx.get(ref);
+                if(!a.exists||a.get("vendorId")!==vendorId||a.get("reversedOn")||a.get("allocatedPaise")!==0||all.some(p=>p.get("advanceId")===target))return precondition("Advance unavailable or already allocated");
+                tx.update(ref,{reversedOn:timestamp(date),reversalReason:reason,reversedByUid:uid});
+                return finish({id:target});
+            }
+            const group=all.filter(p=>p.get("groupId")===target||(p.id===target&&!p.get("groupId")));
+            if(!group.length||group.length>200||group.some(p=>p.get("advanceId")||p.get("reversedOn")))return precondition("Payment unavailable or already reversed");
+            const groupIds=new Set(group.map(p=>p.id));
+            const billIds=[...new Set(group.map(p=>String(p.get("billId"))))];
+            const current=await Promise.all(billIds.map(b=>tx.get(bills.doc(b))));
+            for(const b of current){
+                if(!b.exists||b.get("vendorId")!==vendorId)return precondition("Bill unavailable");
+                const amount=group.filter(p=>p.get("billId")===b.id).reduce((t,p)=>t+int(p.get("amountPaise"),1,100_000_000_000),0);
+                const paid=int(b.get("paidPaise"),0,100_000_000_000)-amount;
+                if(paid<0)return precondition("Bill balance does not reconcile");
+                const last=all.filter(p=>p.get("billId")===b.id&&!p.get("reversedOn")&&!groupIds.has(p.id)).sort((a,b)=>b.get("date").toMillis()-a.get("date").toMillis()||b.id.localeCompare(a.id))[0];
+                if((paid>0)!==Boolean(last))return precondition("Bill payment history does not reconcile");
+                tx.update(b.ref,{paidPaise:paid,lastPaymentId:last?.id||"",revision:int(b.get("revision"),1,Number.MAX_SAFE_INTEGER-1)+1,updatedAt:stamp,updatedByUid:uid});
+            }
+            for(const p of group)tx.update(p.ref,{reversedOn:timestamp(date),reversalReason:reason,reversedByUid:uid});
+            return finish({id:target,amount:group.reduce((t,p)=>t+p.get("amountPaise"),0)});
+        }
         if(action==="VENDOR_ADVANCE"){
             const vendorId=operationId(input.vendorId),date=businessDate(input.date),amount=int(input.amount,1,100_000_000_000);
             await requireEntryOpen(tx,root,date);
@@ -201,7 +230,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         if(action==="ALLOCATE_VENDOR_ADVANCE"){
             const advanceId=operationId(input.advanceId),billId=id(input.billId),amount=int(input.amount,1,100_000_000_000);
             const [advance,bill]=await Promise.all([tx.get(root.collection("vendorAdvances").doc(advanceId)),tx.get(bills.doc(billId))]);
-            if(!advance.exists||!bill.exists||advance.get("vendorId")!==bill.get("vendorId")||
+            if(!advance.exists||advance.get("reversedOn")||!bill.exists||advance.get("vendorId")!==bill.get("vendorId")||
                 advance.get("hotelRemoteId")!==hotel||advance.get("propertyKey")!==property||
                 bill.get("hotelRemoteId")!==hotel||bill.get("propertyKey")!==property)return precondition("Advance or bill unavailable");
             const date=today();await requireEntryOpen(tx,root,date);

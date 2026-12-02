@@ -23,10 +23,10 @@ internal data class PmsBill(
 internal data class PmsPayment(
     val id: String, val billId: String, val vendorId: String, val amount: Long,
     val date: LocalDate, val method: String, val reference: String,
-    val groupId: String? = null, val groupAmount: Long? = null, val advanceId: String? = null
+    val groupId: String? = null, val groupAmount: Long? = null, val advanceId: String? = null, val reversedOn:LocalDate?=null,val reversalReason:String=""
 )
-internal data class PmsVendorAdvance(val id:String,val vendorId:String,val amount:Long,val allocated:Long,val date:LocalDate,val method:String,val reference:String) {
-    val available get()=FinanceActivityPolicy.remainingAdvance(amount,allocated)
+internal data class PmsVendorAdvance(val id:String,val vendorId:String,val amount:Long,val allocated:Long,val date:LocalDate,val method:String,val reference:String,val reversedOn:LocalDate?=null,val reversalReason:String="") {
+    val available get()=if(reversedOn!=null)0L else FinanceActivityPolicy.remainingAdvance(amount,allocated)
 }
 internal data class PmsLedgerSnapshot(
     val vendors: List<PmsVendor>, val bills: List<PmsBill>, val payments: List<PmsPayment>,
@@ -43,7 +43,7 @@ internal data class PmsLedgerSnapshot(
         if (payments.filter { it.groupId != null }.groupBy { it.groupId }.values.any { group ->
                 val first = group.first()
                 group.any { it.vendorId != first.vendorId || it.date != first.date ||
-                    it.method != first.method || it.reference != first.reference || it.groupAmount != first.groupAmount } ||
+                    it.method != first.method || it.reference != first.reference || it.groupAmount != first.groupAmount || it.reversedOn!=first.reversedOn } ||
                     group.map { it.billId }.distinct().size != group.size ||
                     group.fold(0L) { total, p -> Math.addExact(total,p.amount) } != first.groupAmount
             }) return false
@@ -52,7 +52,7 @@ internal data class PmsLedgerSnapshot(
         val allocations=payments.filter{it.advanceId!=null}
         if(allocations.any{p-> val a=advancesById[p.advanceId];a==null||p.groupId!=null||a.vendorId!=p.vendorId||p.date<a.date})return false
         if(advances.any{a->allocations.filter{it.advanceId==a.id}.fold(0L){sum,p->Math.addExact(sum,p.amount)}!=a.allocated})return false
-        val totals = payments.groupBy { it.billId }.mapValues { (_, p) -> p.fold(0L) { total, payment -> Math.addExact(total, payment.amount) } }
+        val totals = payments.filter{it.reversedOn==null}.groupBy { it.billId }.mapValues { (_, p) -> p.fold(0L) { total, payment -> Math.addExact(total, payment.amount) } }
         return bills.all {
             it.amount in 1..MAX_BILL_PAISE && it.paid in 0..it.amount &&
                 (totals[it.id] ?: 0L) == it.paid &&
@@ -89,8 +89,8 @@ internal object PmsFinanceLedger {
             .map { FinancePayeeAllocationPolicy.OpenBill(it.id,it.date.toString(),it.date.toString(),it.due) },amount)
 
     fun availableVendorAdvances(snapshot:PmsLedgerSnapshot,asOf:LocalDate):List<PmsVendorAdvance> =
-        snapshot.advances.filter{!it.date.isAfter(asOf)}.map{a->
-            a.copy(allocated=snapshot.payments.filter{it.advanceId==a.id&&!it.date.isAfter(asOf)}.fold(0L){sum,p->Math.addExact(sum,p.amount)})
+        snapshot.advances.filter{!it.date.isAfter(asOf)&&(it.reversedOn==null||it.reversedOn>asOf)}.map{a->
+            a.copy(reversedOn=null,allocated=snapshot.payments.filter{it.advanceId==a.id&&!it.date.isAfter(asOf)}.fold(0L){sum,p->Math.addExact(sum,p.amount)})
         }.filter{it.available>0L}
 
     data class Entry(val id: String, val date: LocalDate, val title: String, val amount: Long, val balance: Long, val order:Int=if(amount<0)2 else 0)
@@ -108,13 +108,21 @@ internal object PmsFinanceLedger {
             }+snapshot.payments.filter{it.vendorId==vendorId&&it.advanceId!=null}.map{
                 Entry("allocation:${it.id}",it.date,"Advance applied · ${money(it.amount)} (no new payment)",0L,0L,3)
             }
+        val corrections=snapshot.payments.filter{it.vendorId==vendorId&&it.reversedOn!=null&&it.advanceId==null}
+            .groupBy{it.groupId?:it.id}.values.map{group->
+                val p=group.first()
+                Entry("reversal:"+(p.groupId?:p.id),p.reversedOn!!,"Payment reversal · ${p.reversalReason}",group.sumOf{it.amount},0L,4)
+            }+snapshot.advances.filter{it.vendorId==vendorId&&it.reversedOn!=null}.map{
+                Entry("reversal:advance:"+it.id,it.reversedOn!!,"Advance reversal · ${it.reversalReason}",it.amount,0L,4)
+            }
+        val allMovements=movements+corrections
         var balance = 0L
         // Use the original Finance chronology policy and one event per actual payment.
-        val order = FinanceActivityPolicy.chronological(movements.map {
+        val order = FinanceActivityPolicy.chronological(allMovements.map {
             FinanceActivityPolicy.Event(it.id, it.date.toString(), it.order)
         })
         // Do not assume bill IDs and payment IDs share a namespace.
-        val byIdentity = movements.associateBy { Triple(it.id, it.date.toString(), it.order) }
+        val byIdentity = allMovements.associateBy { Triple(it.id, it.date.toString(), it.order) }
         return order.map { event ->
             val entry = checkNotNull(byIdentity[Triple(event.id, event.date, event.sortOrder)])
             balance = Math.addExact(balance, entry.amount)

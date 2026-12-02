@@ -142,6 +142,20 @@ describe("native property purchasing and stock",()=>{
         expect((await r.collection("vendorAdvances").doc(advance).get()).get("allocatedPaise")).toBe(5000);
         expect((await r.collection("bills").doc(second).get()).get("paidPaise")).toBe(10000);
         expect((await r.collection("payments").doc(allocation).get()).get("advanceId")).toBe(advance);
+        const reverse={vendorId,paymentId:op,isAdvance:false,reason:"Duplicate cash entry"};
+        await expect(invoke("REVERSE_VENDOR_PAYMENT",reverse,randomUUID(),"owner",scope)).rejects.toThrow();
+        const reversal=randomUUID();
+        expect(await invoke("REVERSE_VENDOR_PAYMENT",reverse,reversal,"owner",target)).toMatchObject({amount:15000});
+        await invoke("REVERSE_VENDOR_PAYMENT",reverse,reversal,"owner",target);
+        await expect(invoke("REVERSE_VENDOR_PAYMENT",reverse,randomUUID(),"owner",target)).rejects.toThrow();
+        expect((await r.collection("bills").doc(first).get()).get("paidPaise")).toBe(0);
+        expect((await r.collection("bills").doc(second).get()).get("paidPaise")).toBe(5000);
+        await expect(invoke("REVERSE_VENDOR_PAYMENT",{...reverse,paymentId:advance,isAdvance:true},randomUUID(),"owner",target)).rejects.toThrow();
+        const unused=randomUUID();
+        await invoke("VENDOR_ADVANCE",{...adv,reference:"ADV-2"},unused,"owner",target);
+        await invoke("REVERSE_VENDOR_PAYMENT",{...reverse,paymentId:unused,isAdvance:true},randomUUID(),"owner",target);
+        await expect(invoke("ALLOCATE_VENDOR_ADVANCE",{...alloc,advanceId:unused},randomUUID(),"owner",target)).rejects.toThrow();
+
 
     },30000);
 

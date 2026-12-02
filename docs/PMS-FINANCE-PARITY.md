@@ -64,3 +64,6 @@ New recurring lease issuance writes the base rent separately from the landlord G
 
 ## Checkpoint 11 — provisional period entry controls
 Past months can be provisionally locked or reopened after a server-computed record fingerprint and reason. Manual direct bills and dated payment creation are guarded by Firestore rules; authorized server manual stock bills, vendor payments/advances, staff advances and fixed/tax payments check the same property lock transactionally. The operation record retains the review evidence. This intentionally is not a final close of booking revenue, stock, purchase orders, payroll issuance or statutory books. Correction/reversal workflow and detailed original controls reporting remain separate.
+
+## Checkpoint 12 — supplier cash reversals
+Original reasoned correction semantics for supplier payments and unallocated advances are restored. A grouped payment is reversed atomically across all invoices; original records and reasoned dated reversal remain visible, while current balances exclude reversed settlements. An allocated advance cannot be reversed. Historical advance availability remains as-of the selected date. No bank transfer or refund is initiated. Existing random cash purchases, people/tax payment corrections and bill edits require distinct original-source treatment.

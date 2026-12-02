@@ -59,4 +59,15 @@ class PmsFinanceLedgerTest {
         assertFalse(data.copy(advances=listOf(a.copy(allocated=0))).reconciles())
     }
 
+    @Test fun reversalKeepsCashHistoryAndRestoresDues(){
+        val reversed=pay("p","a",40000).copy(reversedOn=date.plusDays(1),reversalReason="Duplicate payment")
+        val a=PmsVendorAdvance("a1","v",10000,0,date,"Cash","",date.plusDays(1),"Duplicate advance")
+        val data=PmsLedgerSnapshot(emptyList(),listOf(bill("a",0)),listOf(reversed),listOf(a))
+        assertTrue(data.reconciles())
+        assertEquals(10000L,PmsFinanceLedger.availableVendorAdvances(data,date).single().available)
+        assertTrue(PmsFinanceLedger.availableVendorAdvances(data,date.plusDays(1)).isEmpty())
+        assertEquals(100000L,PmsFinanceLedger.statement(data,"v").last().balance)
+        assertEquals(2,PmsFinanceLedger.statement(data,"v").count{it.title.contains("reversal")})
+    }
+
 }

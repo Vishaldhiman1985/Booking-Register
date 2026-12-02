@@ -58,13 +58,13 @@ internal class PmsFinanceStore(
         scope(doc)
         return PmsPayment(doc.id, requireNotNull(doc.getString("billId")), requireNotNull(doc.getString("vendorId")),
             requireNotNull(doc.getLong("amountPaise")), date(doc), requireNotNull(doc.getString("method")),
-            doc.getString("reference").orEmpty(),doc.getString("groupId"),doc.getLong("groupAmount"),doc.getString("advanceId"))
+            doc.getString("reference").orEmpty(),doc.getString("groupId"),doc.getLong("groupAmount"),doc.getString("advanceId"),doc.getTimestamp("reversedOn")?.toDate()?.toInstant()?.atZone(java.time.ZoneOffset.UTC)?.toLocalDate(),doc.getString("reversalReason").orEmpty())
     }
 
     private fun advance(doc:DocumentSnapshot):PmsVendorAdvance {
         scope(doc)
         return PmsVendorAdvance(doc.id,requireNotNull(doc.getString("vendorId")),requireNotNull(doc.getLong("amountPaise")),
-            requireNotNull(doc.getLong("allocatedPaise")),date(doc),requireNotNull(doc.getString("method")),doc.getString("reference").orEmpty())
+            requireNotNull(doc.getLong("allocatedPaise")),date(doc),requireNotNull(doc.getString("method")),doc.getString("reference").orEmpty(),doc.getTimestamp("reversedOn")?.toDate()?.toInstant()?.atZone(java.time.ZoneOffset.UTC)?.toLocalDate(),doc.getString("reversalReason").orEmpty())
     }
 
     fun observe(onChange: (PmsLedgerSnapshot?, Boolean) -> Unit): List<ListenerRegistration> {

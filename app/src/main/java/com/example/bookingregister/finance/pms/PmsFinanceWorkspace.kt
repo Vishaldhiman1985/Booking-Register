@@ -898,16 +898,32 @@ internal class PmsFinanceWorkspace(
             val desc = bill?.let { catalog.expense.findType(it.typeCode)?.second?.name } ?: entry.title
             views.addView(card().apply {
                 val r=row()
-                r.addView(label((if(entry.amount>0) "Bill · " else "") + desc,15f,true),LinearLayout.LayoutParams(0,-2,1f))
+                r.addView(label((if(bill!=null) "Bill · " else "") + desc,15f,true),LinearLayout.LayoutParams(0,-2,1f))
                 r.addView(label(money(entry.amount),16f,true,if(entry.amount<0) teal else ink))
                 addView(r)
                 addView(label("${entry.date.format(format)} · Balance ${money(entry.balance)}",13f,color=muted))
                 if (writable && bill!=null && bill.due>0) addView(button("Record payment",false) { paymentForm(bill) })
+                if(writable&&entry.amount<0){
+                    val payment=data.payments.firstOrNull{it.vendorId==vendor.id&&it.advanceId==null&&it.reversedOn==null&&(it.groupId?:it.id)==entry.id}
+                    val advance=data.advances.firstOrNull{it.vendorId==vendor.id&&it.reversedOn==null&&it.allocated==0L&&"advance:"+it.id==entry.id}
+                    if(payment!=null)addView(button("Reverse recorded payment",false){reverseVendorPayment(vendor,payment.groupId?:payment.id,false)})
+                    if(advance!=null)addView(button("Reverse unallocated advance",false){reverseVendorPayment(vendor,advance.id,true)})
+                }
             })
         }
         if(selected.isEmpty()) views.addView(card().apply { addView(label("No activity",14f,color=muted)) })
     }
 
+    private fun reverseVendorPayment(vendor:PmsVendor,id:String,isAdvance:Boolean){
+        val f=col();val reason=edit("Specific reversal reason (8+ characters)","",240)
+        f.addView(label("Correct an erroneous recorded entry. This does not transfer or refund money. The original entry and its reversal remain in the statement.",14f));f.addView(reason)
+        val op=UUID.randomUUID().toString()
+        saveDialog("Reverse recorded ${if(isAdvance)"advance" else "payment"}",f){
+            val fields=mapOf("vendorId" to vendor.id,"paymentId" to id,"isAdvance" to isAdvance,"reason" to reason.text.toString())
+            val task:suspend ()->Unit={store.purchase("REVERSE_VENDOR_PAYMENT",op,fields);Unit}
+            task
+        }
+    }
     private fun vendorAdvanceForm(vendor:PmsVendor) {
         val f=col();val amount=edit("Advance amount (₹)","",18,true);val date=dateField(LocalDate.now())
         val methods=listOf("Bank","UPI","Cash","Other");val method=spinner(methods);val ref=edit("Transaction reference","",240)
