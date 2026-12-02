@@ -72,6 +72,7 @@ internal class PmsFinanceWorkspace(
     private var people: PmsPeopleSnapshot? = null
     private var peopleLoading=false
     private var peopleError:String?=null
+    private var salaryReviewNeeded=false
     private var peopleJob:Job?=null
     private var peopleMonth=YearMonth.now().minusMonths(1)
     private var peopleMode="Employees"
@@ -123,7 +124,7 @@ internal class PmsFinanceWorkspace(
             if (syncError) dialog?.dismiss()
             if (section != "Catalog" && (syncError || !(section=="Purchase" && purchaseMode=="Stock" && stockPreview!=null))) render()
         }
-        if(section in listOf("Manpower","Fixed costs","Business health"))loadPeople()
+        if(section in listOf("Expenses","Manpower","Fixed costs","Business health"))loadPeople()
         listeners += store.observePurchasing({ orders,error ->
             if(!isAttachedToWindow)return@observePurchasing
             purchaseOrders=orders.takeIf { sessionValid() };purchaseError=error
@@ -160,7 +161,7 @@ internal class PmsFinanceWorkspace(
                 section=name;statementVendor=null;pendingOnly=false;duesOnly=false
                 if(name=="Purchase")purchaseMode="Orders"
                 onSection(name);renderNav()
-                if(name in listOf("Manpower","Fixed costs","Business health"))loadPeople() else render()
+                if(name in listOf("Expenses","Manpower","Fixed costs","Business health"))loadPeople() else render()
             }.apply { textSize=11f;setPadding(dp(3),paddingTop,dp(3),paddingBottom);minWidth=0 }, LinearLayout.LayoutParams(0,-2,1f))
             nav.addView(group)
         }
@@ -168,7 +169,7 @@ internal class PmsFinanceWorkspace(
 
     private fun loadPeople() {
         if(!isAttachedToWindow||!sessionValid()||peopleLoading)return
-        peopleLoading=true;people=null;peopleError=null;render()
+        peopleLoading=true;people=null;peopleError=null;salaryReviewNeeded=false;render()
         peopleJob=host.lifecycleScope.launch {
             try {
                 if(writable){
@@ -182,6 +183,15 @@ internal class PmsFinanceWorkspace(
                         batches++
                     }
                     check(!more){"Recurring expense issue incomplete; refresh accounts"}
+                    more=true;batches=0
+                    while(more&&batches<51&&isAttachedToWindow&&sessionValid()){
+                        val response=store.people("SYNC_SALARY",UUID.randomUUID().toString()) as? Map<*,*>
+                            ?: error("Salary issue response unavailable")
+                        if((response["review"] as? Number)?.toInt()?.let{it>0}==true)salaryReviewNeeded=true
+                        more=response["more"] as? Boolean ?: error("Salary issue response invalid")
+                        batches++
+                    }
+                    check(!more){"Salary issue incomplete; refresh accounts"}
                 }
                 val result=PmsPeopleSnapshot.decode(store.people("LIST",null))
                 if(isAttachedToWindow&&sessionValid())people=result
@@ -209,6 +219,7 @@ internal class PmsFinanceWorkspace(
             })
             return
         }
+        if(salaryReviewNeeded&&section in listOf("Expenses","Manpower","Business health"))views.addView(label("Some scheduled salaries need review before issue.",13f,true,amber))
         when(section){
             "Manpower","Fixed costs","Business health" -> {
                 val p=people

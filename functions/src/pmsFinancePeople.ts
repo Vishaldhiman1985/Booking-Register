@@ -210,6 +210,47 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             tx.create(plans.doc(op),{name:string(input.name),department:department(input.department),typeCode:type,lastMonth:"",terms:[term],revision:1,...audit});
             return complete({id:op});
         }
+        if(action==="SYNC_SALARY"){
+            // Original first activation month is property-scoped and permanent.
+            const activation=root.collection("peopleConfiguration").doc("salaryAuto");
+            const activationSnap=await tx.get(activation);
+            const current=today().slice(0,7),first=activationSnap.exists?month(activationSnap.get("firstMonth")):current;
+            const shift=(p:string,delta:number)=>{const d=new Date(p+"-01T00:00:00Z");d.setUTCMonth(d.getUTCMonth()+delta);return d.toISOString().slice(0,7);};
+            const earliest=shift(first,-1),latest=shift(current,-1);
+            const [staff,issued,employeeAdvances,bonusRows]=await Promise.all([all(employees),all(charges),all(advances),all(bonuses)]);
+            const issuedIds=new Set(issued.map(c=>c.id));
+            let created=0,more=false,review=0;
+            const pendingAdvanceEdits=new Map<string,number>();
+            let allocationWrites=0;
+            outer:for(let period=earliest;period<=latest;period=shift(period,1)){
+                for(const e of staff){
+                    const terms=(e.terms as Bag[]).filter(t=>String(t.effective)<=period).pop();
+                    if(!terms||String(e.joined)>end(period)||e.exit&&String(e.exit)<period+"-01")continue;
+                    const due=shift(period,1)+"-"+String(terms.payDay).padStart(2,"0");
+                    if(due>today())continue;
+                    const ref=charges.doc("salary_"+e.id+"_"+period);
+                    if(issuedIds.has(ref.id))continue;
+                    if(issued.some(c=>c.kind==="SALARY"&&c.sourceId===e.id&&String(c.period)>period)){review++;continue;}
+                    if(issued.some(c=>c.kind==="FIXED"&&c.period===period&&String(c.name).trim().toLowerCase()===String(e.name).trim().toLowerCase()&&/salary|wage/i.test(String(c.title||c.typeCode)))){review++;continue;}
+                    const bonusTotal=bonusRows.filter(b=>b.sourceId===e.id&&b.period===period&&b.active===true).reduce((t,b)=>t+number(b.amount,1),0);
+                    const calc=salaryPreview(period,String(e.joined),String(e.exit||""),Number(terms.monthly),Number(terms.rest),0,0,bonusTotal);
+                    const plan=advancePlan(period,calc.gross,employeeAdvances.filter(a=>a.sourceId===e.id).map(a=>({id:a.id,date:String(a.date),amount:Number(a.amount),available:pendingAdvanceEdits.get(a.id)??Number(a.available)})));
+                    if(plan.length>200){review++;continue;}
+                    if(created>=100||allocationWrites+plan.length>250){more=true;break outer;}
+                    const allocated=plan.reduce((t,x)=>t+x.amount,0);
+                    for(const x of plan){
+                        const a=employeeAdvances.find(v=>v.id===x.id)!;
+                        pendingAdvanceEdits.set(x.id,(pendingAdvanceEdits.get(x.id)??Number(a.available))-x.amount);
+                    }
+                    allocationWrites+=plan.length;
+                    tx.create(ref,{kind:"SALARY",sourceId:e.id,name:e.name,department:e.department,typeCode:"HE0101",period,date:e.exit&&String(e.exit).slice(0,7)===period?e.exit:end(period),dueDate:due,bonusTotal,amount:calc.gross,paid:allocated,government:0,governmentPaid:0,allocated,allocations:plan,calculation:calc,reason:"Scheduled salary bill on contracted payment date; attendance leave bank separate",...audit});
+                    created++;
+                }
+            }
+            for(const [aid,available] of pendingAdvanceEdits)tx.update(advances.doc(aid),{available,...edit});
+            if(!activationSnap.exists)tx.create(activation,{firstMonth:first,...audit});
+            return complete({created,more,review});
+        }
         if(action==="SYNC_RECURRING"){
             // Original issueThrough: every month from start to current month, inclusive,
             // respecting end month and effective revisions. Stable IDs prevent duplicates.

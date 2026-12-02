@@ -19,7 +19,7 @@ describe("native payroll and recurring costs",()=>{
         for(const [uid,role] of [["owner","OWNER"],["manager","MANAGER"],["staff","STAFF"]])
             await db.doc("hotelAccounts/"+hotelId+"/members/"+uid).set({active:true,role});
         await db.doc("hotels/"+hotelId).set({hotelRemoteId:hotelId});
-        for(const p of ["p1","p2"])await db.doc("hotels/"+hotelId+"/managedProperties/"+p).set({hotelRemoteId:hotelId,isDeleted:false});
+        for(const p of ["p1","p2","p3"])await db.doc("hotels/"+hotelId+"/managedProperties/"+p).set({hotelRemoteId:hotelId,isDeleted:false});
         const food=(id:string,p:string,status:string,taxableAmount:number)=>db.doc("hotels/"+hotelId+"/foodBills/"+id).set({hotelRemoteId:hotelId,propertyRemoteId:p,status,taxableAmount,billMillis:Date.parse(date),isDeleted:false});
         await food("f1","p1","ISSUED",100);await food("f2","p2","ISSUED",999);await food("f3","p1","CANCELLED",444);
     });
@@ -112,6 +112,24 @@ describe("native payroll and recurring costs",()=>{
         const list=await invoke("LIST",{},randomUUID(),"owner","p2");
         expect(list.charges.find((c:any)=>c.id===charge)).toMatchObject({amount:1510000,bonusTotal:10000});
         expect(list.bonuses.find((x:any)=>x.id===b)).toMatchObject({active:false,voidReason:"Manager revised approval"});
+    },30000);
+
+    test("scheduled salary: first activation cutoff, due date, approved bonus and advances",async()=>{
+        const current=new Date(Date.now()+330*60000).toISOString().slice(0,7);
+        const older=new Date(Date.parse(date)-86400000).toISOString().slice(0,7)+"-01";
+        const e=(await invoke("ADD_EMPLOYEE",{name:"Scheduled",role:"Chef",department:"Kitchen",joined:older,monthly:1500000,rest:4,payDay:1},randomUUID(),"owner","p3")).id;
+        await invoke("ADD_BONUS",{employeeId:e,date,title:"Performance",amount:10000,reason:"Approved bonus"},randomUUID(),"owner","p3");
+        await invoke("ADVANCE",{employeeId:e,date,amount:50000,method:"Cash",reference:""},randomUUID(),"owner","p3");
+        const op=randomUUID();
+        const result=await invoke("SYNC_SALARY",{},op,"owner","p3");
+        expect(result).toEqual({created:1,more:false,review:0});
+        expect(await invoke("SYNC_SALARY",{},op,"owner","p3")).toEqual(result);
+        expect(await invoke("SYNC_SALARY",{},randomUUID(),"owner","p3")).toEqual({created:0,more:false,review:0});
+        const list=await invoke("LIST",{},randomUUID(),"owner","p3");
+        expect(list.charges).toHaveLength(1);
+        expect(list.charges[0]).toMatchObject({period:m,dueDate:current+"-01",amount:1510000,paid:50000,allocated:50000,bonusTotal:10000});
+        expect(list.advances[0].available).toBe(0);
+        expect(list.payments).toHaveLength(0);
     },30000);
 
 });
