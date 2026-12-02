@@ -266,9 +266,14 @@ internal class PmsFinanceWorkspace(
                         addView(button("Record last working day",false){exitForm(e)})
                     }
                     addView(button("Record salary advance",false){advanceForm(e)})
+                    addView(button("Add bonus",false){bonusForm(e)})
                     if(term!=null&&p.charges.none{it.sourceId==e.id&&it.period==peopleMonth})addView(button("Review & issue salary"){salaryForm(e,term)})
                 }
                 val issued=p.charges.filter{it.sourceId==e.id}
+                p.bonuses.filter{it.sourceId==e.id&&it.period==peopleMonth}.forEach{b->
+                    addView(label("${b.date} · ${b.title} · ${money(b.amount)}"+if(b.active)"" else " · Cancelled",13f))
+                    if(writable&&b.active&&issued.none{it.period==b.period})addView(button("Cancel bonus",false){voidBonusForm(b)})
+                }
                 val due=issued.sumOf{it.due}
                 addView(label("Outstanding salary ${money(due)}",14f,true))
                 val bank=FinanceLeaveBankPolicy.balance(p.leaveMonths(e))
@@ -415,10 +420,22 @@ internal class PmsFinanceWorkspace(
         listOf(amount,date,method,ref).forEach{f.addView(it)}
         saveDialog("Record salary advance",f){peopleAction("ADVANCE",mapOf("employeeId" to e.id,"amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"date" to date.text.toString(),"method" to method.selectedItem.toString(),"reference" to ref.text.toString()))}
     }
+    private fun bonusForm(e:PmsPerson){
+        val f=col();val date=dateField(LocalDate.now());val title=edit("Bonus description","",120)
+        val amount=edit("Bonus amount (₹)","",18,true);val reason=edit("Manager approval / reason","",240)
+        listOf(date,title,amount,reason).forEach{f.addView(it)}
+        saveDialog("Add bonus · ${e.name}",f){peopleAction("ADD_BONUS",mapOf("employeeId" to e.id,"date" to date.text.toString(),"title" to title.text.toString(),"amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"reason" to reason.text.toString()))}
+    }
+    private fun voidBonusForm(b:PmsBonus){
+        val f=col();val reason=edit("Detailed cancellation reason","",240);f.addView(reason)
+        saveDialog("Cancel bonus · ${b.title}",f){peopleAction("VOID_BONUS",mapOf("bonusId" to b.id,"reason" to reason.text.toString()))}
+    }
     private fun salaryForm(e:PmsPerson,t:PmsPersonTerm){
         val period=peopleMonth
         val f=col();val absence=edit("Non-working days","0",2,true);val extra=edit("Additional approved paid days","0",2,true)
-        val adjust=edit("Signed salary adjustment (₹)","0",18);val reason=edit("Adjustment reason","",240)
+        val bonus=people?.bonuses.orEmpty().filter{it.sourceId==e.id&&it.period==period&&it.active}.sumOf{it.amount}
+        val adjust=edit("Signed salary adjustment (₹)",java.math.BigDecimal.valueOf(bonus,2).toPlainString(),18);val reason=edit("Adjustment reason",if(bonus>0)"Approved recorded bonuses" else "",240)
+        f.addView(label("Recorded bonuses · ${money(bonus)}",13f))
         val preview=label("",15f,true)
         fun calc()=FinancePayrollPolicy.calculate(period,t.monthly,e.joined,e.exit,absence.text.toString().toInt(),t.rest,extra.text.toString().toInt(),java.math.BigDecimal(adjust.text.toString()).movePointRight(2).longValueExact())
         f.addView(label("Company leave credits do not automatically reduce monthly salary.",13f))
@@ -433,7 +450,7 @@ internal class PmsFinanceWorkspace(
         update()
         saveDialog("Issue salary · "+e.name,f){
             val c=calc()
-            peopleAction("ISSUE_SALARY",mapOf("employeeId" to e.id,"revision" to e.revision,"period" to period.toString(),"absence" to c.nonWorkingDays,"extra" to c.additionalApprovedPaidDays,"adjustment" to c.adjustmentPaise,"reason" to reason.text.toString()))
+            peopleAction("ISSUE_SALARY",mapOf("employeeId" to e.id,"revision" to e.revision,"period" to period.toString(),"absence" to c.nonWorkingDays,"extra" to c.additionalApprovedPaidDays,"adjustment" to c.adjustmentPaise,"bonusTotal" to bonus,"reason" to reason.text.toString()))
         }
     }
     private fun contractForm(c:PmsContract?){

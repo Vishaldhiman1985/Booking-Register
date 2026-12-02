@@ -97,4 +97,21 @@ describe("native payroll and recurring costs",()=>{
         expect((await invoke("LIST")).attendance.some((a:any)=>a.sourceId===employee)).toBe(false);
     },30000);
 
+    test("approved bonuses retain cancellation history and cannot change issued payroll",async()=>{
+        const employee=(await invoke("ADD_EMPLOYEE",{name:"Bonus",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:7},randomUUID(),"owner","p2")).id;
+        const fields={employeeId:employee,date,title:"Performance bonus",amount:10000,reason:"Manager approved"};
+        const b=(await invoke("ADD_BONUS",fields,randomUUID(),"owner","p2")).id;
+        const b2=(await invoke("ADD_BONUS",fields,randomUUID(),"owner","p2")).id;
+        await expect(invoke("VOID_BONUS",{bonusId:b,reason:"Manager revised approval"})).rejects.toThrow();
+        await invoke("VOID_BONUS",{bonusId:b,reason:"Manager revised approval"},randomUUID(),"owner","p2");
+        const salary={employeeId:employee,period:m,revision:1,absence:0,extra:0,adjustment:10000,reason:"Approved recorded bonuses"};
+        await expect(invoke("ISSUE_SALARY",salary,randomUUID(),"owner","p2")).rejects.toThrow();
+        const charge=(await invoke("ISSUE_SALARY",{...salary,bonusTotal:10000},randomUUID(),"owner","p2")).id;
+        await expect(invoke("VOID_BONUS",{bonusId:b2,reason:"Attempt after issuance"},randomUUID(),"owner","p2")).rejects.toThrow();
+        await expect(invoke("ADD_BONUS",fields,randomUUID(),"owner","p2")).rejects.toThrow();
+        const list=await invoke("LIST",{},randomUUID(),"owner","p2");
+        expect(list.charges.find((c:any)=>c.id===charge)).toMatchObject({amount:1510000,bonusTotal:10000});
+        expect(list.bonuses.find((x:any)=>x.id===b)).toMatchObject({active:false,voidReason:"Manager revised approval"});
+    },30000);
+
 });

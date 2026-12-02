@@ -49,3 +49,6 @@ Original fixed-cost issuance catches up from the contract start (subject to the 
 
 ## Checkpoint 6 — attendance calendar and leave-bank separation
 The native employee card now restores the original calendar gestures (single-tap present, double-tap absent, hold clear), explicit bulk present for unmarked elapsed employed days, reason for correcting a completed month's recorded day, and a property-authorized server transaction with stale-state rejection and audit history. Leave credits use the original FinanceLeaveBankPolicy only for fully marked completed employment months; issued salary is no longer treated as evidence of attendance. Historic manual leave approvals, approved extra days and immutable exit settlement still require restoration.
+
+## Checkpoint 7 — bonus register
+Restore dated positive employee bonuses with manager approval, cancellation with detailed reason before issuance, retained cancellation history, and defaulting the salary review adjustment to the active recorded bonuses. The server rechecks the reviewed total and forbids edits to the bonus register once salary has issued. The salary bill date for departure in the earning month is the last worked day as in the original. The original automatic salary due-date scheduler and final settlement are still pending.

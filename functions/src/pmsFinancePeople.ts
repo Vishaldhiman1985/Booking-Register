@@ -56,7 +56,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
     return db.runTransaction(async tx=>{
         const root=await checkedScope(tx,db,uid,hotel,property);
         const employees=root.collection("peopleEmployees"), plans=root.collection("peopleContracts"),
-            attendance=root.collection("peopleAttendance"), charges=root.collection("peopleCharges"), advances=root.collection("peopleAdvances"), payments=root.collection("peoplePayments");
+            bonuses=root.collection("peopleBonuses"), attendance=root.collection("peopleAttendance"), charges=root.collection("peopleCharges"), advances=root.collection("peopleAdvances"), payments=root.collection("peoplePayments");
         const opRef=root.collection("peopleOperations").doc(op||"read");
         const all=async (c:FirebaseFirestore.CollectionReference):Promise<(Bag & {id:string})[]>=>{
             const docs=(await tx.get(c.limit(5001))).docs;
@@ -64,7 +64,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             return docs.map(d=>({...d.data(),id:d.id}));
         };
         if(read){
-            const [e,p,c,a,m,at]=await Promise.all([all(employees),all(plans),all(charges),all(advances),all(payments),all(attendance)]);
+            const [e,p,c,a,m,at,b]=await Promise.all([all(employees),all(plans),all(charges),all(advances),all(payments),all(attendance),all(bonuses)]);
             const clean=(rows:Record<string,unknown>[])=>rows.map(({createdAt,updatedAt,createdByUid,updatedByUid,...rest})=>rest);
             const food=(await tx.get(root.parent.parent!.collection("foodBills").where("propertyRemoteId","==",property==="__MAIN_PROPERTY__"?null:property).limit(10001))).docs;
             if(food.length>10000)return conflict("Too many food bills for this report");
@@ -76,7 +76,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 const key=new Date(millis+330*60_000).toISOString().slice(0,10);
                 foodByDate[key]=(foodByDate[key]||0)+Math.round(taxable*100);
             }
-            return {employees:clean(e),contracts:clean(p),charges:clean(c),advances:clean(a),payments:clean(m),attendance:clean(at),foodByDate};
+            return {employees:clean(e),contracts:clean(p),charges:clean(c),advances:clean(a),payments:clean(m),attendance:clean(at),bonuses:clean(b),foodByDate};
         }
         const existing=await tx.get(opRef);
         if(existing.exists){if(existing.get("hash")!==hash||existing.get("uid")!==uid)return conflict("Operation ID reused");return existing.get("result");}
@@ -109,6 +109,19 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 tx.update(e.ref,{terms:[...terms,{effective,monthly:number(input.monthly,1),rest:number(input.rest,0,10),payDay:number(input.payDay,1,28)}],revision:rev+1,...edit});
             }
             return complete({id:e.ref.id});
+        }
+        if(action==="ADD_BONUS"){
+            const e=await target(employees,input.employeeId),d=pastDate(input.date),period=d.slice(0,7);
+            if(d<e.data.joined||e.data.exit&&d>e.data.exit)return fail("Bonus date must be within employment");
+            if((await tx.get(charges.doc("salary_"+e.ref.id+"_"+period))).exists)return conflict("Salary already issued; accountant review required");
+            tx.create(bonuses.doc(op),{sourceId:e.ref.id,date:d,period,title:string(input.title,120),amount:number(input.amount,1),active:true,reason:string(input.reason,240,5),voidReason:"",...audit});
+            return complete({id:op});
+        }
+        if(action==="VOID_BONUS"){
+            const b=await target(bonuses,input.bonusId),reason=string(input.reason,240,8);
+            if(!b.data.active||(await tx.get(charges.doc("salary_"+b.data.sourceId+"_"+b.data.period))).exists)return conflict("Bonus cancelled or salary already issued");
+            tx.update(b.ref,{active:false,voidReason:reason,...edit});
+            return complete({id:b.ref.id});
         }
         if(action==="ATTENDANCE_DAY"||action==="ATTENDANCE_BULK"){
             const e=await target(employees,input.employeeId),period=month(input.period);
@@ -153,6 +166,10 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             const ref=charges.doc("salary_"+e.ref.id+"_"+period);
             const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
             if(issued.size>1000||issued.docs.some(x=>String(x.get("period"))>=period))return conflict("Salary already issued for this or later month");
+            const bonusDocs=await tx.get(bonuses.where("sourceId","==",e.ref.id).limit(1001));
+            if(bonusDocs.size>1000)return conflict("Too many bonuses");
+            const bonusTotal=bonusDocs.docs.filter(b=>b.get("period")===period&&b.get("active")===true).reduce((t,b)=>t+number(b.get("amount"),1),0);
+            if(number(input.bonusTotal??0)!==bonusTotal)return conflict("Bonus total changed; refresh salary review");
             const calc=salaryPreview(period,e.data.joined,e.data.exit,Number(terms.monthly),Number(terms.rest),number(input.absence,0,31),number(input.extra,0,31),number(input.adjustment,-100_000_000_000));
             const reason=string(input.reason,240,0);if(calc.adjustment!==0&&reason.length<5)return fail("Enter adjustment reason");
             const a=await tx.get(advances.where("sourceId","==",e.ref.id).limit(1001));
@@ -161,7 +178,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(plan.length>200)return conflict("Too many advance allocations for one salary");
             const allocated=plan.reduce((t,x)=>t+x.amount,0);
             for(const x of plan){const d=a.docs.find(v=>v.id===x.id)!;tx.update(d.ref,{available:d.get("available")-x.amount,...edit});}
-            tx.create(ref,{kind:"SALARY",sourceId:e.ref.id,name:e.data.name,department:e.data.department,typeCode:"HE0101",period,date:end(period),amount:calc.gross,paid:allocated,government:0,governmentPaid:0,allocated,allocations:plan,calculation:calc,reason,...audit});
+            tx.create(ref,{kind:"SALARY",sourceId:e.ref.id,name:e.data.name,department:e.data.department,typeCode:"HE0101",period,date:e.data.exit&&e.data.exit.slice(0,7)===period?e.data.exit:end(period),bonusTotal,amount:calc.gross,paid:allocated,government:0,governmentPaid:0,allocated,allocations:plan,calculation:calc,reason,...audit});
             return complete({id:ref.id});
         }
         if(action==="CONTRACT_END"){

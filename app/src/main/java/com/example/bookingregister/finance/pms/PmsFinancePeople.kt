@@ -19,8 +19,9 @@ internal data class PmsCharge(val id:String,val kind:String,val sourceId:String,
 }
 internal data class PmsAdvance(val id:String,val sourceId:String,val name:String,val date:LocalDate,val amount:Long,val available:Long,val method:String)
 internal data class PmsPeoplePayment(val id:String,val chargeId:String,val sourceId:String,val name:String,val party:String,val date:LocalDate,val amount:Long,val method:String)
+internal data class PmsBonus(val id:String,val sourceId:String,val period:YearMonth,val date:LocalDate,val title:String,val amount:Long,val active:Boolean,val reason:String,val voidReason:String)
 internal data class PmsAttendance(val sourceId:String,val period:YearMonth,val days:Map<LocalDate,String>)
-internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contracts:List<PmsContract>,val charges:List<PmsCharge>,val advances:List<PmsAdvance>,val payments:List<PmsPeoplePayment>,val food:Map<LocalDate,Long>,val attendance:List<PmsAttendance> = emptyList()) {
+internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contracts:List<PmsContract>,val charges:List<PmsCharge>,val advances:List<PmsAdvance>,val payments:List<PmsPeoplePayment>,val food:Map<LocalDate,Long>,val attendance:List<PmsAttendance> = emptyList(),val bonuses:List<PmsBonus> = emptyList()) {
     fun leaveMonths(e:PmsPerson,today:LocalDate=LocalDate.now())=attendance.filter { it.sourceId==e.id }.mapNotNull { record ->
         val first=maxOf(e.joined,record.period.atDay(1))
         val last=minOf(e.exit?:record.period.atEndOfMonth(),record.period.atEndOfMonth())
@@ -59,6 +60,9 @@ internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contract
                 PmsPurchaseDecode.map(r["foodByDate"]).entries.associate { (k,v)->LocalDate.parse(k as String) to (v as Number).toLong() },
                 (if(r["attendance"]==null) emptyList() else r.rows("attendance")).map { a->
                     PmsAttendance(a.s("sourceId"),YearMonth.parse(a.s("period")),PmsPurchaseDecode.map(a["days"]).entries.associate { (k,v)->LocalDate.parse(k as String) to (v as String) })
+                },
+                (if(r["bonuses"]==null) emptyList() else r.rows("bonuses")).map { b->
+                    PmsBonus(b.s("id"),b.s("sourceId"),YearMonth.parse(b.s("period")),LocalDate.parse(b.s("date")),b.s("title"),b.n("amount"),b["active"]==true,b.s("reason"),b.s("voidReason"))
                 }
             ).also { check(it.reconciles()) { "Finance balances are not reconciled" } }
         }
