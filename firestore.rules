@@ -132,13 +132,22 @@ service cloud.firestore {
 
       // Property-specific Finance namespace. No parent document must be created:
       // the existing authoritative hotel and managed property are the parents.
+      // Read each authoritative document once, including on batched bill/payment writes.
+      function financeManager() {
+        let member = get(memberPath(hotelId)).data;
+        let account = get(accountPath(hotelId)).data;
+        return member.active == true && member.role in ['OWNER', 'MANAGER']
+          && account.status in ['TRIALING', 'ACTIVE'] && account.accessUntil > request.time;
+      }
+
+      function financeManagedProperty(propertyKey) {
+        let property = get(/databases/$(database)/documents/hotels/$(hotelId)/managedProperties/$(propertyKey)).data;
+        return property.hotelRemoteId == hotelId && property.get('isDeleted', false) == false;
+      }
+
       function financePropertyExists(propertyKey) {
-        let propertyPath = /databases/$(database)/documents/hotels/$(hotelId)/managedProperties/$(propertyKey);
         return exists(/databases/$(database)/documents/hotels/$(hotelId))
-          && (propertyKey == '__MAIN_PROPERTY__'
-            || (exists(propertyPath)
-              && get(propertyPath).data.hotelRemoteId == hotelId
-              && get(propertyPath).data.get('isDeleted', false) == false));
+          && (propertyKey == '__MAIN_PROPERTY__' || financeManagedProperty(propertyKey));
       }
 
       // Generated from the frozen global expense master, excluding payroll (HC01).
@@ -260,21 +269,24 @@ service cloud.firestore {
             || data.paidPaise > 0 && financeId(data.lastPaymentId));
       }
 
+      function registeredBillVendorAllowed(data, propertyKey) {
+        let vendor = get(financeVendorPath(propertyKey, data.vendorId)).data;
+        return vendor.get('archived', false) == false
+          && vendor.get('typeCodes', []).hasAny([data.typeCode])
+          && vendor.name == data.vendorName;
+      }
+
       function billVendorAllowed(data, propertyKey) {
-        let path = financeVendorPath(propertyKey, data.vendorId);
         return data.vendorId == 'no_payee'
           ? data.vendorName == 'Random Purchase' && data.paidPaise == data.amountPaise
-          : exists(path) && get(path).data.get('archived', false) == false
-              && get(path).data.get('typeCodes', []).hasAny([data.typeCode])
-              && get(path).data.name == data.vendorName;
+          : registeredBillVendorAllowed(data, propertyKey);
       }
 
       function hasMatchingNewPayment(data, propertyKey, billId, amount) {
         let path = financePaymentPath(propertyKey, data.lastPaymentId);
-        return !exists(path) && existsAfter(path)
-          && getAfter(path).data.billId == billId
-          && getAfter(path).data.vendorId == data.vendorId
-          && getAfter(path).data.amountPaise == amount;
+        let payment = getAfter(path).data;
+        return !exists(path) && payment.billId == billId
+          && payment.vendorId == data.vendorId && payment.amountPaise == amount;
       }
 
       function validPayment(data, propertyKey, paymentId) {
@@ -293,22 +305,21 @@ service cloud.firestore {
       function paymentMatchesBill(data, propertyKey, paymentId) {
         let path = financeBillPath(propertyKey, data.billId);
         let previousPaid = exists(path) ? get(path).data.paidPaise : 0;
-        return existsAfter(path) && getAfter(path).data.vendorId == data.vendorId
-          && getAfter(path).data.lastPaymentId == paymentId
-          && getAfter(path).data.paidPaise == previousPaid + data.amountPaise
-          && data.date >= getAfter(path).data.date;
+        let bill = getAfter(path).data;
+        return bill.vendorId == data.vendorId && bill.lastPaymentId == paymentId
+          && bill.paidPaise == previousPaid + data.amountPaise && data.date >= bill.date;
       }
 
       match /financeProperties/{propertyKey}/vendors/{vendorId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
-        allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
+        allow create: if signedIn() && financeManager() && financePropertyExists(propertyKey)
           && validFinanceVendor(request.resource.data, propertyKey, vendorId)
           && request.resource.data.createdByUid == request.auth.uid
           && request.resource.data.createdAt == request.time
           && request.resource.data.revision == 1 && request.resource.data.archived == false
           && request.resource.data.changeReason == '';
         // Legacy phase-2 vendor identity can be configured in place, never duplicated.
-        allow update: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+        allow update: if signedIn() && financeManager() && financePropertyExists(propertyKey)
           && validFinanceVendor(request.resource.data, propertyKey, vendorId)
           && request.resource.data.createdByUid == resource.data.createdByUid
           && request.resource.data.createdAt == resource.data.createdAt
@@ -320,8 +331,8 @@ service cloud.firestore {
       }
 
       match /financeProperties/{propertyKey}/bills/{billId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
-        allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
+        allow create: if signedIn() && financeManager() && financePropertyExists(propertyKey)
           && validBill(request.resource.data, propertyKey, billId)
           && financeEntryOpen(propertyKey, request.resource.data.date)
           && request.resource.data.stockPending == false
@@ -334,11 +345,8 @@ service cloud.firestore {
           && request.resource.data.revision == 1
           && (request.resource.data.paidPaise == 0 ||
             hasMatchingNewPayment(request.resource.data, propertyKey, billId, request.resource.data.paidPaise));
-        allow update: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
-          && financeEditor(request.resource.data)
-          && request.resource.data.paidPaise is int
-          && request.resource.data.paidPaise <= resource.data.amountPaise
-          && financeId(request.resource.data.lastPaymentId)
+        allow update: if signedIn() && financeManager() && financePropertyExists(propertyKey)
+          && validBill(request.resource.data, propertyKey, billId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
             ['paidPaise', 'lastPaymentId', 'revision', 'updatedAt', 'updatedByUid'])
           && request.resource.data.revision == resource.data.revision + 1
@@ -350,8 +358,8 @@ service cloud.firestore {
       }
 
       match /financeProperties/{propertyKey}/payments/{paymentId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
-        allow create: if canManageHotel(hotelId) && financePropertyExists(propertyKey)
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
+        allow create: if signedIn() && financeManager() && financePropertyExists(propertyKey)
           && validPayment(request.resource.data, propertyKey, paymentId)
           && financeEntryOpen(propertyKey, request.resource.data.date)
           && paymentMatchesBill(request.resource.data, propertyKey, paymentId);
@@ -359,30 +367,30 @@ service cloud.firestore {
       }
 
       match /financeProperties/{propertyKey}/vendorAdvances/{advanceId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
         allow write: if false;
       }
 
       // Physical quantities, order progress, stock approvals and PO-linked bills
       // use the authenticated staging callable transaction. No client mutation path.
       match /financeProperties/{propertyKey}/orders/{orderId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
         allow write: if false;
       }
       match /financeProperties/{propertyKey}/stockControl/{controlId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
         allow write: if false;
       }
       match /financeProperties/{propertyKey}/stockReceipts/{receiptId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
         allow write: if false;
       }
       match /financeProperties/{propertyKey}/stockMonths/{monthId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
         allow write: if false;
       }
       match /financeProperties/{propertyKey}/stockDrafts/{monthId} {
-        allow read: if canManageHotel(hotelId) && financePropertyExists(propertyKey);
+        allow read: if signedIn() && financeManager() && financePropertyExists(propertyKey);
         allow write: if false;
       }
       match /financeProperties/{propertyKey}/purchaseOperations/{operationId} {
