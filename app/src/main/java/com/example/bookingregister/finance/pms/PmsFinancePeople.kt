@@ -4,7 +4,8 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 internal data class PmsPersonTerm(val effective:YearMonth,val monthly:Long,val rest:Int,val payDay:Int)
-internal data class PmsPerson(val id:String,val name:String,val role:String,val department:String,val joined:LocalDate,val exit:LocalDate?,val revision:Long,val terms:List<PmsPersonTerm>) {
+internal data class PmsExitReview(val companyDays:Int,val companyAmount:Long,val unresolved:Int,val noticeCompleted:Boolean,val reason:String)
+internal data class PmsPerson(val id:String,val name:String,val role:String,val department:String,val joined:LocalDate,val exit:LocalDate?,val revision:Long,val terms:List<PmsPersonTerm>,val exitReview:PmsExitReview?=null) {
     fun term(period:YearMonth)=terms.lastOrNull { it.effective<=period }
 }
 internal data class PmsContractTerm(val effective:YearMonth,val amount:Long,val mode:String,val rate:Int,val day:Int,val propertyGst:String,val landlordStatus:String)
@@ -51,7 +52,8 @@ internal data class PmsPeopleSnapshot(val employees:List<PmsPerson>,val contract
             val r=PmsPurchaseDecode.map(raw)
             return PmsPeopleSnapshot(
                 r.rows("employees").map { e->PmsPerson(e.s("id"),e.s("name"),e.s("role"),e.s("department"),LocalDate.parse(e.s("joined")),e.s("exit").takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) },e.n("revision"),
-                    e.rows("terms").map { t->PmsPersonTerm(YearMonth.parse(t.s("effective")),t.n("monthly"),t.n("rest").toInt(),t.n("payDay").toInt()) }) },
+                    e.rows("terms").map { t->PmsPersonTerm(YearMonth.parse(t.s("effective")),t.n("monthly"),t.n("rest").toInt(),t.n("payDay").toInt()) },
+                    (e["exitReview"] as? Map<*,*>)?.let{r->PmsExitReview(r.n("companyDays").toInt(),r.n("companyAmount"),r.n("unresolved").toInt(),r["noticeCompleted"]==true,r.s("reason"))}) },
                 r.rows("contracts").map { e->PmsContract(e.s("id"),e.s("name"),e.s("department"),e.s("typeCode"),e.n("revision"),
                     e.rows("terms").map { t->PmsContractTerm(YearMonth.parse(t.s("effective")),t.n("amount"),t.s("mode"),t.n("rate").toInt(),t.n("day").toInt(),t.s("propertyGst"),t.s("landlordStatus")) },(e["lastMonth"] as? String)?.takeIf{it.isNotBlank()}?.let{YearMonth.parse(it)}) },
                 r.rows("charges").map { c->PmsCharge(c.s("id"),c.s("kind"),c.s("sourceId"),c.s("name"),c.s("department"),c.s("typeCode"),YearMonth.parse(c.s("period")),LocalDate.parse(c.s("date")),c.n("amount"),c.n("paid"),c.n("government"),c.n("governmentPaid"),(c["allocated"] as? Number)?.toLong()?:0L,((c["calculation"] as? Map<*,*>)?.get("unused") as? Number)?.toInt()?:0,((c["calculation"] as? Map<*,*>)?.get("unresolved") as? Number)?.toInt()?:0) },

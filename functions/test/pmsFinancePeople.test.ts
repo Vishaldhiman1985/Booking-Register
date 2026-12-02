@@ -132,4 +132,21 @@ describe("native payroll and recurring costs",()=>{
         expect(list.payments).toHaveLength(0);
     },30000);
 
+    test("exit benefit needs complete attendance, matching review, and becomes immutable",async()=>{
+        const employee=(await invoke("ADD_EMPLOYEE",{name:"Exit",role:"Chef",department:"Kitchen",joined:date,monthly:1500000,rest:4,payDay:7},randomUUID(),"owner","p3")).id;
+        const last=new Date(Date.parse(new Date(Date.now()+330*60000).toISOString().slice(0,7)+"-01")-86400000).toISOString().slice(0,10);
+        const due=Math.floor((1500000*4+Number(last.slice(-2))/2)/Number(last.slice(-2)));
+        const fields={employeeId:employee,revision:1,exit:last,noticeCompleted:true,reason:"Approved exit",expectedDays:4,expectedAmount:due};
+        await expect(invoke("REVIEW_EXIT",fields,randomUUID(),"owner","p3")).rejects.toThrow();
+        await invoke("ATTENDANCE_BULK",{employeeId:employee,period:m},randomUUID(),"owner","p3");
+        await expect(invoke("REVIEW_EXIT",{...fields,expectedAmount:due+1},randomUUID(),"owner","p3")).rejects.toThrow();
+        const op=randomUUID();
+        expect(await invoke("REVIEW_EXIT",fields,op,"owner","p3")).toMatchObject({companyDays:4,companyAmount:due});
+        await expect(invoke("ATTENDANCE_DAY",{employeeId:employee,period:m,date,previous:"P",status:"A",reason:"Correction"},randomUUID(),"owner","p3")).rejects.toThrow();
+        await expect(invoke("REVIEW_EXIT",fields,randomUUID(),"owner","p3")).rejects.toThrow();
+        const list=await invoke("LIST",{},randomUUID(),"owner","p3");
+        expect(list.charges.find((c:any)=>c.id==="exit_"+employee)).toMatchObject({amount:due,paid:0,kind:"EXIT_BENEFIT"});
+        await invoke("ISSUE_SALARY",{employeeId:employee,period:m,revision:2,absence:0,extra:0,adjustment:0,reason:""},randomUUID(),"owner","p3");
+    },30000);
+
 });

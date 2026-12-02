@@ -270,6 +270,8 @@ internal class PmsFinanceWorkspace(
                 val term=e.term(peopleMonth)
                 addView(label(e.name,18f,true));addView(label("${e.role} · ${e.department} · Joined ${e.joined}",13f))
                 if(e.exit!=null)addView(label("Last working day ${e.exit}",13f))
+                if(e.exitReview!=null)addView(label("Approved company exit benefit · ${e.exitReview.companyDays} days · ${money(e.exitReview.companyAmount)}",13f,true))
+                else if(writable)addView(button("Review final settlement",false){exitReviewForm(e,p)})
                 if(term!=null)addView(label("Monthly salary ${money(term.monthly)} · Pay day ${term.payDay} · Credits ${term.rest}",14f))
                 if(writable){
                     if(e.exit==null){
@@ -278,7 +280,7 @@ internal class PmsFinanceWorkspace(
                     }
                     addView(button("Record salary advance",false){advanceForm(e)})
                     addView(button("Add bonus",false){bonusForm(e)})
-                    if(term!=null&&p.charges.none{it.sourceId==e.id&&it.period==peopleMonth})addView(button("Review & issue salary"){salaryForm(e,term)})
+                    if(term!=null&&p.charges.none{it.sourceId==e.id&&it.period==peopleMonth&&it.kind=="SALARY"})addView(button("Review & issue salary"){salaryForm(e,term)})
                 }
                 val issued=p.charges.filter{it.sourceId==e.id}
                 p.bonuses.filter{it.sourceId==e.id&&it.period==peopleMonth}.forEach{b->
@@ -312,7 +314,7 @@ internal class PmsFinanceWorkspace(
             })
         }
         if(!staff||peopleMode=="Salary ledger"){
-            val charges=p.charges.filter { it.kind==(if(staff)"SALARY" else "FIXED")&&it.period==peopleMonth }
+            val charges=p.charges.filter { (if(staff)it.kind in listOf("SALARY","EXIT_BENEFIT") else it.kind=="FIXED")&&it.period==peopleMonth }
             views.addView(card().apply {
                 addView(label("Issued ${money(charges.sumOf{it.gross})}",18f,true))
                 addView(label("Outstanding ${money(charges.sumOf{it.due+it.governmentDue})}",15f,true,red))
@@ -360,7 +362,7 @@ internal class PmsFinanceWorkspace(
                             setColor(if(!eligible)0xFFF0F2F5.toInt() else if(old=="P")0xFFDFF4E5.toInt() else if(old=="A")0xFFFFE5E8.toInt() else 0xFFEAF0F7.toInt())
                         }
                         contentDescription="$d: "+when(old){"P"->"Present";"A"->"Absent";else->"Unmarked"}
-                        if(eligible&&writable){
+                        if(eligible&&writable&&e.exitReview==null){
                             val detector=GestureDetector(host,object:GestureDetector.SimpleOnGestureListener(){
                                 override fun onDown(event:MotionEvent)=true
                                 override fun onSingleTapConfirmed(event:MotionEvent):Boolean{changeAttendance(e,period,d,old,"P",last<=today);return true}
@@ -379,7 +381,7 @@ internal class PmsFinanceWorkspace(
         val elapsed=(minOf(last,today).toEpochDay()-first.toEpochDay()+1).coerceAtLeast(0L)
         val missing=elapsed-marked.keys.count{it<=today}
         parent.addView(label("Present ${marked.values.count{it=="P"}} · Absent ${marked.values.count{it=="A"}} · Unmarked elapsed $missing",13f))
-        if(writable&&missing>0)parent.addView(button("Mark unmarked elapsed days Present",false){
+        if(writable&&e.exitReview==null&&missing>0)parent.addView(button("Mark unmarked elapsed days Present",false){
             val f=col();f.addView(label("Only unmarked elapsed days will be marked Present. Existing absences remain unchanged. Confirm after checking attendance.",14f))
             saveDialog("Mark $missing days present?",f){peopleAction("ATTENDANCE_BULK",mapOf("employeeId" to e.id,"period" to period.toString()))}
         })
@@ -425,6 +427,33 @@ internal class PmsFinanceWorkspace(
     private fun exitForm(e:PmsPerson){
         val f=col();val date=dateField(LocalDate.now());f.addView(label("Issued salary cannot be changed by recording departure.",13f));f.addView(date)
         saveDialog("Last working day",f){peopleAction("EMPLOYEE_EXIT",mapOf("employeeId" to e.id,"revision" to e.revision,"exit" to date.text.toString()))}
+    }
+    private fun exitReviewForm(e:PmsPerson,p:PmsPeopleSnapshot){
+        val f=col();val last=dateField(e.exit?:LocalDate.now());val notice=CheckBox(host).apply{text="Contractual notice completed"}
+        val reason=edit("Exit and notice decision reason","",240)
+        val preview=label("",14f,true)
+        fun estimate():FinanceLeaveBankPolicy.ExitEstimate{
+            val leaving=LocalDate.parse(last.text.toString())
+            require(leaving>=e.joined&&leaving<=LocalDate.now()&&(e.exit==null||e.exit==leaving)){"Check last working day"}
+            val person=e.copy(exit=leaving)
+            val months=p.leaveMonths(person).filter{YearMonth.parse(it.period)<=YearMonth.from(leaving)}
+            var m=YearMonth.from(e.joined);val missing=mutableListOf<YearMonth>()
+            while(m<=YearMonth.from(leaving)){if(months.none{it.period==m.toString()})missing.add(m);m=m.plusMonths(1)}
+            require(missing.isEmpty()){"Complete attendance: ${missing.joinToString()}"}
+            return FinanceLeaveBankPolicy.exitPreview(FinanceLeaveBankPolicy.balance(months),notice.isChecked,e.term(YearMonth.from(leaving))!!.monthly,leaving)
+        }
+        fun update(){preview.text=runCatching{val x=estimate();"${x.companyBenefitDays} company benefit days · ${money(x.companyBenefitPaise)} · Unresolved days ${x.unresolvedExtraDays}"}.getOrElse{it.message?:"Review attendance"}}
+        f.addView(label("Discretionary company benefit only. Statutory leave and entitlements are separate.",13f));listOf(last,notice,reason,preview).forEach{f.addView(it)}
+        last.addTextChangedListener(object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int)=update()
+            override fun afterTextChanged(s:Editable?)=Unit
+        })
+        notice.setOnCheckedChangeListener{_,_->update()};update()
+        saveDialog("Approve final settlement · ${e.name}",f){
+            val x=estimate()
+            peopleAction("REVIEW_EXIT",mapOf("employeeId" to e.id,"revision" to e.revision,"exit" to last.text.toString(),"noticeCompleted" to notice.isChecked,"reason" to reason.text.toString(),"expectedDays" to x.companyBenefitDays,"expectedAmount" to x.companyBenefitPaise))
+        }
     }
     private fun advanceForm(e:PmsPerson){
         val f=col();val amount=edit("Advance paid (₹)","",18,true);val date=dateField(LocalDate.now());val method=spinner(PmsFinanceLedger.methods);val ref=edit("Reference","",120)
@@ -527,7 +556,7 @@ internal class PmsFinanceWorkspace(
             row("bill:${it.id}",it.date,YearMonth.from(it.date),it.amount,
                 if(it.notes.startsWith("Purchase Order · "))"PO" else "MANUAL",it.department,it.typeCode)
         }+p.charges.filter{it.amount>0L&&!it.date.isAfter(today)}.map{
-            row("charge:${it.id}",it.date,it.period,it.amount,if(it.kind=="SALARY")"PAYROLL" else "FIXED",it.department,it.typeCode)
+            row("charge:${it.id}",it.date,it.period,it.amount,if(it.kind in listOf("SALARY","EXIT_BENEFIT"))"PAYROLL" else "FIXED",it.department,it.typeCode)
         }
         val ledger=RecordedLedger(rows,today,reportSource.propertyNames)
         val report=ReportingScreen(host,ReportingScreen.Snapshot(emptyList(),emptyList(),reportSource.propertyNames,

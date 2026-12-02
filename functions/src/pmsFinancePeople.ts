@@ -110,6 +110,39 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             }
             return complete({id:e.ref.id});
         }
+        if(action==="REVIEW_EXIT"){
+            const e=await target(employees,input.employeeId),rev=number(input.revision,1),last=pastDate(input.exit);
+            if(e.data.revision!==rev||e.data.exitReview||last<e.data.joined||e.data.exit&&e.data.exit!==last)return conflict("Exit changed or already approved");
+            if(typeof input.noticeCompleted!=="boolean")return fail("Confirm notice decision");
+            const reason=string(input.reason,240),period=last.slice(0,7);
+            const [issued,recorded]=await Promise.all([tx.get(charges.where("sourceId","==",e.ref.id).limit(1001)),tx.get(attendance.where("sourceId","==",e.ref.id).limit(1001))]);
+            if(issued.size>1000||recorded.size>1000||issued.docs.some(x=>x.get("kind")==="SALARY"&&String(x.get("period"))>=period))return conflict("Salary already issued for departure month or later; accountant review required");
+            if(recorded.docs.some(x=>Object.keys(x.get("days")||{}).some(d=>d>last)))return conflict("Exit conflicts with recorded attendance");
+            const terms=e.data.terms as Bag[];
+            let net=0,unresolved=0;
+            for(let m=String(e.data.joined).slice(0,7);m<=period;){
+                const first=String(e.data.joined)>m+"-01"?String(e.data.joined):m+"-01";
+                const stop=last<end(m)?last:end(m);
+                const days=(recorded.docs.find(x=>x.get("period")===m)?.get("days")||{}) as Record<string,string>;
+                let absent=0,covered=0;
+                for(let d=first;d<=stop;d=new Date(Date.parse(d)+86400000).toISOString().slice(0,10)){
+                    if(!["P","A"].includes(days[d]))return conflict("Confirm each leave month first: "+m);
+                    covered++;if(days[d]==="A")absent++;
+                }
+                const term=terms.filter(t=>String(t.effective)<=m).pop()!;
+                const credits=Math.floor(Number(term.rest)*covered/Number(end(m).slice(-2)));
+                net+=credits-absent;unresolved+=Math.max(0,absent-credits);
+                const next=new Date(m+"-01T00:00:00Z");next.setUTCMonth(next.getUTCMonth()+1);m=next.toISOString().slice(0,7);
+            }
+            const term=terms.filter(t=>String(t.effective)<=period).pop()!;
+            const companyDays=input.noticeCompleted?Math.max(0,net):0;
+            const companyAmount=number(Math.floor((Number(term.monthly)*companyDays+Number(end(period).slice(-2))/2)/Number(end(period).slice(-2))));
+            if(number(input.expectedDays)!==companyDays||number(input.expectedAmount)!==companyAmount)return conflict("Leave estimate changed; refresh and review");
+            const exitReview={lastDay:last,noticeCompleted:input.noticeCompleted,companyDays,companyAmount,unresolved,reason};
+            tx.update(e.ref,{exit:last,exitReview,revision:rev+1,...edit});
+            if(companyAmount>0)tx.create(charges.doc("exit_"+e.ref.id),{kind:"EXIT_BENEFIT",sourceId:e.ref.id,name:e.data.name,department:e.data.department,typeCode:"HE0101",period,date:last,dueDate:last,amount:companyAmount,paid:0,government:0,governmentPaid:0,allocated:0,...audit});
+            return complete(exitReview);
+        }
         if(action==="ADD_BONUS"){
             const e=await target(employees,input.employeeId),d=pastDate(input.date),period=d.slice(0,7);
             if(d<e.data.joined||e.data.exit&&d>e.data.exit)return fail("Bonus date must be within employment");
@@ -125,6 +158,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
         }
         if(action==="ATTENDANCE_DAY"||action==="ATTENDANCE_BULK"){
             const e=await target(employees,input.employeeId),period=month(input.period);
+            if(e.data.exitReview)return conflict("Exit approved; accountant review required");
             const first=e.data.joined>period+"-01"?String(e.data.joined):period+"-01";
             const last=e.data.exit&&e.data.exit<end(period)?String(e.data.exit):end(period);
             if(first>last||first>today())return fail("No elapsed employment in month");
@@ -165,7 +199,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(!terms)return conflict("No salary terms for month");
             const ref=charges.doc("salary_"+e.ref.id+"_"+period);
             const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
-            if(issued.size>1000||issued.docs.some(x=>String(x.get("period"))>=period))return conflict("Salary already issued for this or later month");
+            if(issued.size>1000||issued.docs.some(x=>x.get("kind")==="SALARY"&&String(x.get("period"))>=period))return conflict("Salary already issued for this or later month");
             const bonusDocs=await tx.get(bonuses.where("sourceId","==",e.ref.id).limit(1001));
             if(bonusDocs.size>1000)return conflict("Too many bonuses");
             const bonusTotal=bonusDocs.docs.filter(b=>b.get("period")===period&&b.get("active")===true).reduce((t,b)=>t+number(b.get("amount"),1),0);
