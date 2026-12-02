@@ -85,3 +85,6 @@ Initial opening may be corrected only before any stock month approval; approved 
 
 ## Checkpoint 18 — original V22 stock cost evidence
 The original pure periodic weighted-average stock cost policy and tests are included unchanged. Native Monthly Stock now opens a cost evidence review for approved quantities only. Supporting references and reason are mandatory as in original; evidence is property/month/item scoped, audit-preserved, validated against the authoritative physical approval and receipt fingerprint, and blocked for locked periods. An amendment makes previous evidence stale. Monetary totals are withheld until all items are valid. Indicative consumption is review-only, never posted twice as an expense.
+
+## Checkpoint 19 — original V21 documentary tax register
+The unchanged V21 policy and tests now drive native Expenses > Tax evidence register. The five original types, required document references and TDS/TCS sections, partial settlements, duplicate prevention, cancellation and settlement void with mandatory reasons are server-validated. The selected property is the scope, not free-text identity. Historical payments and audit events remain visible; period lock applies to the same dates as the original. Rent GST/RCM stays in its original dedicated ledger, and the evidence register makes no tax or cash ledger postings.

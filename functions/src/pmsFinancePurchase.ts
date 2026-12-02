@@ -181,7 +181,7 @@ function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
 /** Staging-only authenticated transaction handler. No client writes to orders, receipts or counts. */
 export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Promise<unknown>{
     const input=obj(data),hotel=id(input.hotelId),property=id(input.propertyKey),action=str(input.action,30);
-    const read=action==="PREVIEW"||action==="VALUATION";
+    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY"].includes(action);
     const op=read?"":operationId(input.operationId);
     const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
     return db.runTransaction(async tx=>{
@@ -195,6 +195,70 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         const stamp=FieldValue.serverTimestamp();
         const syncControl=(revisionChange:boolean)=>tx.set(controlRef,{...scope,...c,revision:c.revision+(revisionChange?1:0),closedEnd:c.closedThrough?timestamp(monthEnd(c.closedThrough)):timestamp("1970-01-01"),startDate:c.startMonth?timestamp(c.startMonth+"-01"):timestamp("1970-01-01"),updatedAt:stamp});
         const finish=(result:Bag)=>{tx.create(opRef,{...scope,hash,uid,result,createdAt:stamp});return result;};
+        // V21 documentary register, distinct from rent tax, bills and cash ledgers.
+        if(action.startsWith("TAX_")){
+            const evidence=root.collection("taxEvidence");
+            const payable=["OUTPUT_GST","TDS_WITHHELD","TCS_COLLECTED"];
+            if(action==="TAX_LIST"){
+                const period=month(input.month),docs=await tx.get(evidence.where("period","==",period).limit(3001));
+                if(docs.size>3000)return precondition("Too many tax documents");
+                return {entries:docs.docs.map(d=>({id:d.id,...d.data(),createdAt:d.get("createdAt")?.toMillis()??0})).sort((a,b)=>b.createdAt-a.createdAt)};
+            }
+            if(action==="TAX_ADD"){
+                const kind=str(input.kind,25),date=businessDate(input.date),period=date.slice(0,7);
+                if(![...payable,"INPUT_GST","TCS_CREDIT"].includes(kind))return invalid("Invalid tax evidence kind");
+                const documentRef=str(input.documentRef,100,3),party=str(input.party,100,2),propertyLabel=str(input.propertyLabel,100,2);
+                const amountPaise=int(input.amountPaise,1,100_000_000_000),gstin=str(input.gstin,15,0).toUpperCase();
+                if(gstin&&!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin))return invalid("Invalid GSTIN");
+                const section=str(input.section,30,["TDS_WITHHELD","TCS_COLLECTED","TCS_CREDIT"].includes(kind)?2:0),note=str(input.note,500,0);
+                await requireEntryOpen(tx,root,date);
+                const key=createHash("sha256").update(JSON.stringify([period,kind,documentRef])).digest("hex"),ref=evidence.doc(key);
+                if((await tx.get(ref)).exists)return precondition("Document already recorded in this property, month and kind");
+                tx.create(ref,{...scope,kind,period,date,documentRef,party,propertyLabel,amountPaise,gstin,section,note,settledPaise:0,cancelled:false,createdAt:stamp,createdByUid:uid});
+                tx.create(ref.collection("audit").doc(op),{action:"EVIDENCE_ADDED",detail:kind+" | "+documentRef+" | "+amountPaise+" paise",at:stamp,uid});
+                return finish({id:key});
+            }
+            const ref=evidence.doc(id(input.entryId)),entry=await tx.get(ref);
+            if(!entry.exists)return precondition("Tax document not found");
+            const settlements=ref.collection("settlements"),audit=ref.collection("audit");
+            if(action==="TAX_HISTORY"){
+                const [payments,history]=await Promise.all([tx.get(settlements.limit(3001)),tx.get(audit.limit(6001))]);
+                if(payments.size>3000||history.size>6000)return precondition("Too many tax history rows");
+                return {settlements:payments.docs.map(d=>({id:d.id,...d.data(),createdAt:d.get("createdAt")?.toMillis()??0})).sort((a,b)=>b.createdAt-a.createdAt),
+                    history:history.docs.map(d=>({action:d.get("action"),detail:d.get("detail"),at:d.get("at")?.toMillis()??0})).sort((a,b)=>b.at-a.at)};
+            }
+            const paid=int(entry.get("settledPaise"),0,100_000_000_000),amount=int(entry.get("amountPaise"),1,100_000_000_000);
+            if(action==="TAX_SETTLE"){
+                if(entry.get("cancelled")===true||!payable.includes(entry.get("kind")))return precondition("Only active payable evidence can be settled");
+                const date=businessDate(input.date),method=str(input.method,40,2),reference=str(input.reference,100,3),value=int(input.amountPaise,1,100_000_000_000);
+                if(value>amount-paid)return invalid("Payment exceeds outstanding declared liability");
+                await requireEntryOpen(tx,root,date);
+                const key=createHash("sha256").update(JSON.stringify([method,reference])).digest("hex"),payment=settlements.doc(key);
+                if((await tx.get(payment)).exists)return precondition("Settlement reference already recorded");
+                tx.create(payment,{date,method,reference,amountPaise:value,voided:false,createdAt:stamp,createdByUid:uid});
+                tx.update(ref,{settledPaise:paid+value});
+                tx.create(audit.doc(op),{action:"SETTLEMENT_RECORDED",detail:date+" | "+value+" paise | "+method+" | "+reference,at:stamp,uid});
+                return finish({id:key});
+            }
+            const reason=str(input.reason,240,8);
+            if(action==="TAX_CANCEL"){
+                if(entry.get("cancelled")===true||paid!==0)return precondition("Void recorded settlements before cancelling active evidence");
+                await requireEntryOpen(tx,root,entry.get("date"));
+                tx.update(ref,{cancelled:true});
+                tx.create(audit.doc(op),{action:"EVIDENCE_CANCELLED",detail:reason,at:stamp,uid});
+                return finish({id:ref.id});
+            }
+            if(action==="TAX_VOID"){
+                const payment=settlements.doc(id(input.settlementId)),record=await tx.get(payment);
+                if(!record.exists||record.get("voided")===true)return precondition("Settlement not found or already voided");
+                await requireEntryOpen(tx,root,record.get("date"));
+                const value=int(record.get("amountPaise"),1,paid);
+                tx.update(payment,{voided:true});tx.update(ref,{settledPaise:paid-value});
+                tx.create(audit.doc(op),{action:"SETTLEMENT_VOIDED",detail:"Settlement "+payment.id+" | "+reason,at:stamp,uid});
+                return finish({id:payment.id});
+            }
+            return invalid("Unknown tax evidence action");
+        }
         const orders=root.collection("orders"), bills=root.collection("bills"), receipts=root.collection("stockReceipts"), months=root.collection("stockMonths"), drafts=root.collection("stockDrafts");
         const pending=async(m:string)=>(await tx.get(bills.where("stockPending","==",true))).docs.filter(d=>{
             const date=d.get("date") as Timestamp;return date.toDate().toISOString().slice(0,7)<=m;

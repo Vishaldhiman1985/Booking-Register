@@ -95,6 +95,14 @@ internal class PmsFinanceWorkspace(
     private var orderFilter="Pending delivery"
     private var pendingOnly=false
     private var duesOnly=false
+    private var taxMode=false
+    private var taxMonth=YearMonth.now()
+    private var taxDocs:List<PmsTaxDocument>?=null
+    private var taxHistory:PmsTaxHistory?=null
+    private var taxSelected:PmsTaxDocument?=null
+    private var taxLoading=false
+    private var taxError:String?=null
+    private var taxJob:Job?=null
     private var stockMonth=YearMonth.now()
     private var stockPreview:PmsStockPreview?=null
     private var showStockCost=false
@@ -148,7 +156,7 @@ internal class PmsFinanceWorkspace(
         listeners = emptyList()
         writeJob?.cancel()
         stockJob?.cancel()
-        peopleJob?.cancel()
+        peopleJob?.cancel();taxJob?.cancel()
         people=null
         dialog?.dismiss()
         dialog = null
@@ -161,7 +169,7 @@ internal class PmsFinanceWorkspace(
         for (names in listOf(listOf("Expenses","Purchase","Vendors","Catalog"), listOf("Manpower","Fixed costs","Business health"))) {
             val group=row()
             for(name in names) group.addView(button(name, section == name) {
-                section=name;statementVendor=null;pendingOnly=false;duesOnly=false
+                section=name;statementVendor=null;pendingOnly=false;duesOnly=false;taxMode=false;taxJob?.cancel()
                 if(name=="Purchase")purchaseMode="Orders"
                 onSection(name);renderNav()
                 if(name in listOf("Expenses","Manpower","Fixed costs","Business health"))loadPeople() else render()
@@ -581,6 +589,7 @@ internal class PmsFinanceWorkspace(
     private var activityMode="All"
     private var allActivity=false
     private fun renderExpenses(data: PmsLedgerSnapshot) {
+        if(taxMode){renderTaxEvidence();return}
         if (duesOnly) { renderLifetimeDues(data); return }
         val controls = card()
         val modes = row()
@@ -657,6 +666,7 @@ internal class PmsFinanceWorkspace(
             AlertDialog.Builder(host).setTitle("Advance paid").setView(ScrollView(host).apply{addView(detail)})
                 .setPositiveButton("Close",null).show()
         })
+        controls.addView(button("Tax evidence register",false){taxMode=true;taxMonth=month;taxSelected=null;loadTaxEvidence()})
         val pending = data.bills.count { it.stockPending }
         if (pending > 0) controls.addView(button(if(pendingOnly)"‹ All expenses" else "Stock pending · $pending",false) {
             pendingOnly=!pendingOnly;render()
@@ -758,6 +768,103 @@ internal class PmsFinanceWorkspace(
     }
 
     /** Lifetime due, not restricted by the expense page period. */
+    private fun loadTaxEvidence(){
+        taxJob?.cancel();taxLoading=true;taxError=null;taxDocs=null;taxHistory=null;render()
+        val selectedMonth=taxMonth;val selected=taxSelected
+        taxJob=host.lifecycleScope.launch{
+            try{
+                val docs=PmsTaxDocument.decode(store.purchase("TAX_LIST",null,mapOf("month" to selectedMonth.toString())))
+                if(!isAttachedToWindow||!sessionValid()||!taxMode||selectedMonth!=taxMonth)return@launch
+                taxDocs=docs
+                if(selected!=null){
+                    taxSelected=docs.firstOrNull{it.id==selected.id}
+                    if(taxSelected!=null)taxHistory=PmsTaxHistory.decode(store.purchase("TAX_HISTORY",null,mapOf("entryId" to selected.id)))
+                }
+            }catch(e:Exception){if(e is CancellationException)throw e;taxError=e.message?.take(160)?:"Tax evidence unavailable"}
+            finally{if(isAttachedToWindow&&taxMode&&selectedMonth==taxMonth){taxLoading=false;render()}}
+        }
+    }
+    private fun renderTaxEvidence(){
+        val selected=taxSelected
+        views.addView(card().apply{
+            addView(button(if(selected==null)"‹ Expenses" else "‹ Tax documents",false){
+                if(selected==null){taxMode=false;taxJob?.cancel();render()}
+                else{taxSelected=null;loadTaxEvidence()}
+            })
+            addView(label("Tax evidence register",20f,true,teal))
+            addView(label("User-declared supporting evidence only. Not statutory tax computation, ITC claim or filing. Do not re-enter rent GST / RCM.",13f,color=muted))
+            if(selected==null)addView(monthSelector(taxMonth){taxMonth=it;loadTaxEvidence()})
+            if(taxError!=null)addView(label(taxError.orEmpty(),13f,color=amber))
+            if(taxLoading)addView(label("Loading documents…",13f,color=muted))
+            if(!taxLoading)addView(button("Refresh",false){loadTaxEvidence()})
+            if(writable&&selected==null)addView(button("Record tax document"){taxInput()})
+        })
+        if(selected!=null){
+            views.addView(card().apply{
+                addView(label(selected.documentRef+" · "+selected.kind.display,16f,true))
+                addView(label("Declared ${money(selected.amount)} · Settled ${money(selected.paid)}",14f))
+                taxHistory?.settlements?.forEach{p->
+                    addView(label("${p.date} · ${money(p.amount)} · ${p.method} · ${p.reference}"+if(p.voided)" [VOIDED]" else "",13f))
+                    if(writable&&!p.voided)addView(button("Void settlement",false){taxCorrection(selected,p)})
+                }
+                taxHistory?.audit?.forEach{addView(label(it,12f,color=muted))}
+            })
+            return
+        }
+        val docs=taxDocs?:return
+        val active=docs.filterNot{it.cancelled}
+        views.addView(label("${active.size} active documents · Declared ${money(active.sumOf{it.amount})} · Settlement evidence ${money(active.sumOf{it.paid})}",13f,true))
+        if(docs.isEmpty())views.addView(label("No documents recorded for $taxMonth",14f,color=muted))
+        docs.forEach{d->views.addView(card().apply{
+            addView(label(d.kind.display+if(d.cancelled)" [CANCELLED]" else "",15f,true))
+            addView(label("${d.property} · ${d.documentRef} · ${d.date.format(format)}",13f,color=muted))
+            addView(label("${d.party} · Declared ${money(d.amount)}",14f))
+            if(d.kind.payable)addView(label("Recorded settled ${money(d.paid)} · Open ${money(d.open)}",14f,true))
+            if(d.gstin.isNotBlank()||d.section.isNotBlank())addView(label(listOf(d.gstin,d.section).filter{it.isNotBlank()}.joinToString(" · "),12f,color=muted))
+            if(d.note.isNotBlank())addView(label(d.note,12f,color=muted))
+            addView(button("Payments & change history",false){taxSelected=d;loadTaxEvidence()})
+            if(writable&&!d.cancelled){
+                if(d.kind.payable&&d.open>0)addView(button("Record settlement",false){taxSettle(d)})
+                addView(button("Cancel incorrect document",false){taxCorrection(d,null)})
+            }
+        })}
+    }
+    private fun taxAction(action:String,fields:Map<String,Any?>):suspend ()->Unit{
+        val id=UUID.randomUUID().toString()
+        return {store.purchase(action,id,fields);if(isAttachedToWindow&&taxMode)loadTaxEvidence()}
+    }
+    private fun taxInput(){
+        val f=col();val kinds=com.example.bookingregister.finance.domain.FinanceV21TaxEvidencePolicy.Kind.values()
+        val kind=spinner(kinds.map{it.display});val party=edit("Customer, supplier or OTA","",100);val ref=edit("Invoice / document reference","",100)
+        val date=dateField(minOf(taxMonth.atEndOfMonth(),LocalDate.now()));val amount=edit("Tax amount ₹","",18,true)
+        val gstin=edit("Counterparty GSTIN (optional)","",15);val sec=edit("TDS / TCS section","",30);val note=edit("Notes (optional)","",500)
+        f.addView(label(propertyLabel,16f,true));listOf(kind,party,ref,date,amount,gstin,sec,note).forEach{f.addView(it)}
+        saveDialog("Record tax evidence",f){
+            val p=com.example.bookingregister.finance.domain.FinanceV21TaxEvidencePolicy
+            val i=com.example.bookingregister.finance.domain.FinanceV21TaxEvidencePolicy.Input(kinds[kind.selectedItemPosition],propertyLabel,date.text.toString(),ref.text.toString(),party.text.toString(),p.rupeesToPaise(amount.text.toString()),gstin.text.toString(),sec.text.toString(),note.text.toString())
+            require(p.validate(i)==taxMonth.toString()){"Choose a document date in the selected month"}
+            taxAction("TAX_ADD",mapOf("kind" to i.kind.name,"propertyLabel" to i.property,"date" to i.date,"documentRef" to i.documentRef,"party" to i.party,"amountPaise" to i.amountPaise,"gstin" to i.gstin,"section" to i.section,"note" to i.note))
+        }
+    }
+    private fun taxSettle(d:PmsTaxDocument){
+        val f=col();val amt=edit("Amount ₹","",18,true);val date=dateField(LocalDate.now());val method=edit("Method","Bank",40);val ref=edit("Bank / challan reference","",100)
+        f.addView(label("Outstanding ${money(d.open)}",16f,true));listOf(amt,date,method,ref).forEach{f.addView(it)}
+        saveDialog("Record declared settlement",f){
+            val p=com.example.bookingregister.finance.domain.FinanceV21TaxEvidencePolicy
+            val value=p.rupeesToPaise(amt.text.toString());p.requireSettlement(d.kind,d.amount,d.paid,value)
+            require(method.text.toString().trim().length>=2&&ref.text.toString().trim().length>=3){"Payment method and reference required"}
+            taxAction("TAX_SETTLE",mapOf("entryId" to d.id,"amountPaise" to value,"date" to date.text.toString(),"method" to method.text.toString(),"reference" to ref.text.toString()))
+        }
+    }
+    private fun taxCorrection(d:PmsTaxDocument,p:PmsTaxSettlement?){
+        val f=col();val reason=edit("Correction reason (8–240 characters)","",240)
+        f.addView(reason)
+        saveDialog(if(p==null)"Cancel tax evidence" else "Void recorded settlement",f){
+            val why=reason.text.toString().trim();com.example.bookingregister.finance.domain.FinanceV21TaxEvidencePolicy.requireCorrectionReason(why)
+            if(p==null){require(d.paid==0L){"Void recorded settlements before cancelling evidence"};taxAction("TAX_CANCEL",mapOf("entryId" to d.id,"reason" to why))}
+            else taxAction("TAX_VOID",mapOf("entryId" to d.id,"settlementId" to p.id,"reason" to why))
+        }
+    }
     private fun renderLifetimeDues(data:PmsLedgerSnapshot) {
         val today=LocalDate.now()
         val open=data.bills.filter { it.due>0L && !it.date.isAfter(today) }

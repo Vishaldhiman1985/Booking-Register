@@ -32,6 +32,32 @@ describe("native property purchasing and stock",()=>{
         await root.collection("vendors").doc(vendorId).set({hotelRemoteId:"finance-test",propertyKey:"p1",name:"Supplier",typeCodes:["HE0201","HE0403"],archived:false});
     });
     afterAll(async()=>{await deleteApp(app)});
+    test("tax evidence is property-scoped, auditable and separate from cash postings",async()=>{
+        const fields={kind:"OUTPUT_GST",date,documentRef:"TAX-123",party:"Guest",propertyLabel:"Test Hotel",amountPaise:10000,gstin:"",section:"",note:"Declared evidence"};
+        const before=(await root.collection("payments").get()).size;
+        await expect(invoke("TAX_ADD",fields,randomUUID(),"staff")).rejects.toThrow();
+        const created=await invoke("TAX_ADD",fields);
+        await expect(invoke("TAX_ADD",fields)).rejects.toThrow();
+        const {id}=created;
+        const credit=await invoke("TAX_ADD",{...fields,kind:"INPUT_GST"});
+        const settlement={entryId:id,amountPaise:4000,date,method:"Bank",reference:"Challan 123"};
+        await expect(invoke("TAX_SETTLE",{...settlement,entryId:credit.id})).rejects.toThrow();
+        await expect(invoke("TAX_SETTLE",{...settlement,amountPaise:10001})).rejects.toThrow();
+        const payment=await invoke("TAX_SETTLE",settlement);
+        await expect(invoke("TAX_SETTLE",settlement)).rejects.toThrow();
+        await expect(invoke("TAX_CANCEL",{entryId:id,reason:"Document was wrong"})).rejects.toThrow();
+        const list=await executePmsFinance(db,"owner",{...scope,action:"TAX_LIST",month:m}) as any;
+        expect(list.entries.find((e:any)=>e.id===id).settledPaise).toBe(4000);
+        const other=await executePmsFinance(db,"owner",{...scope,propertyKey:"p2",action:"TAX_LIST",month:m}) as any;
+        expect(other.entries).toHaveLength(0);
+        await invoke("TAX_VOID",{entryId:id,settlementId:payment.id,reason:"Incorrect payment reference"});
+        await invoke("TAX_CANCEL",{entryId:id,reason:"Document was wrong"});
+        const history=await executePmsFinance(db,"owner",{...scope,action:"TAX_HISTORY",entryId:id}) as any;
+        expect(history.settlements[0].voided).toBe(true);
+        expect(history.history.map((x:any)=>x.action)).toEqual(expect.arrayContaining(["EVIDENCE_ADDED","SETTLEMENT_RECORDED","SETTLEMENT_VOIDED","EVIDENCE_CANCELLED"]));
+        expect((await root.collection("payments").get()).size).toBe(before);
+        await expect(invoke("TAX_ADD",{...fields,kind:"TDS_WITHHELD"})).rejects.toThrow();
+    },30000);
     test("quantity policy rejects over-receipt and separates departments and packaging",()=>{
         const base={itemId:"rice",name:"Rice",unit:"kg",department:"Kitchen",quantity:q(10),received:0,unavailable:0};
         expect(()=>receiveLines([base],[{itemId:"rice",received:q(11),unavailable:false}],true)).toThrow();
