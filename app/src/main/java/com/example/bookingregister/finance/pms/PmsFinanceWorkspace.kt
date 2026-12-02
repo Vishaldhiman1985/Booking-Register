@@ -71,7 +71,18 @@ internal class PmsFinanceWorkspace(
     private val red = Color.parseColor("#D36459")
     private val catalog by lazy { PmsFinanceCatalog(host.applicationContext) }
     private val views = col()
-    private val nav = col()
+    private val nav = row()
+    private val scroll = ScrollView(host).apply { isFillViewport=true }
+    private val contentFrame=FrameLayout(host)
+    private val addExpense=MaterialButton(host).apply {
+        text="+";textSize=26f;contentDescription="Add expense";cornerRadius=dp(28)
+        backgroundTintList=ColorStateList.valueOf(teal);setTextColor(Color.WHITE)
+        minWidth=0; minimumWidth=0;setPadding(0,0,0,0);visibility=View.GONE
+        setOnClickListener{snapshot?.let{expenseForm(it)}}
+    }
+    private var selectedEmployee:String?=null
+    private var vendorQuery=""
+    private var orderFilterOpen=false
     private var people: PmsPeopleSnapshot? = null
     private var peopleLoading=false
     private var peopleError:String?=null
@@ -138,8 +149,11 @@ internal class PmsFinanceWorkspace(
 
     init {
         orientation = VERTICAL
-        addView(nav, LinearLayout.LayoutParams(-1, -2))
-        addView(views, LinearLayout.LayoutParams(-1, -2))
+        scroll.addView(views, FrameLayout.LayoutParams(-1,-2))
+        contentFrame.addView(scroll,FrameLayout.LayoutParams(-1,-1))
+        contentFrame.addView(addExpense,FrameLayout.LayoutParams(dp(56),dp(56),Gravity.BOTTOM or Gravity.END).apply{bottomMargin=dp(12);marginEnd=dp(12)})
+        addView(contentFrame, LinearLayout.LayoutParams(-1,0,1f))
+        addView(nav, LinearLayout.LayoutParams(-1,-2))
         renderNav()
         render()
     }
@@ -182,19 +196,32 @@ internal class PmsFinanceWorkspace(
         super.onDetachedFromWindow()
     }
 
+    private fun navigate(name:String) {
+        section=name;statementVendor=null;selectedEmployee=null;attendanceEmployee=null;peopleMode="Employees";pendingOnly=false;duesOnly=false
+        taxMode=false;taxJob?.cancel();bridgeMode=false;auditMode=false;bridgeJob?.cancel()
+        if(name=="Purchase"){purchaseMode="Orders";orderFilterOpen=false}
+        onSection(name);renderNav();scroll.scrollTo(0,0)
+        if(name in listOf("Catalog","Expenses","Purchase"))loadCatalogDefaults()
+        if(name in listOf("Expenses","Manpower","Fixed costs","Business health")&&people==null)loadPeople() else render()
+    }
     private fun renderNav() {
         nav.removeAllViews()
-        for (names in listOf(listOf("Expenses","Purchase","Vendors","Catalog"), listOf("Manpower","Fixed costs","Business health"))) {
-            val group=row()
-            for(name in names) group.addView(button(name, section == name) {
-                section=name;statementVendor=null;pendingOnly=false;duesOnly=false;taxMode=false;taxJob?.cancel();bridgeMode=false;auditMode=false;bridgeJob?.cancel()
-                if(name=="Purchase")purchaseMode="Orders"
-                onSection(name);renderNav()
-                if(name in listOf("Catalog","Expenses","Purchase"))loadCatalogDefaults()
-                if(name in listOf("Expenses","Manpower","Fixed costs","Business health"))loadPeople() else render()
-            }.apply { textSize=11f;setPadding(dp(3),paddingTop,dp(3),paddingBottom);minWidth=0 }, LinearLayout.LayoutParams(0,-2,1f))
-            nav.addView(group)
+        nav.setBackgroundColor(Color.WHITE)
+        listOf("Expenses" to "▤","Purchase" to "▦","Vendors" to "▣","Manpower" to "♙","Business health" to "▥").forEach { (name,icon) ->
+            val active=section==name || (name=="Expenses"&&section in listOf("Catalog","Fixed costs"))
+            nav.addView(label(icon+"\n"+if(name=="Business health")"Reports" else name,11f,active,if(active)teal else muted).apply {
+                gravity=Gravity.CENTER; minimumHeight=dp(58);setPadding(0,dp(6),0,dp(6))
+                background=GradientDrawable().apply{setColor(if(active)Color.parseColor("#E8F5F2") else Color.WHITE);cornerRadius=dp(10).toFloat()}
+                setOnClickListener{navigate(name)}
+                contentDescription=if(name=="Business health")"Reports" else name
+            },LinearLayout.LayoutParams(0,-2,1f))
         }
+    }
+    private fun financeMenu(){
+        val names=listOf("Catalog","Fixed costs","Tax evidence register","Refresh accounts")
+        AlertDialog.Builder(host).setTitle("Finance settings").setItems(names.toTypedArray()){_,i->
+            when(i){0->navigate("Catalog");1->navigate("Fixed costs");2->{navigate("Expenses");taxMode=true;taxMonth=month;taxSelected=null;loadTaxEvidence()};3->retry()}
+        }.show()
     }
 
     private fun loadPeople() {
@@ -236,10 +263,16 @@ internal class PmsFinanceWorkspace(
     }
     private fun render() {
         views.removeAllViews()
+        addExpense.visibility=if(section=="Expenses"&&writable&&snapshot!=null&&sessionValid()&&!taxMode&&!duesOnly&&!pendingOnly)View.VISIBLE else View.GONE
+        views.setPadding(dp(8),dp(6),dp(8),if(addExpense.visibility==View.VISIBLE)dp(78) else dp(8))
         if (!sessionValid()) {
             views.addView(card().apply { addView(label("Finance access expired", 16f)); addView(button("Reconnect") { retry() }) })
             return
         }
+        views.addView(row().apply{
+            addView(label(when(section){"Business health"->"Reports";"Purchase"->"Purchasing";else->section},24f,true),LinearLayout.LayoutParams(0,-2,1f))
+            addView(label("⋮",24f,true,teal).apply{minimumWidth=dp(44);gravity=Gravity.CENTER;contentDescription="Finance settings";setOnClickListener{financeMenu()}})
+        })
         if (section == "Catalog") { renderCatalog(); return }
         val data = snapshot
         if (data == null) {
@@ -277,7 +310,32 @@ internal class PmsFinanceWorkspace(
 
     private fun renderPeople(p:PmsPeopleSnapshot) {
         val staff=section=="Manpower"
+        if(staff&&peopleMode=="Employees"&&selectedEmployee==null){
+            views.addView(row().apply{
+                addView(label("${p.employees.size} staff",21f,true),LinearLayout.LayoutParams(0,-2,1f))
+                if(writable)addView(button("+ Staff",false){employeeForm(null)})
+            })
+            views.addView(label("Staff · Attendance · Salary",13f,color=muted))
+            p.employees.groupBy{it.department}.toSortedMap().forEach{(department,employees)->
+                views.addView(card().apply{
+                    background=GradientDrawable().apply{setColor(Color.parseColor("#E8F5F2"));cornerRadius=dp(12).toFloat()}
+                    addView(row().apply{addView(label(department,16f,true,teal),LinearLayout.LayoutParams(0,-2,1f));addView(label("${employees.size} staff",13f,true,teal))})
+                })
+                employees.sortedBy{it.name.lowercase()}.forEach{e->views.addView(card().apply{
+                    addView(row().apply{
+                        addView(col().apply{addView(label(e.name,17f,true));addView(label(e.role,13f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
+                        addView(label("›",24f,true,teal))
+                    })
+                    setOnClickListener{selectedEmployee=e.id;scroll.scrollTo(0,0);render()}
+                })}
+            }
+            views.addView(row().apply{
+                listOf("Salary ledger","Advances").forEach{mode->addView(button(mode,false){peopleMode=mode;render()},LinearLayout.LayoutParams(0,-2,1f))}
+            })
+            return
+        }
         views.addView(card().apply {
+            if(staff)addView(button("‹ Staff directory",false){peopleMode="Employees";selectedEmployee=null;attendanceEmployee=null;render()})
             addView(label(if(staff)"Manpower & salary" else "Fixed recurring expenses",19f,true))
             addView(monthSelector(peopleMonth){peopleMonth=it;render()})
             addView(button("Refresh accounts",false){loadPeople()})
@@ -296,20 +354,21 @@ internal class PmsFinanceWorkspace(
             return
         }
         if(staff&&peopleMode=="Employees"){
-            for(e in p.employees.sortedBy{it.name.lowercase()})views.addView(card().apply {
+            for(e in p.employees.filter{it.id==selectedEmployee}.sortedBy{it.name.lowercase()})views.addView(card().apply {
                 val term=e.term(peopleMonth)
                 addView(label(e.name,18f,true));addView(label("${e.role} · ${e.department} · Joined ${e.joined}",13f))
                 if(e.exit!=null)addView(label("Last working day ${e.exit}",13f))
                 if(e.exitReview!=null)addView(label("Approved company exit benefit · ${e.exitReview.companyDays} days · ${money(e.exitReview.companyAmount)}",13f,true))
-                else if(writable)addView(button("Review final settlement",false){exitReviewForm(e,p)})
+                
                 if(term!=null)addView(label("Monthly salary ${money(term.monthly)} · Pay day ${term.payDay} · Credits ${term.rest}",14f))
                 if(writable){
-                    if(e.exit==null){
-                        addView(button("Revise salary terms",false){employeeForm(e)})
-                        addView(button("Record last working day",false){exitForm(e)})
-                    }
-                    addView(button("Record salary advance",false){advanceForm(e)})
-                    addView(button("Add bonus",false){bonusForm(e)})
+                    addView(button("Staff actions  ⋮",false){
+                        val actions=mutableListOf<Pair<String,()->Unit>>()
+                        if(e.exitReview==null)actions.add("Review final settlement" to {exitReviewForm(e,p)})
+                        if(e.exit==null){actions.add("Revise salary terms" to {employeeForm(e)});actions.add("Record last working day" to {exitForm(e)})}
+                        actions.add("Record salary advance" to {advanceForm(e)});actions.add("Add bonus" to {bonusForm(e)})
+                        AlertDialog.Builder(host).setTitle(e.name).setItems(actions.map{it.first}.toTypedArray()){_,i->actions[i].second()}.show()
+                    })
                     if(term!=null&&p.charges.none{it.sourceId==e.id&&it.period==peopleMonth&&it.kind=="SALARY"}){
                         val draft=p.salaryDrafts.firstOrNull{it.sourceId==e.id&&it.period==peopleMonth}
                         if(draft!=null)addView(label("Unissued salary draft · ${money(draft.gross)}",13f,true))
@@ -640,8 +699,6 @@ internal class PmsFinanceWorkspace(
 
     private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
         if(bridgeMode){if(auditMode)renderAuditReview(data,p) else renderProfitBridge(data,p);return}
-        views.addView(button("Departmental profitability review",false){bridgeMode=true;auditMode=false;loadProfitBridge()})
-        views.addView(button("Audit integrity review",false){bridgeMode=true;auditMode=true;loadProfitBridge()})
         val property=reportSource.propertyNames.keys.single()
         val today=LocalDate.now()
         fun row(id:String,date:LocalDate,period:YearMonth,amount:Long,source:String,department:String,type:String):RecordedBill {
@@ -663,6 +720,8 @@ internal class PmsFinanceWorkspace(
         val reportHost=LinearLayout(host).apply { orientation=VERTICAL }
         views.addView(reportHost,LinearLayout.LayoutParams(-1,-2))
         report.renderInto(reportHost)
+        views.addView(button("Departmental profitability review",false){bridgeMode=true;auditMode=false;loadProfitBridge()})
+        views.addView(button("Audit integrity review",false){bridgeMode=true;auditMode=true;loadProfitBridge()})
     }
 
     private fun loadProfitBridge(){
@@ -897,40 +956,54 @@ internal class PmsFinanceWorkspace(
         listOf("Total bills" to totals.billed, "Settled" to totals.paid,
             "Dues" to Math.addExact(totals.due,taxDue)).forEachIndexed { i, entry ->
             summary.addView(col().apply {
-                addView(label(entry.first, 12f, color = muted))
-                addView(label(money(entry.second), 17f, true, if(i==2) red else if(i==1) teal else ink))
+                gravity=Gravity.CENTER
+                setPadding(dp(2),dp(8),dp(2),dp(8))
+                addView(label(entry.first+(if(i==2)" ›" else ""), 12f, color = if(i==2)red else muted))
+                addView(label(money(entry.second), 15f, true, if(i==2) red else if(i==1) teal else ink).apply{gravity=Gravity.CENTER})
+                if(i==2){
+                    background=GradientDrawable().apply{setColor(Color.parseColor("#FDEBEC"));cornerRadius=dp(12).toFloat()}
+                    setOnClickListener{duesOnly=true;loadPeople();render()}
+                }
             }, LinearLayout.LayoutParams(0,-2,1f))
         }
         controls.addView(summary)
         if(writable&&periodMode=="Month"&&month<YearMonth.now())controls.addView(button("Provisional period controls",false){periodReview(month)})
-        controls.addView(button("Payments & Dues · Lifetime",false) {
-            duesOnly=true
-            loadPeople()
-        })
+
         if(accounts==null)controls.addView(label("Supplier totals only until property accounts load.",12f,color=red))
         else {
-            controls.addView(label("Rent GST / RCM outstanding ${money(taxDue)} · Excluded from total bills",12f,color=muted))
+            controls.addView(label("${money(selected.sumOf{it.due})} vendor · ${money(selectedCharges.sumOf{it.due})} salary / recurring · ${money(taxDue)} rent GST / RCM",12f,color=muted))
             if(legacy)controls.addView(label("Earlier staging landlord GST was bundled with rent. Those recorded balances remain unchanged pending review.",12f,color=amber))
         }
         val advanceDate=minOf(to,LocalDate.now())
         val staffAdvances=accounts?.employeeAdvancesAsOf(advanceDate)
-        if(accounts!=null)controls.addView(label(if(staffAdvances==null)"Historical staff advances unavailable for older undated allocations" else "Staff advances · ${money(staffAdvances.sumOf{it.available})}",13f,color=muted))
         val available=PmsFinanceLedger.availableVendorAdvances(data,advanceDate)
-        controls.addView(button("Vendor advances · ${money(available.fold(0L){a,v->Math.addExact(a,v.available)})}",false) {
+        val pending = data.bills.count { it.stockPending }
+        val tiles=row()
+        tiles.addView(card().apply{
+            background=GradientDrawable().apply{setColor(Color.parseColor("#E5F1FC"));cornerRadius=dp(12).toFloat()}
+            addView(label("Pending quantities",14f,true));addView(label("$pending pending · All periods",12f,color=muted))
+            setOnClickListener{pendingOnly=!pendingOnly;render()}
+        },LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+        val advanceTotal=available.sumOf{it.available}+(staffAdvances?.sumOf{it.available}?:0L)
+        tiles.addView(card().apply{
+            background=GradientDrawable().apply{setColor(Color.parseColor("#FFF4DB"));cornerRadius=dp(12).toFloat()}
+            addView(label("Advance paid",14f,true));addView(label(if(staffAdvances==null)"Vendor "+money(advanceTotal)+" · Staff —" else money(advanceTotal)+" available",12f,color=muted))
+            setOnClickListener {
             val detail=col()
             detail.addView(label("Available on ${advanceDate.format(format)}",16f,true))
             for((id,rows) in available.groupBy{it.vendorId})detail.addView(label(
                 (data.vendors.firstOrNull{it.id==id}?.name ?: "Vendor")+
                 " · "+money(rows.fold(0L){a,v->Math.addExact(a,v.available)}),14f))
             if(available.isEmpty())detail.addView(label("No unallocated vendor advances",14f))
+            if(staffAdvances!=null)staffAdvances.forEach{a->detail.addView(label(a.name+" · "+money(a.available),14f))}
+            else detail.addView(label("Staff advance balances unavailable",13f,color=muted))
             AlertDialog.Builder(host).setTitle("Advance paid").setView(ScrollView(host).apply{addView(detail)})
                 .setPositiveButton("Close",null).show()
-        })
-        controls.addView(button("Tax evidence register",false){taxMode=true;taxMonth=month;taxSelected=null;loadTaxEvidence()})
-        val pending = data.bills.count { it.stockPending }
-        if (pending > 0) controls.addView(button(if(pendingOnly)"‹ All expenses" else "Stock pending · $pending",false) {
-            pendingOnly=!pendingOnly;render()
-        })
+            }
+        },LinearLayout.LayoutParams(0,-2,1f))
+        controls.addView(tiles)
+        controls.addView(label("Advances as of ${advanceDate.format(format)} · Vendors ${money(available.sumOf{it.available})} · Staff ${staffAdvances?.let{money(it.sumOf{a->a.available})}?:"—"}",12f,color=muted))
+        if(pendingOnly)controls.addView(button("‹ All expenses",false){pendingOnly=false;render()})
         val pendingInvoices=purchaseOrders.orEmpty().filter{it.status=="PENDING_INVOICE"}
         if(pendingInvoices.isNotEmpty())controls.addView(button("Pending invoices · ${pendingInvoices.size}",false){
             val f=col()
@@ -941,12 +1014,15 @@ internal class PmsFinanceWorkspace(
             }
             dialog=AlertDialog.Builder(host).setTitle("Pending purchase invoices").setView(ScrollView(host).apply{addView(f)}).setPositiveButton("Close",null).create().also{it.show()}
         })
-        if (writable) controls.addView(button("+ Add expense") { expenseForm(data) })
         views.addView(controls)
         if(!pendingOnly){
             views.addView(row().apply{
+                addView(label("Recent activity",21f,true),LinearLayout.LayoutParams(0,-2,1f))
+                addView(button(if(allActivity)"Show less" else "View all ›",false){allActivity=!allActivity;render()})
+            })
+            views.addView(row().apply{
                 listOf("All","Bills","Payments","Advances").forEach{mode->
-                    addView(button(mode,activityMode==mode){activityMode=mode;allActivity=false;render()},LinearLayout.LayoutParams(0,-2,1f))
+                    addView(button(mode,activityMode==mode){activityMode=mode;allActivity=false;render()}.apply{textSize=12f;minWidth=0;minimumWidth=0;setPadding(dp(2),0,dp(2),0);maxLines=1},LinearLayout.LayoutParams(0,-2,1f))
                 }
             })
             if(activityMode!="Bills"){
@@ -956,27 +1032,38 @@ internal class PmsFinanceWorkspace(
                 for(e in if(allActivity)events else events.take(6))views.addView(card().apply{
                     val sign=if(e.kind in listOf("PAYMENT","ADVANCE","ADJUSTMENT"))"−" else "+"
                     val tint=if(e.kind=="PAYMENT")teal else if(e.kind=="ADVANCE")amber else ink
-                    addView(label(e.title+" · "+sign+money(e.amount),16f,true,tint))
-                    addView(label("${e.date.format(format)} · ${e.detail}",13f,color=muted))
+                    addView(row().apply{
+                        addView(label(when(e.kind){"PAYMENT"->"↘";"ADVANCE","ADJUSTMENT"->"↔";else->"▤"},22f,true,tint).apply{minimumWidth=dp(30)})
+                        addView(col().apply{setPadding(0,0,0,0);addView(label(e.title,15f,true));addView(label("${e.detail} · ${e.date.format(format)}",12f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
+                        addView(label(sign+money(e.amount)+"  ›",14f,true,tint))
+                    })
+                    val details=col().apply{
+                    addView(label(e.title,18f,true));addView(label("${e.date.format(format)} · ${e.detail} · "+sign+money(e.amount),14f))
+
                     if(e.kind=="ADJUSTMENT")addView(label("No new cash payment",12f,color=muted))
                     val bill=data.bills.firstOrNull{it.id==e.billId}
                     val charge=accounts?.charges?.firstOrNull{it.id==e.chargeId}
                     if(bill!=null){
                         addView(label("Bill due ${money(bill.due)}",13f,true))
-                        if(writable&&bill.due>0)addView(button("Record payment",false){paymentForm(bill)})
-                        if(writable&&bill.stockPending)addView(button("Enter received quantities",false){directStockForm(bill)})
-                        if(writable&&e.kind=="BILL"&&!bill.notes.startsWith("Purchase Order · "))setOnLongClickListener{manualCorrection(bill);true}
+                        if(writable&&bill.due>0)addView(button("Record payment",false){dialog?.dismiss();paymentForm(bill)})
+                        if(writable&&bill.stockPending)addView(button("Enter received quantities",false){dialog?.dismiss();directStockForm(bill)})
+                        if(writable&&e.kind=="BILL"&&!bill.notes.startsWith("Purchase Order · "))addView(button("Correct manual expense",false){dialog?.dismiss();manualCorrection(bill)})
                     }
-                    if(charge!=null&&writable&&charge.due>0)addView(button("Record payment",false){peoplePayment(charge,false)})
+                    if(charge!=null&&writable&&charge.due>0)addView(button("Record payment",false){dialog?.dismiss();peoplePayment(charge,false)})
                     if(writable&&e.id.startsWith("people-payment:")){
                         val pid=e.id.removePrefix("people-payment:")
                         val payment=accounts?.payments?.firstOrNull{(it.groupId?:it.id)==pid&&it.reversedOn==null}
-                        if(payment!=null)addView(button("Correct recorded payment",false){peopleReversal(payment.sourceId,pid,null)})
+                        if(payment!=null)addView(button("Correct recorded payment",false){dialog?.dismiss();peopleReversal(payment.sourceId,pid,null)})
                     }
                     if(writable&&e.id.startsWith("employee-advance:")){
                         val aid=e.id.removePrefix("employee-advance:")
                         val advance=accounts?.advances?.firstOrNull{it.id==aid&&it.reversedOn==null&&it.available==it.amount}
-                        if(advance!=null)addView(button("Correct recorded advance",false){peopleReversal(advance.sourceId,null,aid)})
+                        if(advance!=null)addView(button("Correct recorded advance",false){dialog?.dismiss();peopleReversal(advance.sourceId,null,aid)})
+                    }
+                    }
+                    setOnClickListener{
+                        (details.parent as? ViewGroup)?.removeView(details)
+                        dialog=AlertDialog.Builder(host).setTitle("Activity details").setView(ScrollView(host).apply{addView(details)}).setPositiveButton("Close",null).create().also{it.show()}
                     }
                 })
                 if(events.isEmpty())views.addView(label("No transactions in this period",14f,color=muted))
@@ -1278,28 +1365,35 @@ internal class PmsFinanceWorkspace(
             renderStatement(data, selected)
             return
         }
-        views.addView(card().apply {
-            addView(label("Vendors",19f,true))
-            if (writable) addView(button("+ Add vendor") { vendorForm(null) })
-            addView(label("${data.vendors.count { !it.archived }} active · ${data.vendors.count { it.archived }} archived",12f,color=muted))
+        views.addView(row().apply{
+            addView(label("Suppliers and landlords",13f,color=muted),LinearLayout.LayoutParams(0,-2,1f))
+            if(writable)addView(button("+ Add vendor",false){vendorForm(null)})
         })
-        for (vendor in data.vendors.sortedWith(compareBy<PmsVendor> { it.archived }.thenBy { it.name.lowercase() })) {
-            val due = data.bills.filter { it.vendorId == vendor.id }.sumOf { it.due }
-            views.addView(card().apply {
-                addView(label(vendor.name,18f,true))
-                if (vendor.phone.isNotBlank()) addView(label(vendor.phone,13f,color=muted))
-                addView(label(if(vendor.archived) "Archived" else if(vendor.typeCodes.isEmpty()) "Assign expense types" else "${vendor.typeCodes.size} expense types",13f,color=muted))
-                addView(label("Due ${money(due)}",16f,true,if(due>0L) red else teal))
-                addView(label("Advance available ${money(data.advances.filter{it.vendorId==vendor.id}.fold(0L){a,v->Math.addExact(a,v.available)})}",13f,color=teal))
-                val actions = row()
-                actions.addView(button("Statement",false) {
-                    statementVendor=vendor.id; statementFrom=null; statementTo=null; render()
-                },LinearLayout.LayoutParams(0,-2,1f))
-                if (writable) actions.addView(button("Edit",false) { vendorForm(vendor) }, LinearLayout.LayoutParams(0,-2,1f))
-                addView(actions)
-                if(writable && due>0L) addView(button("Pay ${vendor.name}",false) { vendorPaymentForm(vendor.id,vendor.name) })
-            })
+        val search=edit("Search vendors",vendorQuery,100)
+        views.addView(search)
+        val results=col()
+        views.addView(results)
+        fun showResults(){
+            results.removeAllViews()
+            val vendors=data.vendors.filter{it.name.contains(vendorQuery,true)}.sortedWith(compareBy<PmsVendor>{it.archived}.thenBy{it.name.lowercase()})
+            results.addView(label("${vendors.size} vendors",13f,true,muted))
+            for(vendor in vendors){
+                val due=data.bills.filter{it.vendorId==vendor.id}.sumOf{it.due}
+                results.addView(card().apply{
+                    addView(row().apply{
+                        addView(col().apply{addView(label(vendor.name,17f,true));addView(label(if(vendor.archived)"Archived" else "Registered vendor",13f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
+                        addView(label(if(due>0)"Due "+money(due) else "No dues",14f,true,if(due>0)red else teal))
+                    })
+                    setOnClickListener{statementVendor=vendor.id;statementFrom=null;statementTo=null;scroll.scrollTo(0,0);render()}
+                })
+            }
         }
+        search.addTextChangedListener(object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){vendorQuery=s.toString();showResults()}
+            override fun afterTextChanged(s:Editable?)=Unit
+        })
+        showResults()
     }
 
     private fun renderStatement(data: PmsLedgerSnapshot,vendor:PmsVendor) {
@@ -1313,6 +1407,7 @@ internal class PmsFinanceWorkspace(
         views.addView(card().apply {
             addView(button("‹ Vendors",false) { statementVendor=null; render() })
             addView(label(vendor.name,21f,true))
+            if(writable)addView(button("Edit vendor",false){vendorForm(vendor)})
             addView(label("Outstanding ${money(due)}",20f,true,red))
             addView(label("Advance available ${money(advances.fold(0L){a,v->Math.addExact(a,v.available)})}",15f,true,teal))
             if(writable && due>0L)
@@ -1588,33 +1683,36 @@ internal class PmsFinanceWorkspace(
 
     // Purchasing stays within the Finance footer host.
     private fun renderPurchases(data:PmsLedgerSnapshot) {
-        views.addView(card().apply {
-            addView(label("Purchasing",20f,true))
-            if(writable)addView(button("+ Create new order"){orderForm(data)})
-            addView(button("Monthly stock  ›",false) {
-                purchaseMode="Stock";stockMonth=YearMonth.now();loadStock()
-            })
-        })
+        if(writable)views.addView(button("+ Create new order"){orderForm(data)})
+        views.addView(button("Monthly stock  ›",false){purchaseMode="Stock";stockMonth=YearMonth.now();loadStock()})
         val orders=purchaseOrders
         if(orders==null){
-            views.addView(card().apply {
-                addView(label(if(purchaseError)"Purchasing sync unavailable" else "Syncing orders…",14f,color=muted))
-                if(purchaseError)addView(button("Retry",false){retry()})
-            });return
+            views.addView(label(if(purchaseError)"Purchasing sync unavailable" else "Syncing orders…",14f,color=muted))
+            if(purchaseError)views.addView(button("Retry",false){retry()})
+            return
         }
-        val statuses=listOf("Pending delivery" to "PENDING_DELIVERY","Short delivery" to "SHORT_DELIVERY",
-            "Pending invoice" to "PENDING_INVOICE","Delivered" to "DELIVERED","Cancelled" to "CANCELLED")
-        views.addView(card().apply {
-            for(pair in statuses.chunked(2)){
-                val r=row()
-                pair.forEach { (name,status) ->
-                    r.addView(button("$name · ${orders.count{it.status==status}}",orderFilter==name) {
-                        orderFilter=name;render()
-                    },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=dp(4) })
-                }
-                addView(r)
+        val statuses=listOf("Pending delivery" to "PENDING_DELIVERY","Pending invoice" to "PENDING_INVOICE","Short delivery" to "SHORT_DELIVERY","Delivered" to "DELIVERED","Cancelled" to "CANCELLED")
+        if(!orderFilterOpen){
+            views.addView(label("Orders to complete",20f,true))
+            views.addView(label("${orders.count{it.status in listOf("PENDING_DELIVERY","PENDING_INVOICE","SHORT_DELIVERY")}} orders need attention",13f,color=muted))
+            fun tile(name:String,status:String,fill:String,tint:String,subtitle:String)=card().apply{
+                background=GradientDrawable().apply{setColor(Color.parseColor(fill));cornerRadius=dp(14).toFloat()}
+                addView(label(orders.count{it.status==status}.toString()+"  ›",28f,true,Color.parseColor(tint)))
+                addView(label(name,16f,true));addView(label(subtitle,12f,color=muted))
+                setOnClickListener{orderFilter=name;orderFilterOpen=true;scroll.scrollTo(0,0);render()}
             }
-        })
+            views.addView(row().apply{
+                addView(tile("Pending delivery","PENDING_DELIVERY","#E5F1FC","#22649A","Awaiting goods"),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+                addView(tile("Pending invoice","PENDING_INVOICE","#FFF4DB","#996300","Awaiting bill"),LinearLayout.LayoutParams(0,-2,1f))
+            })
+            views.addView(tile("Short delivery","SHORT_DELIVERY","#FDEBEC","#B73543","Missing items"))
+            views.addView(label("Order history",20f,true))
+            views.addView(tile("Delivered","DELIVERED","#E3F5E9","#257247","Completed orders & bill references"))
+            views.addView(button("Cancelled orders · ${orders.count{it.status=="CANCELLED"}}",false){orderFilter="Cancelled";orderFilterOpen=true;render()})
+            return
+        }
+        views.addView(button("‹ Orders",false){orderFilterOpen=false;render()})
+        views.addView(label(orderFilter,20f,true))
         val selected=orders.filter { it.status==statuses.firstOrNull { s->s.first==orderFilter }?.second }
         if(selected.isEmpty())views.addView(card().apply{addView(label("No $orderFilter orders",14f,color=muted))})
         selected.forEach { order ->

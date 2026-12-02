@@ -54,7 +54,7 @@ internal class PmsFinancePage(
     private val selectedKey: () -> String?,
     private val rememberKey: (String) -> Unit,
     private val initialSection:String="Expenses"
-) : ScrollView(host) {
+) : LinearLayout(host) {
     private val teal = Color.parseColor("#278C83")
     private val ink = Color.parseColor("#202B39")
     private val muted = Color.parseColor("#596574")
@@ -63,7 +63,7 @@ internal class PmsFinancePage(
     private val uid = auth.currentUser?.uid
     private val body = LinearLayout(host).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(16), dp(16), dp(20))
+        setPadding(dp(12), dp(4), dp(12), 0)
     }
     private var loadJob: Job? = null
     private var activeProperty: PmsFinanceProperty? = null
@@ -81,9 +81,9 @@ internal class PmsFinancePage(
     }
 
     init {
-        isFillViewport = true
+        orientation = VERTICAL
         setBackgroundColor(Color.parseColor("#F5F7F8"))
-        addView(body, FrameLayout.LayoutParams(-1, -2))
+        addView(body, LinearLayout.LayoutParams(-1, -1))
     }
 
     override fun onAttachedToWindow() {
@@ -173,21 +173,20 @@ internal class PmsFinancePage(
         body.removeAllViews()
         val heading = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(label("Finance", 25f, ink, true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(button("Refresh").apply { setOnClickListener { load() } })
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(button("‹ Booking").apply { textSize=12f; setOnClickListener { host.onBackPressedDispatcher.onBackPressed() } })
         }
-        body.addView(heading)
-        val propertyCard = card()
-        propertyCard.addView(label("Property", 13f, muted))
         val selection = Spinner(host).apply {
             adapter = ArrayAdapter(host, android.R.layout.simple_spinner_dropdown_item, choices.map { it.label })
             setSelection(choices.indexOfFirst { it.key == selectedKey() }.takeIf { it >= 0 } ?: 0)
-            minimumHeight = dp(48)
+            minimumHeight = dp(44)
+            contentDescription = "Select finance property"
         }
-        propertyCard.addView(selection)
-        body.addView(propertyCard)
+        heading.addView(selection, LinearLayout.LayoutParams(0,-2,1f))
+        heading.addView(button("↻").apply { contentDescription="Refresh Finance"; setOnClickListener { load() } })
+        body.addView(heading)
         val detail = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(detail)
+        body.addView(detail, LinearLayout.LayoutParams(-1,0,1f))
         selection.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -208,19 +207,6 @@ internal class PmsFinancePage(
     private fun showProperty(detail: LinearLayout, property: PmsFinanceProperty) {
         activeProperty = property
         detail.removeAllViews()
-        val snapshot = raw ?: return
-        val now = Calendar.getInstance()
-        val period = RevenuePeriod.month(now.get(Calendar.YEAR), now.get(Calendar.MONTH))
-        val facts = PmsFinanceBookingFacts.read(snapshot, hotelId, property, period)
-        val financialCard = card()
-        financialCard.addView(label(SimpleDateFormat("MMMM yyyy", Locale.ENGLISH).format(now.time), 13f, muted, true))
-        val currency = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply { maximumFractionDigits = 2 }
-        financialCard.addView(label("Room revenue", 14f, muted))
-        financialCard.addView(label(currency.format(facts.roomRevenue), 26f, teal, true))
-        financialCard.addView(label("Room nights  ${facts.roomNights} / ${facts.availableNights}    ·    Occupancy  ${facts.occupancyPercent?.let { "$it%" } ?: "—"}", 14f, ink))
-        financialCard.addView(label("Booking Register · Full month", 12f, muted))
-        detail.addView(financialCard)
-
         val writable = property.remoteId != null || choices.none { it.remoteId != null }
         val user = uid ?: return
         detail.addView(PmsFinanceWorkspace(
@@ -246,7 +232,7 @@ internal class PmsFinancePage(
                     else if(sessionValid()&&activeProperty==property)reportingSource?.period(start,endInclusive,property.key)?:PmsPeriodFacts()
                     else PmsPeriodFacts()
             }
-        ))
+        ), LinearLayout.LayoutParams(-1,-1))
     }
 
     private fun card() = LinearLayout(host).apply {

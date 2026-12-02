@@ -61,6 +61,8 @@ internal class PmsFooterNavigation(
     private val surface = Color.parseColor("#F7F8FA")
     private var installed = false
     private val bookingChildren = content.children.toList()
+    private val header = root.getChildAt(0)
+    private val headerHeight = header.layoutParams.height
     private val originalAccessibility = bookingChildren.associateWith { it.importantForAccessibility }
     private val overlay = FrameLayout(activity).apply {
         setBackgroundColor(surface)
@@ -110,6 +112,8 @@ internal class PmsFooterNavigation(
 
     private fun showBookings() {
         overlay.visibility = View.GONE
+        footer.visibility = View.VISIBLE
+        if(header!==content)header.layoutParams=header.layoutParams.apply{height=headerHeight}
         overlay.removeAllViews()
         bookingChildren.forEach { it.importantForAccessibility = originalAccessibility.getValue(it) }
         back.isEnabled = false
@@ -120,6 +124,9 @@ internal class PmsFooterNavigation(
         overlay.removeAllViews()
         overlay.addView(page, FrameLayout.LayoutParams(-1, -1))
         overlay.visibility = View.VISIBLE
+        val finance=page is com.example.bookingregister.finance.pms.PmsFinancePage
+        footer.visibility = if(finance) View.GONE else View.VISIBLE
+        if(header!==content)header.layoutParams=header.layoutParams.apply{height=if(finance)dp(44) else headerHeight}
         back.isEnabled = true
     }
 
