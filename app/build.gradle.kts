@@ -48,6 +48,9 @@ android {
             System.getenv("ROBOLECTRIC_TEST_HOME")?.takeIf(String::isNotBlank)?.let { home ->
                 it.systemProperty("user.home", home)
             }
+            it.systemProperty("robolectric.dependency.repo.url",
+                System.getenv("ROBOLECTRIC_DEPENDENCY_REPO")?.takeIf(String::isNotBlank)
+                    ?: "https://repo.maven.apache.org/maven2")
         }
     }
 }
