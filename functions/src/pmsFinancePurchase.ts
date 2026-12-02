@@ -181,7 +181,7 @@ function invoiceFields(raw:unknown,order:DocumentData,dateLimit:string) {
 /** Staging-only authenticated transaction handler. No client writes to orders, receipts or counts. */
 export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Promise<unknown>{
     const input=obj(data),hotel=id(input.hotelId),property=id(input.propertyKey),action=str(input.action,30);
-    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST","AUDIT_REVIEW_LIST","RULE_LIST"].includes(action);
+    const read=["PREVIEW","VALUATION","TAX_LIST","TAX_HISTORY","BRIDGE_LIST","AUDIT_REVIEW_LIST","RULE_LIST","ORDER_HISTORY"].includes(action);
     const op=read?"":operationId(input.operationId);
     const hash=read?"":createHash("sha256").update(JSON.stringify(canonical(input))).digest("hex");
     return db.runTransaction(async tx=>{
@@ -566,6 +566,12 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             syncControl(false);
             return finish({id:op,serial:c.serial});
         }
+        if(action==="ORDER_HISTORY"){
+            const orderId=operationId(input.orderId),ref=orders.doc(orderId);
+            if(!(await tx.get(ref)).exists)return precondition("Order not found");
+            const history=await tx.get(ref.collection("deliveryUpdates").orderBy("revision","desc").limit(100));
+            return {updates:history.docs.map(d=>({id:d.id,...d.data(),recordedAt:d.get("recordedAt")?.toMillis()??0}))};
+        }
         if(action==="RECEIVE"||action==="INVOICE"){
             const orderId=operationId(input.orderId),ref=orders.doc(orderId),snap=await tx.get(ref);
             if(!snap.exists)return precondition("Order not found");
@@ -577,18 +583,24 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 if(date<order.date)return invalid("Receipt predates order");
                 const delivery=receiveLines(order.lines,input.lines,order.status==="PENDING_DELIVERY");
                 let status=delivery.status, invoiceAmount:null|number=null;
-                if(input.invoice!=null){
-                    if(status!=="PENDING_INVOICE")return precondition("Finish receiving or resolve shortages before invoicing");
-                    const inv=invoiceFields(input.invoice,order,today()); billForOrder(order,orderId,inv);status="DELIVERED";invoiceAmount=inv.amount;
+                const inv=input.invoice==null?null:invoiceFields(input.invoice,order,today());
+                if(inv&&status==="PENDING_INVOICE"){
+                    if(obj(input.invoice).verified!==true)return invalid("Confirm the amount was checked against the supplier invoice");
+                    billForOrder(order,orderId,inv);status="DELIVERED";invoiceAmount=inv.amount;
                 }
+                if(inv&&status==="CANCELLED")return precondition("No goods received; review the supplier invoice separately");
+                // An invoice entered during a short delivery is evidence only, never a payable.
                 addReceipt(delivery.received,date,"ORDER",orderId);
+                tx.create(ref.collection("deliveryUpdates").doc(op),{...scope,revision:order.revision+1,date,status,invoice:inv,invoiceVerified:inv!=null&&obj(input.invoice).verified===true,received:delivery.received,lines:delivery.lines,recordedAt:stamp,uid});
                 tx.update(ref,{lines:delivery.lines,status,invoiceAmount,revision:order.revision+1,updatedAt:stamp,updatedByUid:uid});
                 if(delivery.received.length)syncControl(true);
                 return finish({id:orderId,status});
             }
             if(order.status!=="PENDING_INVOICE")return precondition("Order is not awaiting invoice");
             const inv=invoiceFields(input.invoice,order,today());
+            if(obj(input.invoice).verified!==true)return invalid("Confirm the amount was checked against the supplier invoice");
             billForOrder(order,orderId,inv);
+            tx.create(ref.collection("deliveryUpdates").doc(op),{...scope,revision:order.revision+1,date:inv.date,status:"DELIVERED",invoice:inv,invoiceVerified:true,received:[],lines:order.lines,recordedAt:stamp,uid});
             tx.update(ref,{status:"DELIVERED",invoiceAmount:inv.amount,revision:order.revision+1,updatedAt:stamp,updatedByUid:uid});
             return finish({id:orderId,status:"DELIVERED"});
         }

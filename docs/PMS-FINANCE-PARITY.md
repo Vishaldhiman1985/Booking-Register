@@ -109,3 +109,6 @@ Restore the original protection against ordinary editing of settled and received
 
 ## Checkpoint 25 — original accounting rule proposal and history
 The original validation policy and tests are retained. Native Catalog now has Accounting Standards & Tax Rules, with pending ledger-mapping and GST/TDS policy-note proposals, future effective dates, source and reason, independent per-type/kind revision sequence and the latest 40 proposals. Proposals are scoped to the selected property, persisted via an authorized idempotent transaction, and never change the global master, tax rates or financial postings. No approval or activation action exists.
+
+## Checkpoint 26 — original delivery invoice evidence and open invoices
+Short deliveries may retain invoice evidence without posting a payable, as in the original. Final closure or later invoice entry requires explicit supplier-invoice amount confirmation. Every new delivery/invoice update retains its receipt date, quantities, cumulative line status and provisional/final invoice evidence in a readable property-scoped history. Pending purchase invoices are now accessible directly from Expenses; short-delivery messages list outstanding quantities and sharing remains initiated by the user. Earlier staging orders have no reconstructed detailed event history.

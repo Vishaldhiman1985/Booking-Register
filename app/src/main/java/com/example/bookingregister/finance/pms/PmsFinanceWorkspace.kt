@@ -906,6 +906,16 @@ internal class PmsFinanceWorkspace(
         if (pending > 0) controls.addView(button(if(pendingOnly)"‹ All expenses" else "Stock pending · $pending",false) {
             pendingOnly=!pendingOnly;render()
         })
+        val pendingInvoices=purchaseOrders.orEmpty().filter{it.status=="PENDING_INVOICE"}
+        if(pendingInvoices.isNotEmpty())controls.addView(button("Pending invoices · ${pendingInvoices.size}",false){
+            val f=col()
+            for(order in pendingInvoices){
+                f.addView(label("${order.number} · ${order.vendorName}",15f,true))
+                f.addView(label("Goods received · invoice not yet posted",12f,color=muted))
+                if(writable)f.addView(button("Add invoice",false){dialog?.dismiss();invoiceForm(order)})
+            }
+            dialog=AlertDialog.Builder(host).setTitle("Pending purchase invoices").setView(ScrollView(host).apply{addView(f)}).setPositiveButton("Close",null).create().also{it.show()}
+        })
         if (writable) controls.addView(button("+ Add expense") { expenseForm(data) })
         views.addView(controls)
         if(!pendingOnly){
@@ -1610,6 +1620,8 @@ internal class PmsFinanceWorkspace(
             body.addView(label("${line.name} · ${PmsQuantity.format(line.quantity)} ${line.unit}",15f,true))
             body.addView(label("${line.department} · Received ${PmsQuantity.format(line.received)} · Outstanding ${PmsQuantity.format(line.outstanding)} · Unavailable ${PmsQuantity.format(line.unavailable)}",12f,color=muted))
         }
+        if(order.status=="SHORT_DELIVERY")body.addView(button("Share remaining quantities",false){shareShortage(order)})
+        body.addView(button("Delivery & invoice history",false){orderDeliveryHistory(order)})
         val scroll=ScrollView(host).apply { addView(body) }
         val d=AlertDialog.Builder(host).setTitle(order.number).setView(scroll).setNegativeButton("Close",null)
             .setPositiveButton("Share"){_,_->
@@ -1620,6 +1632,37 @@ internal class PmsFinanceWorkspace(
                 host.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/plain";putExtra(Intent.EXTRA_TEXT,text) },"Share order"))
             }.create()
         dialog=d;d.show()
+    }
+
+    private fun shareShortage(order:PmsPurchaseOrder){
+        val message=buildString{
+            append("${order.number} · $propertyLabel\n${order.vendorName}\nOutstanding quantities:\n")
+            order.lines.filter{it.outstanding>0}.forEach{append("${it.name} — ${PmsQuantity.format(it.outstanding)} ${it.unit}\n")}
+        }
+        host.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,message)},"Share outstanding quantities"))
+    }
+    private fun orderDeliveryHistory(order:PmsPurchaseOrder){
+        host.lifecycleScope.launch{
+            try{
+                val data=PmsPurchaseDecode.map(store.purchase("ORDER_HISTORY",null,mapOf("orderId" to order.id)))
+                if(!isAttachedToWindow||!sessionValid())return@launch
+                val f=col()
+                val rows=(data["updates"] as? List<*>).orEmpty()
+                if(rows.isEmpty())f.addView(label("No detailed delivery updates recorded for this order.",13f))
+                rows.forEach{raw->
+                    val r=PmsPurchaseDecode.map(raw)
+                    f.addView(label("${r["date"]} · ${r["status"]}",14f,true,teal))
+                    val inv=r["invoice"] as? Map<*,*>
+                    if(inv!=null)f.addView(label((if(r["status"]=="DELIVERED")"Final invoice" else "Provisional invoice · not posted")+" · "+money((inv["amount"] as Number).toLong()),13f))
+                    (r["received"] as? List<*>).orEmpty().forEach{line->
+                        val l=PmsPurchaseDecode.map(line)
+                        f.addView(label("${l["name"]} · ${PmsQuantity.format((l["quantity"] as Number).toLong())} ${l["unit"]}",12f))
+                    }
+                }
+                dialog?.dismiss()
+                dialog=AlertDialog.Builder(host).setTitle("Delivery history · ${order.number}").setView(ScrollView(host).apply{addView(f)}).setPositiveButton("Close",null).create().also{it.show()}
+            }catch(e:Exception){if(e is CancellationException)throw e;Toast.makeText(host,e.message?:"Delivery history unavailable",Toast.LENGTH_LONG).show()}
+        }
     }
 
     private data class RowFields(val item:HotelPurchaseItem,val unit:Spinner,val dept:Spinner,val qty:EditText,val view:LinearLayout)
@@ -1729,15 +1772,17 @@ internal class PmsFinanceWorkspace(
         private val gst=spinner(listOf("GST bill received?","Yes","No"))
         private val date=dateField(LocalDate.now())
         private val note=edit("Invoice reference (optional)","",240)
+        private val verified=CheckBox(host).apply{text="I checked the amount against the vendor invoice"}
         init{
             root.addView(label(if(required)"Supplier invoice" else "Invoice · if received",16f,true))
-            root.addView(amount);root.addView(gst);root.addView(date);root.addView(note)
+            root.addView(amount);root.addView(gst);root.addView(date);root.addView(note);root.addView(verified)
         }
         fun value():Map<String,Any>?{
             if(!required&&amount.text.isBlank())return null
             require(gst.selectedItemPosition>0){"Select GST bill status"}
+            if(required)require(verified.isChecked){"Confirm the invoice amount was checked"}
             return mapOf("amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"gst" to (gst.selectedItemPosition==1),
-                "date" to date.text.toString(),"note" to note.text.toString().trim())
+                "date" to date.text.toString(),"note" to note.text.toString().trim(),"verified" to verified.isChecked)
         }
     }
     private fun receiveForm(order:PmsPurchaseOrder){
@@ -1765,7 +1810,10 @@ internal class PmsFinanceWorkspace(
                 require(actual<=line.outstanding){"${line.name}: exceeds outstanding"}
                 mapOf("itemId" to line.itemId,"received" to actual,"unavailable" to (!first&&unavailable.isChecked))
             }
-            val fields=mapOf("orderId" to order.id,"revision" to order.revision,"date" to date.text.toString(),"lines" to lines,"invoice" to invoice.value())
+            val inv=invoice.value()
+            val complete=entries.all{(l,q,u)->PmsQuantity.parse(q.text.toString(),true)==l.outstanding||(!first&&u.isChecked)}
+            if(complete&&inv!=null)require(inv["verified"]==true){"Confirm the invoice amount was checked"}
+            val fields=mapOf("orderId" to order.id,"revision" to order.revision,"date" to date.text.toString(),"lines" to lines,"invoice" to inv)
             val op:suspend ()->Unit={
                 val result=PmsPurchaseDecode.map(store.purchase("RECEIVE",id,fields))
                 orderFilter=when(result["status"]){"DELIVERED"->"Delivered";"PENDING_INVOICE"->"Pending invoice";"CANCELLED"->"Cancelled";else->"Short delivery"}
