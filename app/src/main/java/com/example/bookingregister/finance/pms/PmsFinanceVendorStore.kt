@@ -57,7 +57,7 @@ internal class PmsFinanceStore(
         scope(doc)
         return PmsPayment(doc.id, requireNotNull(doc.getString("billId")), requireNotNull(doc.getString("vendorId")),
             requireNotNull(doc.getLong("amountPaise")), date(doc), requireNotNull(doc.getString("method")),
-            doc.getString("reference").orEmpty())
+            doc.getString("reference").orEmpty(),doc.getString("groupId"),doc.getLong("groupAmount"))
     }
 
     fun observe(onChange: (PmsLedgerSnapshot?, Boolean) -> Unit): List<ListenerRegistration> {

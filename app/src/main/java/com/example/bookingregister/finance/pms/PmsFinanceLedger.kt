@@ -3,6 +3,7 @@ package com.example.bookingregister.finance.pms
 import com.bookingregister.finance.domain.CurrencyCode
 import com.bookingregister.finance.domain.Money
 import com.example.bookingregister.finance.dev.FinanceActivityPolicy
+import com.example.bookingregister.finance.dev.FinancePayeeAllocationPolicy
 import java.time.LocalDate
 
 internal const val RANDOM_PURCHASE = "no_payee"
@@ -21,7 +22,8 @@ internal data class PmsBill(
 }
 internal data class PmsPayment(
     val id: String, val billId: String, val vendorId: String, val amount: Long,
-    val date: LocalDate, val method: String, val reference: String
+    val date: LocalDate, val method: String, val reference: String,
+    val groupId: String? = null, val groupAmount: Long? = null
 )
 internal data class PmsLedgerSnapshot(
     val vendors: List<PmsVendor>, val bills: List<PmsBill>, val payments: List<PmsPayment>
@@ -32,6 +34,14 @@ internal data class PmsLedgerSnapshot(
         if (payments.any {
                 val bill = byBill[it.billId]
                 bill == null || bill.vendorId != it.vendorId || it.amount <= 0L || it.date < bill.date
+            }) return false
+        if (payments.any { (it.groupId == null) != (it.groupAmount == null) }) return false
+        if (payments.filter { it.groupId != null }.groupBy { it.groupId }.values.any { group ->
+                val first = group.first()
+                group.any { it.vendorId != first.vendorId || it.date != first.date ||
+                    it.method != first.method || it.reference != first.reference || it.groupAmount != first.groupAmount } ||
+                    group.map { it.billId }.distinct().size != group.size ||
+                    group.fold(0L) { total, p -> Math.addExact(total,p.amount) } != first.groupAmount
             }) return false
         val totals = payments.groupBy { it.billId }.mapValues { (_, p) -> p.fold(0L) { total, payment -> Math.addExact(total, payment.amount) } }
         return bills.all {
@@ -65,17 +75,23 @@ internal object PmsFinanceLedger {
         return (if (paise < 0) "−" else "") + "₹" + indian +
             if (paise % 100 != 0L) "." + text.substringAfter('.') else ""
     }
+    fun vendorPlan(snapshot: PmsLedgerSnapshot, vendorId: String, date: LocalDate, amount: Long) =
+        FinancePayeeAllocationPolicy.plan(snapshot.bills.filter { it.vendorId == vendorId && !it.date.isAfter(date) }
+            .map { FinancePayeeAllocationPolicy.OpenBill(it.id,it.date.toString(),it.date.toString(),it.due) },amount)
+
     data class Entry(val id: String, val date: LocalDate, val title: String, val amount: Long, val balance: Long)
     fun statement(snapshot: PmsLedgerSnapshot, vendorId: String): List<Entry> {
         require(vendorId != RANDOM_PURCHASE)
         val movements = snapshot.bills.filter { it.vendorId == vendorId }.map {
             Entry(it.id, it.date, "Bill · ${it.typeCode}", it.amount, 0L)
-        } + snapshot.payments.filter { it.vendorId == vendorId }.map {
-            Entry(it.id, it.date, "Payment · ${it.method}", -it.amount, 0L)
-        }
+        } + snapshot.payments.filter { it.vendorId == vendorId }
+            .groupBy { if (it.groupId == null) "single:${it.id}" else "group:${it.groupId}" }.values.map { group ->
+                val first = group.first()
+                Entry(first.groupId ?: first.id,first.date,"Payment · ${first.method}",
+                    -group.fold(0L) { sum,p -> Math.addExact(sum,p.amount) },0L)
+            }
         var balance = 0L
-        // Use the original Finance chronology policy. The current ledger still has
-        // one payment per invoice; multi-invoice payment identity is a later parity task.
+        // Use the original Finance chronology policy and one event per actual payment.
         val order = FinanceActivityPolicy.chronological(movements.map {
             FinanceActivityPolicy.Event(it.id, it.date.toString(), if (it.amount < 0) 2 else 0)
         })

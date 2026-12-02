@@ -1,7 +1,7 @@
 import { getApp } from "firebase-admin/app";
 import { DocumentData, FieldValue, Firestore, Timestamp, Transaction, getFirestore } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { itemMaster, typeCategories, typeGroups } from "./pmsFinanceMaster";
 
 const owners = ["Kitchen", "Housekeeping", "Maintenance", "Bar", "Administration", "Services"] as const;
@@ -178,6 +178,43 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 notes:"Purchase Order · PO-"+String(order.serial).padStart(4,"0")+(inv.note?" · "+inv.note:""),
                 stockPending:false,lastPaymentId:"",revision:1,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
         };
+        if(action==="PAY_VENDOR"){
+            const vendorId=operationId(input.vendorId), date=businessDate(input.date), amount=int(input.amount,1,100_000_000_000);
+            const method=str(input.method,30), reference=str(input.reference,240,0);
+            if(!["Bank transfer","UPI","Cash","Other"].includes(method))return invalid("Invalid payment method");
+            const vendor=await tx.get(root.collection("vendors").doc(vendorId));
+            if(!vendor.exists||vendor.get("hotelRemoteId")!==hotel||vendor.get("propertyKey")!==property)return precondition("Vendor unavailable");
+            // Original FinancePayeeAllocationPolicy: oldest bill date, due date, then ID.
+            // Supplier bills have the same bill date and due date in the original engine.
+            const open=(await tx.get(bills.where("vendorId","==",vendorId))).docs
+                .filter(d=>d.get("date") instanceof Timestamp&&d.get("date").toDate().toISOString().slice(0,10)<=date)
+                .sort((a,b)=>a.get("date").toMillis()-b.get("date").toMillis()||(a.id<b.id?-1:a.id>b.id?1:0));
+            let remaining=amount;
+            const plan:{billId:string;amountPaise:number}[]=[];
+            for(const d of open){
+                if(d.get("hotelRemoteId")!==hotel||d.get("propertyKey")!==property)return precondition("Bill scope mismatch");
+                const total=int(d.get("amountPaise"),1,100_000_000_000),paid=int(d.get("paidPaise"),0,total);
+                const applied=Math.min(total-paid,remaining);
+                if(applied>0){plan.push({billId:d.id,amountPaise:applied});remaining-=applied;}
+                if(!remaining)break;
+            }
+            if(remaining)return precondition("Payment exceeds outstanding dues on payment date");
+            if(plan.length>200)return precondition("Too many invoices for one atomic payment");
+            const reviewed=arr(input.allocations,200).map(raw=>{
+                const a=obj(raw);return {billId:id(a.billId),amountPaise:int(a.amountPaise,1,100_000_000_000)};
+            });
+            if(JSON.stringify(reviewed)!==JSON.stringify(plan))return precondition("Outstanding bills changed. Refresh and review payment again.");
+            const paymentDocs=root.collection("payments");
+            for(const a of plan){
+                const d=open.find(b=>b.id===a.billId)!;
+                const paymentId=randomUUID();
+                tx.update(d.ref,{paidPaise:d.get("paidPaise")+a.amountPaise,lastPaymentId:paymentId,
+                    revision:int(d.get("revision"),1,Number.MAX_SAFE_INTEGER-1)+1,updatedAt:stamp,updatedByUid:uid});
+                tx.create(paymentDocs.doc(paymentId),{...scope,billId:a.billId,vendorId,amountPaise:a.amountPaise,
+                    date:timestamp(date),method,reference,groupId:op,groupAmount:amount,createdAt:stamp,createdByUid:uid});
+            }
+            return finish({paymentId:op,amount,allocations:plan});
+        }
         if(action==="CREATE_STOCK_BILL"){
             const a=obj(input.bill), type=str(a.typeCode,12),category=typeCategories[type],department=str(a.department,30);
             if(!mandatoryStock.has(type)||a.categoryCode!==category||!financialDepartments.includes(department))return invalid("Invalid stockable bill classification");

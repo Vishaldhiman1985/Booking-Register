@@ -31,4 +31,18 @@ class PmsFinanceLedgerTest {
         assertFalse(snapshot.copy(payments=snapshot.payments+pay("extra","a",1000)).reconciles())
         assertFalse(snapshot.copy(payments=snapshot.payments+pay("orphan","missing",1000)).reconciles())
     }
+    @Test fun oldestFirstPaymentIsOneCashMovementAcrossBills() {
+        val before=PmsLedgerSnapshot(emptyList(),listOf(bill("b",0),bill("a",0)),emptyList())
+        assertEquals(listOf("a" to 100000L,"b" to 50000L),
+            PmsFinanceLedger.vendorPlan(before,"v",date,150000).map{it.billId to it.amountPaise})
+        val paid=before.copy(bills=listOf(bill("a",100000),bill("b",50000)),payments=listOf(
+            pay("p1","a",100000).copy(groupId="one",groupAmount=150000),
+            pay("p2","b",50000).copy(groupId="one",groupAmount=150000)))
+        assertTrue(paid.reconciles())
+        assertEquals(listOf(100000L,100000L,-150000L),PmsFinanceLedger.statement(paid,"v").map{it.amount})
+        assertEquals(50000L,PmsFinanceLedger.statement(paid,"v").last().balance)
+        assertFalse(paid.copy(payments=paid.payments.map{it.copy(groupAmount=160000)}).reconciles())
+        assertFalse(paid.copy(payments=paid.payments.dropLast(1)).reconciles())
+    }
+
 }

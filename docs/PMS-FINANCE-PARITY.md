@@ -31,3 +31,9 @@ This checkpoint only wires original bill balance, settlement guard, exact totals
 
 ## Release gates
 No port may silently reinterpret a liability or invent a settlement. Compare original and PMS with identical fixtures, exact paise, event IDs, source dates and state transitions. Test cross-property isolation and shared catalogue, one cash movement and allocation atomicity, closed periods and corrections, and booking regression. Run existing and original tests, then compare on staging device page by page. Do not install or publish an unverified build as a completed parity release.
+
+## Checkpoint 2 — lifetime dues and supplier payment allocation (not deployment)
+- The native Expenses screen opens a lifetime outstanding register independent of the selected month. It exposes supplier, issued salary/recurring, and separate government balances, and reports when the people snapshot is unavailable. Unissued obligations and the original separate landlord tax ledger are still missing; displayed totals are explicitly recorded liabilities only.
+- The supplier payment dialog uses the original FinancePayeeAllocationPolicy directly to review the oldest-first plan (supplier due dates equal bill dates in the old store). Confirmed allocations are independently recalculated in a property-authorized transaction. An operation ID makes retries safe; changed allocation plans are rejected, and one group identity yields one vendor statement movement even when many bills are settled. Existing individual bill payments remain supported as in the original activity actions.
+- New tests cover exact allocation, partial payment, chronological statement grouping, property isolation, stale review and idempotency.
+- This requires a staging callable deployment after tests; do not deploy or install this intermediate checkpoint. Salary/recurring payee grouping, advances, historical activity, corrections and original tax modeling are not yet parity-complete.

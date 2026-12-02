@@ -104,4 +104,32 @@ describe("native property purchasing and stock",()=>{
         expect((await root.collection("bills").get()).size).toBe(2);
         expect((await root.collection("stockReceipts").get()).size).toBe(3);
     },30000);
+    test("one vendor payment settles oldest invoices atomically and is idempotent",async()=>{
+        const target={...scope,propertyKey:"p2"}, r=db.doc("hotels/finance-test/financeProperties/p2");
+        await r.collection("vendors").doc(vendorId).set({hotelRemoteId:scope.hotelId,propertyKey:"p2",name:"Supplier",archived:false});
+        const first=randomUUID(),second=randomUUID();
+        const create=(id:string,day:string,amount:number)=>r.collection("bills").doc(id).set({
+            hotelRemoteId:scope.hotelId,propertyKey:"p2",vendorId,vendorName:"Supplier",date:Timestamp.fromDate(new Date(day+"T00:00:00Z")),
+            amountPaise:amount,paidPaise:0,revision:1
+        });
+        await create(first,date,10000);await create(second,m+"-02",20000);
+        const fields={vendorId,date:m+"-02",amount:15000,method:"UPI",reference:"test",
+            allocations:[{billId:first,amountPaise:10000},{billId:second,amountPaise:5000}]};
+        await expect(invoke("PAY_VENDOR",fields,randomUUID(),"staff",target)).rejects.toThrow();
+        await expect(invoke("PAY_VENDOR",{...fields,allocations:fields.allocations.slice().reverse()},randomUUID(),"owner",target)).rejects.toThrow();
+        await expect(invoke("PAY_VENDOR",{...fields,date},randomUUID(),"owner",target)).rejects.toThrow();
+        expect((await r.collection("payments").get()).size).toBe(0);
+        const op=randomUUID();
+        const result=await invoke("PAY_VENDOR",fields,op,"owner",target);
+        expect(await invoke("PAY_VENDOR",fields,op,"owner",target)).toEqual(result);
+        await expect(invoke("PAY_VENDOR",fields,randomUUID(),"owner",target)).rejects.toThrow();
+        const docs=(await r.collection("payments").get()).docs;
+        expect(docs).toHaveLength(2);
+        expect(docs.every(d=>d.get("groupId")===op&&d.get("groupAmount")===15000)).toBe(true);
+        expect(docs.reduce((a,d)=>a+d.get("amountPaise"),0)).toBe(15000);
+        expect((await r.collection("bills").doc(first).get()).get("paidPaise")).toBe(10000);
+        expect((await r.collection("bills").doc(second).get()).get("paidPaise")).toBe(5000);
+        expect((await root.collection("payments").where("groupId","==",op).get()).size).toBe(0);
+    },30000);
+
 });

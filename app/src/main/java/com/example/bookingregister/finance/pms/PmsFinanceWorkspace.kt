@@ -91,6 +91,7 @@ internal class PmsFinanceWorkspace(
     private var purchaseMode="Orders"
     private var orderFilter="Pending delivery"
     private var pendingOnly=false
+    private var duesOnly=false
     private var stockMonth=YearMonth.now()
     private var stockPreview:PmsStockPreview?=null
     private var stockJob:Job?=null
@@ -154,7 +155,7 @@ internal class PmsFinanceWorkspace(
         for (names in listOf(listOf("Expenses","Purchase","Vendors","Catalog"), listOf("Manpower","Fixed costs","Business health"))) {
             val group=row()
             for(name in names) group.addView(button(name, section == name) {
-                section=name;statementVendor=null;pendingOnly=false
+                section=name;statementVendor=null;pendingOnly=false;duesOnly=false
                 if(name=="Purchase")purchaseMode="Orders"
                 onSection(name);renderNav()
                 if(name in listOf("Manpower","Fixed costs","Business health"))loadPeople() else render()
@@ -483,6 +484,7 @@ internal class PmsFinanceWorkspace(
         else -> month.atDay(1) to month.atEndOfMonth()
     }
     private fun renderExpenses(data: PmsLedgerSnapshot) {
+        if (duesOnly) { renderLifetimeDues(data); return }
         val controls = card()
         val modes = row()
         listOf("Month", "FY", "Custom").forEach { mode ->
@@ -528,6 +530,10 @@ internal class PmsFinanceWorkspace(
             }, LinearLayout.LayoutParams(0,-2,1f))
         }
         controls.addView(summary)
+        controls.addView(button("Payments & Dues · Lifetime",false) {
+            duesOnly=true
+            loadPeople()
+        })
         controls.addView(label("Supplier bills only. Payroll and fixed liabilities are included in Business health.",12f,color=muted))
         val pending = data.bills.count { it.stockPending }
         if (pending > 0) controls.addView(button(if(pendingOnly)"‹ All expenses" else "Stock pending · $pending",false) {
@@ -561,6 +567,107 @@ internal class PmsFinanceWorkspace(
         }
     }
 
+    /** Lifetime due, not restricted by the expense page period. */
+    private fun renderLifetimeDues(data:PmsLedgerSnapshot) {
+        val today=LocalDate.now()
+        val open=data.bills.filter { it.due>0L && !it.date.isAfter(today) }
+        val p=people
+        val charges=p?.charges?.filter { !it.date.isAfter(today) }.orEmpty()
+        val supplierDue=FinanceActivityPolicy.totals(open.map { it.amount to it.paid }).due
+        val otherDue=charges.fold(0L) { sum,c -> Math.addExact(sum,c.due) }
+        val taxDue=charges.fold(0L) { sum,c -> Math.addExact(sum,c.governmentDue) }
+        views.addView(card().apply {
+            addView(button("‹ Expenses",false) { duesOnly=false;render() })
+            addView(label("Payments & Dues",20f,true))
+            addView(label("Lifetime unpaid balances · As of today",13f,color=muted))
+            if(p!=null) addView(label("Total recorded outstanding ${money(Math.addExact(Math.addExact(supplierDue,otherDue),taxDue))}",21f,true,red))
+            else addView(label("Full outstanding unavailable until accounts load",14f,true,red))
+            addView(label("Suppliers ${money(supplierDue)}",15f,true))
+            if(p!=null) {
+                addView(label("Salary & recurring payees ${money(otherDue)} · Government ${money(taxDue)}",13f,color=muted))
+                addView(label("Recorded liabilities only; unissued obligations not included.",12f,color=muted))
+            } else {
+                addView(label(if(peopleLoading)"Loading property accounts…" else peopleError ?: "Accounts not loaded",13f,color=muted))
+                if(!peopleLoading)addView(button("Retry",false){loadPeople()})
+            }
+        })
+        for((vendorId,bills) in open.groupBy{it.vendorId}.entries.sortedBy{it.value.first().vendorName.lowercase()}) {
+            val name=data.vendors.firstOrNull{it.id==vendorId}?.name ?: bills.first().vendorName
+            views.addView(card().apply {
+                addView(label(name,17f,true))
+                addView(label("Outstanding ${money(bills.fold(0L){a,b->Math.addExact(a,b.due)})}",16f,true,red))
+                for(b in bills.sortedWith(compareBy<PmsBill>{it.date}.thenBy{it.id})){
+                    val title=if(b.notes.startsWith("Purchase Order · "))b.notes.split(" · ").take(2).joinToString(" · ") else catalog.expense.findType(b.typeCode)?.second?.name ?: b.typeCode
+                    addView(label("${b.date.format(format)} · $title · ${money(b.due)}",13f))
+                }
+                if(writable && data.vendors.any{it.id==vendorId})addView(button("Pay $name"){vendorPaymentForm(vendorId,name)})
+                else if(data.vendors.none{it.id==vendorId})addView(label("Missing payee · review before payment",12f,color=red))
+            })
+        }
+        for(c in charges.filter{it.due>0L||it.governmentDue>0L}.sortedWith(compareBy<PmsCharge>{it.name}.thenBy{it.date})){
+            views.addView(card().apply {
+                addView(label(c.name,17f,true))
+                addView(label("${c.period} · ${c.kind} · Due ${money(c.due)}",14f))
+                if(c.governmentDue>0L)addView(label("Government due ${money(c.governmentDue)}",14f))
+                if(writable&&c.due>0L)addView(button("Record payment"){peoplePayment(c,false)})
+                if(writable&&c.governmentDue>0L)addView(button("Record government payment",false){peoplePayment(c,true)})
+            })
+        }
+        if(open.isEmpty()&&p!=null&&charges.none{it.due>0L||it.governmentDue>0L})
+            views.addView(label("No recorded outstanding bills",14f,color=muted))
+    }
+
+    /** The legacy payee payment workflow: review an oldest-first allocation, then record once. */
+    private fun vendorPaymentForm(vendorId:String,name:String) {
+        if(!writable||!sessionValid())return
+        val current=snapshot ?: return
+        val total=current.bills.filter{it.vendorId==vendorId&&!it.date.isAfter(LocalDate.now())}.fold(0L){a,b->Math.addExact(a,b.due)}
+        if(total<=0L)return
+        val form=col()
+        val amount=edit("Payment amount (₹)",java.math.BigDecimal.valueOf(total,2).stripTrailingZeros().toPlainString(),18,true)
+        val date=dateField(LocalDate.now())
+        val methods=listOf("Bank","UPI","Cash","Other")
+        val method=spinner(methods)
+        val reference=edit("Reference / remarks","",240)
+        form.addView(label("$name · Available to settle ${money(total)}",15f,true))
+        form.addView(amount);form.addView(date);form.addView(method);form.addView(reference)
+        form.addView(label("Settles oldest open bills first. Original bill months stay unchanged.",13f,color=muted))
+        val d=AlertDialog.Builder(host).setTitle("Record payment").setView(ScrollView(host).apply{addView(form)})
+            .setNegativeButton("Cancel",null).setPositiveButton("Review payment",null).create()
+        dialog=d
+        d.setOnShowListener {
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    val a=PmsFinanceLedger.parseMoney(amount.text.toString())
+                    val day=LocalDate.parse(date.text.toString())
+                    require(!day.isAfter(LocalDate.now())){"Future payments cannot be recorded"}
+                    val fresh=checkNotNull(snapshot){"Refresh accounts"}
+                    val plan=PmsFinanceLedger.vendorPlan(fresh,vendorId,day,a)
+                    val m=methods[method.selectedItemPosition].let{if(it=="Bank")"Bank transfer" else it}
+                    val ref=reference.text.toString().trim()
+                    val review=col()
+                    review.addView(label("Pay ${money(a)} to $name?",19f,true))
+                    for(allocation in plan){
+                        val b=fresh.bills.first{it.id==allocation.billId}
+                        review.addView(label("${b.date.format(format)} · ${catalog.expense.findType(b.typeCode)?.second?.name ?: b.typeCode} · ${money(allocation.amountPaise)}",14f))
+                    }
+                    val remaining=fresh.bills.filter{it.vendorId==vendorId&&!it.date.isAfter(LocalDate.now())}.fold(0L){sum,b->Math.addExact(sum,b.due)}-a
+                    review.addView(label("Remaining due after payment: ${money(remaining)}",15f,true))
+                    val op=UUID.randomUUID().toString()
+                    d.dismiss()
+                    saveDialog("Confirm actual payment",review) {
+                        val task:suspend ()->Unit={
+                            store.purchase("PAY_VENDOR",op,mapOf("vendorId" to vendorId,"date" to day.toString(),"amount" to a,"method" to m,"reference" to ref,
+                                "allocations" to plan.map{mapOf("billId" to it.billId,"amountPaise" to it.amountPaise)}))
+                        }
+                        task
+                    }
+                }catch(e:Exception){Toast.makeText(host,e.message ?: "Review payment",Toast.LENGTH_LONG).show()}
+            }
+        }
+        d.show()
+    }
+
     private fun renderVendors(data: PmsLedgerSnapshot) {
         val selected = data.vendors.firstOrNull { it.id == statementVendor }
         if (selected != null) {
@@ -585,6 +692,7 @@ internal class PmsFinanceWorkspace(
                 },LinearLayout.LayoutParams(0,-2,1f))
                 if (writable) actions.addView(button("Edit",false) { vendorForm(vendor) }, LinearLayout.LayoutParams(0,-2,1f))
                 addView(actions)
+                if(writable && due>0L) addView(button("Pay ${vendor.name}",false) { vendorPaymentForm(vendor.id,vendor.name) })
             })
         }
     }
@@ -599,6 +707,8 @@ internal class PmsFinanceWorkspace(
             addView(button("‹ Vendors",false) { statementVendor=null; render() })
             addView(label(vendor.name,21f,true))
             addView(label("Outstanding ${money(entries.lastOrNull()?.balance ?: 0L)}",20f,true,red))
+            if(writable && (entries.lastOrNull()?.balance ?: 0L)>0L)
+                addView(button("Record payment") { vendorPaymentForm(vendor.id,vendor.name) })
             val filters=row()
             filters.addView(button("All dates",false) { statementFrom=null; statementTo=null; render() },LinearLayout.LayoutParams(0,-2,1f))
             filters.addView(button("Custom",false) {
