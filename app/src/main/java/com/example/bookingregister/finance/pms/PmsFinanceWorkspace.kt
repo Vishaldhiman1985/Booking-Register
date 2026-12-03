@@ -888,8 +888,8 @@ internal class PmsFinanceWorkspace(
         category.onItemSelectedListener=listener{refreshTypes()}
         val dept=spinner(FinanceGlobalCatalogDefaults.departments)
         val t=c?.terms?.lastOrNull();val amount=edit("Monthly base cost (₹)",t?.let{java.math.BigDecimal.valueOf(it.amount,2).toPlainString()}.orEmpty(),18,true)
-        val effective=edit("Effective month (YYYY-MM)",(if(c==null)peopleMonth else YearMonth.now().plusMonths(1)).toString(),7)
-        val day=edit("Payment day (1–31)",t?.day?.toString()?:"1",2,true)
+        val effective=edit("Effective month (YYYY-MM)",(if(c==null)YearMonth.now() else maxOf(YearMonth.now().plusMonths(1),c.terms.last().effective.plusMonths(1))).toString(),7)
+        val day=edit("Payment day (1–31)",t?.day?.toString()?:"5",2,true)
         val modes=listOf("NONE","LANDLORD_GST","RCM")
         val tax=spinner(listOf("No tax declared","Landlord GST","Reverse charge (RCM)")).apply{setSelection(modes.indexOf(t?.mode).coerceAtLeast(0))}
         val statuses=listOf("UNKNOWN","REGISTERED","UNREGISTERED")
@@ -897,7 +897,7 @@ internal class PmsFinanceWorkspace(
         val landlord=spinner(listOf("Landlord GST status: Unknown","Landlord GST registered","Landlord not GST registered")).apply{setSelection(statuses.indexOf(t?.landlordStatus).coerceAtLeast(0))}
         val rate=edit("Declared GST rate (%)",t?.let{java.math.BigDecimal.valueOf(it.rate.toLong(),2).toPlainString()}?:"18",6,true)
         if(c==null){
-            f.addView(label("Use this for agreed monthly commitments.",13f,color=muted))
+            f.addView(label("Use this for agreed monthly commitments such as rent, Wi-Fi, software, maintenance contracts or equipment hire.",13f,color=muted))
             f.addView(label("1. VENDOR / LANDLORD",12f,true,muted));f.addView(vendor)
             f.addView(label("2. EXPENSE CATEGORY",12f,true,muted));f.addView(category)
             f.addView(label("3. EXPENSE TYPE",12f,true,muted));f.addView(type)
@@ -908,8 +908,18 @@ internal class PmsFinanceWorkspace(
         f.addView(label("5. DUE DAY EACH MONTH",12f,true,muted));f.addView(day)
         f.addView(label("6. FIRST / EFFECTIVE MONTH",12f,true,muted));f.addView(effective)
         if(c==null){val advanced=col().apply{visibility=View.GONE;addView(dept)};f.addView(button("Change department  ▾",false){advanced.visibility=if(advanced.visibility==View.VISIBLE)View.GONE else View.VISIBLE});f.addView(advanced)}
-        f.addView(label("Lease tax declaration",14f,true));listOf(propertyGst,landlord,tax,rate).forEach{f.addView(it)}
-        f.addView(label("Use only an approved tax declaration. Do not duplicate this expense in Add expense.",13f))
+        val taxPanel=col().apply{addView(label("Lease tax declaration",14f,true));listOf(propertyGst,landlord,tax,rate).forEach{addView(it)}}
+        fun refreshTax(){
+            val lease=(c?.typeCode?:types.getOrNull(type.selectedItemPosition)?.code) in listOf("HE0501","HE0502","HE0503")
+            taxPanel.visibility=if(lease)View.VISIBLE else View.GONE
+            if(!lease){tax.setSelection(0);propertyGst.setSelection(0);landlord.setSelection(0)}
+        }
+        if(c==null)type.onItemSelectedListener=listener{
+            types.getOrNull(type.selectedItemPosition)?.let{dept.setSelection(FinanceGlobalCatalogDefaults.departments.indexOf(catalog.config(it.code).department).coerceAtLeast(0))}
+            refreshTax()
+        }
+        f.addView(taxPanel);refreshTax()
+        f.addView(label("Monthly schedules only. Bills are never marked paid automatically. Salaries stay in Manpower; stock purchases stay in Purchase/Stock.",12f,color=muted))
         saveDialog(if(c==null)"Add Recurring Expense" else "Edit Contract",f){
             val term=mapOf("amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"effective" to effective.text.toString(),"day" to day.text.toString().toInt(),"mode" to modes[tax.selectedItemPosition],"propertyGst" to statuses[propertyGst.selectedItemPosition],"landlordStatus" to statuses[landlord.selectedItemPosition],"rate" to FinanceLeaseTaxPolicy.rateBasisPoints(rate.text.toString()))
             if(c==null){
@@ -2119,7 +2129,7 @@ internal class PmsFinanceWorkspace(
             append("${order.number} · $propertyLabel\n${order.vendorName}\nOutstanding quantities:\n")
             order.lines.filter{it.outstanding>0}.forEach{append("${it.name} — ${PmsQuantity.format(it.outstanding)} ${it.unit}\n")}
         }
-        host.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="text/plain";putExtra(Intent.EXTRA_TEXT,message)},"Share outstanding quantities"))
+        host.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{this.type="text/plain";putExtra(Intent.EXTRA_TEXT,message)},"Share outstanding quantities"))
     }
     private fun orderDeliveryHistory(order:PmsPurchaseOrder){
         host.lifecycleScope.launch{
@@ -2215,12 +2225,12 @@ internal class PmsFinanceWorkspace(
     }
     private fun fullItemFlow(title:String,header:LinearLayout,itemsFor:()->List<HotelPurchaseItem>,
                              groupsFor:()->List<HotelPurchaseCategory>,reviewLabel:String,confirmLabel:String,
-                             prepare:(List<Map<String,Any?>>)->(suspend ()->Unit)){
+                             reviewContext:()->String,prepare:(List<Map<String,Any?>>)->(suspend ()->Unit)){
         if(!writable||!sessionValid())return
         itemDialog?.dismiss()
         val d=Dialog(host)
         itemDialog=d
-        val quantities=linkedMapOf<String,Double>();val units=linkedMapOf<String,String>()
+        val quantities=linkedMapOf<String,Double>();val units=linkedMapOf<String,String>();val departments=linkedMapOf<String,String>()
         var group:String?=null;var query=""
         val outer=col().apply{setBackgroundColor(Color.WHITE);setPadding(dp(10),dp(12),dp(10),dp(6))}
         val page=LinearLayout(host).apply{orientation=VERTICAL}
@@ -2237,38 +2247,61 @@ internal class PmsFinanceWorkspace(
             val backToItems=button("‹ Back to items",false){}
             page.addView(backToItems)
             page.addView(label(reviewLabel,20f,true))
+            page.addView(card().apply{addView(label(propertyLabel,13f,true,teal));addView(label(reviewContext(),17f,true))})
             val list=col();page.addView(ScrollView(host).apply{addView(list)},LinearLayout.LayoutParams(-1,0,1f))
             val chosen=FinanceSharedItemSelectionPolicy.selectedLines(itemsFor(),quantities,units)
-            val owners=mutableListOf<Triple<HotelPurchaseItem,EditText,Spinner>>()
+            val owners=mutableListOf<RowFields>()
+            val total=label("Total Items: ${chosen.size}",16f,true)
             chosen.forEach{(item,q)->
-                list.addView(card().apply{
-                    addView(label(item.name,16f,true))
-                    val quantity=edit("Quantity",java.math.BigDecimal.valueOf(q).stripTrailingZeros().toPlainString(),18,true)
-                    addView(row().apply{
-                        addView(label(item.unit,14f,true,teal),LinearLayout.LayoutParams(0,-2,1f))
-                        addView(quantity,LinearLayout.LayoutParams(0,-2,1f))
-                    })
-                    val choices=listOf("Choose stock department")+stockOwners
-                    val dept=spinner(choices).apply{setSelection((PmsStockDepartment.owner(item.categoryId,item.id)?.let{choices.indexOf(it)}?:0).coerceAtLeast(0))}
-                    addView(dept);owners.add(Triple(item,quantity,dept))
+                val wrapper=col()
+                val quantity=edit("Quantity",java.math.BigDecimal.valueOf(q).stripTrailingZeros().toPlainString(),18,true).apply{gravity=Gravity.CENTER;setSelectAllOnFocus(true)}
+                val unitOptions=FinancePurchaseUnitPolicy.options(catalog.unit(item),item.unit)
+                val unit=spinner(unitOptions).apply{setSelection(unitOptions.indexOf(item.unit).coerceAtLeast(0))}
+                val choices=listOf("Choose stock department")+stockOwners
+                val dept=spinner(choices).apply{setSelection((departments[item.id]?:PmsStockDepartment.owner(item.categoryId,item.id))?.let{choices.indexOf(it).coerceAtLeast(0)}?:0)}
+                val fields=RowFields(item,unit,dept,quantity,wrapper)
+                owners.add(fields)
+                wrapper.addView(row().apply{
+                    addView(col().apply{addView(label(item.name,14f,true));addView(unit)},LinearLayout.LayoutParams(0,-2,1f))
+                    fun change(delta:Int){
+                        val n=(quantity.text.toString().toBigDecimalOrNull()?:java.math.BigDecimal.ZERO).add(java.math.BigDecimal.valueOf(delta.toLong())).max(java.math.BigDecimal.ZERO)
+                        quantity.setText(n.stripTrailingZeros().toPlainString())
+                    }
+                    addView(button("−",false){change(-1)},LinearLayout.LayoutParams(dp(42),-2))
+                    addView(quantity,LinearLayout.LayoutParams(dp(58),-2))
+                    addView(button("+",false){change(1)},LinearLayout.LayoutParams(dp(42),-2))
+                    addView(button("×",false){
+                        owners.remove(fields);list.removeView(wrapper);quantities.remove(item.id);units.remove(item.id);departments.remove(item.id)
+                        total.text="Total Items: ${owners.size}"
+                    },LinearLayout.LayoutParams(dp(42),-2))
                 })
+                wrapper.addView(dept);rule(wrapper);list.addView(wrapper)
             }
+            page.addView(total)
             backToItems.setOnClickListener {
                 try {
-                    owners.forEach { (item, qty, _) ->
-                        val value=PmsQuantity.parse(qty.text.toString(),allowZero=true)
-                        if(value==0L){quantities.remove(item.id);units.remove(item.id)}
-                        else quantities[item.id]=value/1_000_000.0
+                    owners.forEach { field ->
+                        val value=PmsQuantity.parse(field.qty.text.toString(),allowZero=true)
+                        if(value==0L){quantities.remove(field.item.id);units.remove(field.item.id);departments.remove(field.item.id)}
+                        else {
+                            quantities[field.item.id]=value/1_000_000.0
+                            units[field.item.id]=field.unit.selectedItem.toString()
+                            departments[field.item.id]=field.dept.selectedItem.toString()
+                        }
                     }
                     picker()
                 }catch(e:Exception){Toast.makeText(host,e.message?:"Check quantities",Toast.LENGTH_LONG).show()}
             }
             page.addView(button(confirmLabel){
                 try{
-                    val lines=owners.map{(item,qty,dept)->
-                        require(dept.selectedItemPosition>0){"Choose department for ${item.name}"}
-                        mapOf("itemId" to item.id,"unit" to item.unit,"department" to stockOwners[dept.selectedItemPosition-1],"quantity" to PmsQuantity.parse(qty.text.toString(),decimals=3))
+                    val lines=owners.mapNotNull{field->
+                        val qty=PmsQuantity.parse(field.qty.text.toString(),allowZero=true,decimals=3)
+                        if(qty==0L)null else {
+                            require(field.dept.selectedItemPosition>0){"Choose department for ${field.item.name}"}
+                            mapOf("itemId" to field.item.id,"unit" to field.unit.selectedItem.toString(),"department" to stockOwners[field.dept.selectedItemPosition-1],"quantity" to qty)
+                        }
                     }
+                    require(lines.isNotEmpty()){"Add at least one item"}
                     val task=prepare(lines)
                     val confirm=col().apply{addView(label("Confirm ${lines.size} items for $propertyLabel",16f,true))}
                     saveDialog(confirmLabel,confirm){ {task();d.dismiss()} }
@@ -2281,7 +2314,7 @@ internal class PmsFinanceWorkspace(
                 "$reviewLabel  →",{g,q->group=g;query=q},preferredUnit={catalog.purchaseUnit(it)},onReview={review()})
         }
         // Replace selections when the supplier or expense type changes.
-        header.tag={quantities.clear();units.clear();group=null;query="";picker()}
+        header.tag={quantities.clear();units.clear();departments.clear();group=null;query="";picker()}
         d.setContentView(outer);d.show();d.window?.setLayout(-1,-1)
         d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         d.setOnDismissListener{if(itemDialog===d)itemDialog=null}
@@ -2301,10 +2334,22 @@ internal class PmsFinanceWorkspace(
         val id=UUID.randomUUID().toString()
         val chosenType={types.getOrNull(type.selectedItemPosition)?.second?.code}
         fullItemFlow("Create new order",header,{chosenType()?.let{catalog.physicalItems(it).map{item->item.copy(unit=catalog.unit(item))}}.orEmpty()},{catalog.groups},
-            "Review Order","Place Order"){lines->
+            "Review Order","Place Order & Share",{vendors[vendor.selectedItemPosition].name}){lines->
             val v=vendors[vendor.selectedItemPosition];val t=chosenType()?:error("Select expense type")
             val fields=mapOf("vendorId" to v.id,"typeCode" to t,"department" to department.selectedItem.toString(),"date" to date.text.toString(),"lines" to lines)
-            val task:suspend ()->Unit={store.purchase("PLACE",id,fields);orderFilter="Pending delivery"}
+            val task:suspend ()->Unit={
+                val result=store.purchase("PLACE",id,fields) as? Map<*,*>
+                orderFilter="Pending delivery";orderFilterOpen=true;render()
+                val number=(result?.get("serial") as? Number)?.toLong()?.let{"PO-"+it.toString().padStart(4,'0')}
+                if(number!=null&&sessionValid())runCatching{
+                    val names=catalog.physicalItems(t).associateBy{it.id}
+                    val message=buildString{
+                        appendLine("$number · ${v.name}");appendLine(propertyLabel)
+                        lines.forEach{line->appendLine("${names[line["itemId"].toString()]?.name?:line["itemId"]} · ${PmsQuantity.format(line["quantity"] as Long)} ${line["unit"]}")}
+                    }
+                    host.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{this.type="text/plain";putExtra(Intent.EXTRA_TEXT,message)},"Share purchase order"))
+                }
+            }
             task
         }
         var vPos=vendor.selectedItemPosition;var tPos=type.selectedItemPosition
@@ -2420,7 +2465,7 @@ internal class PmsFinanceWorkspace(
         header.addView(label("Received date",12f,color=muted));header.addView(date)
         val id=UUID.randomUUID().toString()
         val items=catalog.physicalItems(bill.typeCode,bill.stockGroups).map{it.copy(active=true,unit=catalog.unit(it))}
-        fullItemFlow("Enter quantities",header,{items},{catalog.allGroups.map{it.first}},"Review Received Items","Confirm Received Stock"){lines->
+        fullItemFlow("Enter quantities",header,{items},{catalog.allGroups.map{it.first}},"Review Received Items","Confirm Received Stock",{bill.vendorName+" · "+money(bill.amount)}){lines->
             val fields=mapOf("billId" to bill.id,"date" to date.text.toString(),"lines" to lines)
             val task:suspend ()->Unit={store.purchase("DIRECT_STOCK",id,fields)}
             task
