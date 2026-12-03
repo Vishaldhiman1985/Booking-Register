@@ -1645,9 +1645,10 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun renderVendors(data: PmsLedgerSnapshot) {
-        val selected = data.vendors.firstOrNull { it.id == statementVendor }
+        val accounts=PmsFinanceLedger.vendorAccounts(data,LocalDate.now())
+        val selected = accounts.firstOrNull { it.vendor.id == statementVendor }
         if (selected != null) {
-            renderStatement(data, selected)
+            renderStatement(data, selected.vendor,selected.registered)
             return
         }
         views.addView(row().apply{
@@ -1660,13 +1661,14 @@ internal class PmsFinanceWorkspace(
         views.addView(results)
         fun showResults(){
             results.removeAllViews()
-            val vendors=data.vendors.filter{it.name.contains(vendorQuery,true)}.sortedWith(compareBy<PmsVendor>{it.archived}.thenBy{it.name.lowercase()})
+            val vendors=accounts.filter{it.vendor.name.contains(vendorQuery,true)}
             results.addView(label("${vendors.size} vendors",13f,true,muted))
-            for(vendor in vendors){
-                val due=data.bills.filter{it.vendorId==vendor.id}.sumOf{it.due}
+            for(account in vendors){
+                val vendor=account.vendor
+                val due=account.due
                 results.addView(card().apply{
                     addView(row().apply{
-                        addView(col().apply{addView(label(vendor.name,17f,true));addView(label(if(vendor.archived)"Archived" else "Registered vendor",13f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
+                        addView(col().apply{addView(label(vendor.name,17f,true));addView(label(if(vendor.archived)"Archived" else if(account.registered)"Registered vendor" else "Historical payee",13f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
                         addView(label(if(due>0)"Due "+money(due) else "No dues",14f,true,if(due>0)red else teal))
                     })
                     setOnClickListener{statementVendor=vendor.id;statementFrom=null;statementTo=null;scroll.scrollTo(0,0);render()}
@@ -1681,7 +1683,7 @@ internal class PmsFinanceWorkspace(
         showResults()
     }
 
-    private fun renderStatement(data: PmsLedgerSnapshot,vendor:PmsVendor) {
+    private fun renderStatement(data: PmsLedgerSnapshot,vendor:PmsVendor,registered:Boolean) {
         val entries = PmsFinanceLedger.statement(data,vendor.id)
         val due=data.bills.filter{it.vendorId==vendor.id&&!it.date.isAfter(LocalDate.now())}.fold(0L){a,b->Math.addExact(a,b.due)}
         val advances=PmsFinanceLedger.availableVendorAdvances(data,LocalDate.now()).filter{it.vendorId==vendor.id}
@@ -1691,18 +1693,19 @@ internal class PmsFinanceWorkspace(
             (to == null || it.date <= to) }
         views.addView(button("‹ All vendors",false){statementVendor=null;scroll.scrollTo(0,0);render()})
         views.addView(label(vendor.name,21f,true))
-        views.addView(label(if(vendor.archived)"Archived supplier" else "Registered supplier",12f,color=muted))
+        views.addView(label(if(!registered)"Historical payee · Master missing" else if(vendor.archived)"Archived supplier" else "Registered supplier",12f,color=muted))
+        if(!registered)views.addView(label("Historical account · Read only. The vendor master must be restored before new payments.",12f,color=muted))
         views.addView(card().apply{
             addView(label("Vendor balance",12f,color=muted))
             addView(label("Outstanding ${money(due)}",20f,true,if(due>0)red else teal))
             addView(label("Advance available ${money(advances.sumOf{it.available})}",15f,true,teal))
             addView(label("Total recorded bills ${money(data.bills.filter{it.vendorId==vendor.id}.sumOf{it.amount})}",12f,color=muted))
         })
-        if(writable)views.addView(row().apply{
+        if(writable&&registered)views.addView(row().apply{
             if(due>0)addView(button("Pay vendor"){vendorPaymentForm(vendor.id,vendor.name)},LinearLayout.LayoutParams(0,-2,1f))
             addView(button("Edit categories",false){vendorForm(vendor)},LinearLayout.LayoutParams(0,-2,1f))
         })
-        if(writable&&!vendor.archived)views.addView(button("+ Record vendor advance",false){vendorAdvanceForm(vendor)})
+        if(writable&&registered&&!vendor.archived)views.addView(button("+ Record vendor advance",false){vendorAdvanceForm(vendor)})
         views.addView(card().apply {
             val filters=row()
             filters.addView(button("All dates",false) { statementFrom=null; statementTo=null; render() },LinearLayout.LayoutParams(0,-2,1f))
@@ -1718,7 +1721,7 @@ internal class PmsFinanceWorkspace(
             addView(label("Available vendor advances",17f,true))
             for(a in advances.sortedByDescending{it.date}){
                 addView(label("${a.date.format(format)} · ${a.method} · ${money(a.available)}",14f))
-                if(writable)addView(button("Allocate to bill",false){allocateVendorAdvanceForm(a)})
+                if(writable&&registered)addView(button("Allocate to bill",false){allocateVendorAdvanceForm(a)})
             }
         })
         val opening=statementFrom?.let { start -> entries.lastOrNull { it.date < start }?.balance } ?: 0L
@@ -1748,8 +1751,8 @@ internal class PmsFinanceWorkspace(
                 r.addView(col().apply{addView(label(if(entry.amount<0&&!entry.id.startsWith("advance:"))"Payment Made" else desc,14f,true,color));addView(label("${entry.date.format(format)} · Balance ${money(entry.balance)}",11f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
                 r.addView(label((if(entry.amount>0)"+" else "")+money(entry.amount),14f,true,color))
                 addView(r)
-                if (writable && bill!=null && bill.due>0) addView(button("Record payment",false) { paymentForm(bill) })
-                if(writable&&entry.amount<0){
+                if (writable && registered && bill!=null && bill.due>0) addView(button("Record payment",false) { paymentForm(bill) })
+                if(writable&&registered&&entry.amount<0){
                     val payment=data.payments.firstOrNull{it.vendorId==vendor.id&&it.advanceId==null&&it.reversedOn==null&&(it.groupId?:it.id)==entry.id}
                     val advance=data.advances.firstOrNull{it.vendorId==vendor.id&&it.reversedOn==null&&it.allocated==0L&&"advance:"+it.id==entry.id}
                     if(payment!=null)addView(button("Reverse recorded payment",false){reverseVendorPayment(vendor,payment.groupId?:payment.id,false)})

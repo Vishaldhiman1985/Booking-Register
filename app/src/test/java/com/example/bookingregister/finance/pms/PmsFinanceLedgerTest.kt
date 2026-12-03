@@ -10,6 +10,15 @@ class PmsFinanceLedgerTest {
         "Kitchen",100000,paid,date,true,"",true)
     private fun pay(id:String,bill:String,amount:Long,vendor:String="v")=PmsPayment(id,bill,vendor,amount,date,
         "UPI","")
+    @Test fun vendorDirectoryKeepsHistoricalIdsAndExcludesRandomPurchases(){
+        val data=PmsLedgerSnapshot(listOf(PmsVendor("live","Same name")),
+            listOf(bill("a",0,"live"),bill("b",0,"old").copy(vendorName="Same name"),
+                bill("future",0,"future").copy(date=date.plusDays(1)),bill("r",100000,RANDOM_PURCHASE)),emptyList())
+        val accounts=PmsFinanceLedger.vendorAccounts(data,date)
+        assertEquals(listOf("live","old"),accounts.map{it.vendor.id})
+        assertEquals(listOf(true,false),accounts.map{it.registered})
+        assertEquals(listOf(100000L,100000L),accounts.map{it.due})
+    }
     @Test fun moneyAndOldPaymentRulesAreExact() {
         assertEquals(245_67L,PmsFinanceLedger.parseMoney("245.67"))
         assertEquals("₹1,23,456.78",PmsFinanceLedger.money(12345678))

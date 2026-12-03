@@ -86,6 +86,19 @@ internal object PmsFinanceLedger {
         return (if (paise < 0) "−" else "") + "₹" + indian +
             if (paise % 100 != 0L) "." + text.substringAfter('.') else ""
     }
+    /** Historical accounts retain their immutable vendor ID; names are never used to merge accounts. */
+    data class VendorAccount(val vendor:PmsVendor,val registered:Boolean,val due:Long)
+    fun vendorAccounts(snapshot:PmsLedgerSnapshot,asOf:LocalDate):List<VendorAccount>{
+        val masters=snapshot.vendors.filter{it.id!=RANDOM_PURCHASE}.associateBy{it.id}
+        val bills=snapshot.bills.filter{it.vendorId!=RANDOM_PURCHASE&&it.vendorId.isNotBlank()&&it.date<=asOf}
+        val historical=bills.groupBy{it.vendorId}.filterKeys{it !in masters}.map{(id,rows)->
+            val name=rows.maxWithOrNull(compareBy<PmsBill>{it.date}.thenBy{it.id})!!.vendorName
+            PmsVendor(id,name.ifBlank{"Historical payee"})
+        }
+        return (masters.values+historical).map{v->
+            VendorAccount(v,v.id in masters,bills.filter{it.vendorId==v.id}.sumOf{it.due})
+        }.sortedWith(compareBy<VendorAccount>{it.vendor.name.lowercase(java.util.Locale.ROOT)}.thenBy{it.vendor.id})
+    }
     fun vendorPlan(snapshot: PmsLedgerSnapshot, vendorId: String, date: LocalDate, amount: Long) =
         FinancePayeeAllocationPolicy.plan(snapshot.bills.filter { it.vendorId == vendorId && !it.date.isAfter(date) }
             .map { FinancePayeeAllocationPolicy.OpenBill(it.id,it.date.toString(),it.date.toString(),it.due) },amount)
