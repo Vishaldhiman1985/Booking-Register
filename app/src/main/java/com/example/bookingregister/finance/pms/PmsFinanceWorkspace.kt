@@ -587,9 +587,9 @@ internal class PmsFinanceWorkspace(
                     addView(button("Edit Contract"){contractForm(c)},LinearLayout.LayoutParams(0,-2,1f));addView(button("Stop",false){contractEnd(c)},LinearLayout.LayoutParams(0,-2,.7f))
                 })
                 addView(button("Expense statement",false){personStatement(p,c.id,c.name)})
-                addView(button("Monthly bills  ›",false){
+                fun monthlyBills(){
                     val detail=col()
-                    detail.addView(monthSelector(peopleMonth){peopleMonth=it;dialog?.dismiss();render()})
+                    detail.addView(monthSelector(peopleMonth){peopleMonth=it;dialog?.dismiss();monthlyBills()})
                     val term=c.term(peopleMonth)
                     if(writable&&term!=null&&p.charges.none{it.sourceId==c.id&&it.period==peopleMonth})detail.addView(button("Issue monthly expense"){dialog?.dismiss();fixedIssue(c,term)})
                     p.charges.filter{it.sourceId==c.id&&it.period==peopleMonth}.forEach{bill->
@@ -599,7 +599,8 @@ internal class PmsFinanceWorkspace(
                         if(writable&&bill.governmentDue>0)detail.addView(button("Record RCM payment",false){dialog?.dismiss();peoplePayment(bill,true)})
                     }
                     dialog=AlertDialog.Builder(host).setTitle(c.name+" · "+peopleMonth).setView(ScrollView(host).apply{addView(detail)}).setPositiveButton("Close",null).create().also{it.show()}
-                })
+                }
+                addView(button("Monthly bills  ›",false){monthlyBills()})
             })
         }
         if(active.isEmpty())views.addView(label("No active contracts. Tap Add Contract to create one.",13f,color=muted))
@@ -2171,7 +2172,8 @@ internal class PmsFinanceWorkspace(
         lateinit var picker:()->Unit
         fun review(){
             page.removeAllViews();header.visibility=View.GONE
-            page.addView(button("‹ Back to items",false){picker()})
+            val backToItems=button("‹ Back to items",false){}
+            page.addView(backToItems)
             page.addView(label(reviewLabel,20f,true))
             val list=col();page.addView(ScrollView(host).apply{addView(list)},LinearLayout.LayoutParams(-1,0,1f))
             val chosen=FinanceSharedItemSelectionPolicy.selectedLines(itemsFor(),quantities,units)
@@ -2188,6 +2190,16 @@ internal class PmsFinanceWorkspace(
                     val dept=spinner(choices).apply{setSelection((PmsStockDepartment.owner(item.categoryId,item.id)?.let{choices.indexOf(it)}?:0).coerceAtLeast(0))}
                     addView(dept);owners.add(Triple(item,quantity,dept))
                 })
+            }
+            backToItems.setOnClickListener {
+                try {
+                    owners.forEach { (item, qty, _) ->
+                        val value=PmsQuantity.parse(qty.text.toString(),allowZero=true)
+                        if(value==0L){quantities.remove(item.id);units.remove(item.id)}
+                        else quantities[item.id]=value/1_000_000.0
+                    }
+                    picker()
+                }catch(e:Exception){Toast.makeText(host,e.message?:"Check quantities",Toast.LENGTH_LONG).show()}
             }
             page.addView(button(confirmLabel){
                 try{
@@ -2312,6 +2324,35 @@ internal class PmsFinanceWorkspace(
         }
     }
     private fun directStockForm(bill:PmsBill){
+        val form=col().apply{
+            addView(label(catalog.expense.findType(bill.typeCode)?.second?.name?:bill.typeCode,19f,true))
+            addView(label(bill.vendorName+" · "+money(bill.amount),14f,color=muted))
+            addView(label("Confirm what physically arrived. Saving the expense alone does not increase stock.",14f))
+        }
+        fun choice(title:String,description:String,action:()->Unit){
+            form.addView(card().apply{
+                addView(label(title,16f,true,teal));addView(label(description,12f,color=muted))
+                setOnClickListener{dialog?.dismiss();action()}
+            })
+        }
+        choice("1  Enter Items Now","Record each item and received quantity. Creates one direct stock receipt."){directStockEntry(bill)}
+        choice("2  Complete Later","Keep this expense in the Stock Pending list until quantities are confirmed."){
+            Toast.makeText(host,"Saved to Stock Pending",Toast.LENGTH_SHORT).show()
+        }
+        choice("3  Check Received Purchase Order","Review matching delivered orders before recording any stock."){
+            val matches=purchaseOrders.orEmpty().filter{it.status=="DELIVERED"&&it.vendorId==bill.vendorId&&it.invoiceAmount==bill.amount}
+            val details=col().apply{
+                addView(label("Delivered orders in PMS already create a bill and stock receipt. Linking a separate expense is not supported; do not enter the stock again.",14f,true,amber))
+                if(purchaseOrders==null)addView(label("Purchase orders are not synced. Refresh Finance.",13f,color=muted))
+                else if(matches.isEmpty())addView(label("No matching delivered purchase orders",14f,color=muted))
+                matches.forEach{order->addView(button(order.number+" · "+money(order.invoiceAmount?:0),false){dialog?.dismiss();orderDetails(order)})}
+            }
+            dialog=AlertDialog.Builder(host).setTitle("Received purchase orders").setView(ScrollView(host).apply{addView(details)}).setPositiveButton("Close",null).create().also{it.show()}
+        }
+        dialog=AlertDialog.Builder(host).setTitle("Stock confirmation").setView(ScrollView(host).apply{addView(form)}).setNegativeButton("Close",null).create().also{it.show()}
+    }
+
+    private fun directStockEntry(bill:PmsBill){
         val header=col();val date=dateField(bill.date)
         header.addView(label(bill.vendorName,16f,true))
         header.addView(label("Received date",12f,color=muted));header.addView(date)
