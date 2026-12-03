@@ -547,20 +547,36 @@ internal class PmsFinanceWorkspace(
                 views.addView(label("Salary Slip · $peopleMonth",16f,true));rule(views)
                 val bonus=p.bonuses.filter{it.sourceId==e.id&&it.period==peopleMonth&&it.active}.sumOf{it.amount}
                 val draft=p.salaryDrafts.firstOrNull{it.sourceId==e.id&&it.period==peopleMonth}
-                if(issued!=null){
-                    simpleLine(views,"Issued salary",money(issued.amount));simpleLine(views,"Advance","−"+money(issued.allocated),red)
-                    simpleLine(views,"Salary already paid","−"+money(issued.paid-issued.allocated),red)
-                    rule(views);simpleLine(views,"Grand Total",money(issued.due),teal)
-                    if(writable&&issued.due>0)views.addView(button("Pay Now"){peoplePayment(issued,false)})
-                }else{
-                    simpleLine(views,"Monthly basic salary",term?.let{money(it.monthly)}?:"—")
-                    simpleLine(views,"Bonus",money(bonus),teal)
-                    simpleLine(views,"Salary draft",draft?.let{money(it.gross)}?:"Not prepared")
-                    if(writable&&term!=null){
-                        views.addView(button(if(draft==null)"Prepare salary draft" else "Review salary draft"){salaryForm(e,term)})
-                        if(draft!=null)views.addView(button("Issue saved salary bill",false){salaryForm(e,term,true)})
-                    }
+                val closed=minOf(peopleMonth.atEndOfMonth(),e.exit?:peopleMonth.atEndOfMonth())<=LocalDate.now()
+                val base=term?.let{runCatching{FinancePayrollPolicy.calculate(peopleMonth,it.monthly,e.joined,e.exit,draft?.absence?:0,it.rest,draft?.extra?:0,draft?.adjustment?:bonus)}.getOrNull()}
+                val gross=issued?.amount?:draft?.gross?:base?.grossPayPaise
+                val shownBase=if(issued!=null)issued.salaryBase else base?.basePayPaise
+                val adjustment=if(issued!=null)issued.salaryAdjustment else draft?.adjustment?:bonus
+                val advance=if(issued!=null)issued.allocated else gross?.let{g->
+                    FinanceSalaryAdvancePolicy.plan(peopleMonth,g,p.advances.filter{it.sourceId==e.id&&it.reversedOn==null}.map{FinanceSalaryAdvancePolicy.Advance(it.id,it.date.toString(),it.amount,it.available)}).sumOf{it.amount}
                 }
+                val cash=issued?.let{it.paid-it.allocated}?:0L
+                simpleLine(views,if(issued!=null&&shownBase==null)"Issued salary" else "Basic Salary",shownBase?.let(::money)?:issued?.amount?.let(::money)?:"—")
+                simpleLine(views,"Advance",advance?.let{if(it>0)"−"+money(it) else money(0)}?:"—",if((advance?:0)>0)red else ink)
+                if(adjustment!=null)simpleLine(views,if(issued!=null&&adjustment!=bonus)"Prior approved adjustment" else "Bonus",if(adjustment>0)"+"+money(adjustment) else money(adjustment),if(adjustment>0)teal else if(adjustment<0)red else ink)
+                if(cash>0)simpleLine(views,"Salary already paid","−"+money(cash),red)
+                rule(views)
+                val due=issued?.due?:gross?.let{it-(advance?:0L)}
+                simpleLine(views,"Grand Total",due?.let(::money)?:"—",teal)
+                if(writable)views.addView(button("Pay Now"){
+                    when{
+                        issued!=null&&issued.due<=0->Toast.makeText(host,"Salary already settled",Toast.LENGTH_SHORT).show()
+                        issued!=null->peoplePayment(issued,false)
+                        !closed->Toast.makeText(host,"Month is running. Record salary advances until month-end.",Toast.LENGTH_LONG).show()
+                        term!=null->salaryForm(e,term,issue=draft!=null)
+                    }
+                })
+                views.addView(label(when{
+                    issued!=null->"Issued · Due ${issued.dueDate} · Settled ${money(issued.paid)}"
+                    closed->"Preview only · Review and issue salary before recording payment"
+                    else->"Running month · Salary cannot be issued before month-end"
+                },12f,color=muted))
+                if(writable&&issued==null&&term!=null)views.addView(button(if(draft==null)"Prepare salary draft" else "Review salary draft",false){salaryForm(e,term)})
                 views.addView(button("Employee ledger  ›",false){personStatement(p,e.id,e.name)})
                 if(writable&&e.exitReview==null)views.addView(button("Final settlement  ›",false){exitReviewForm(e,p)})
                 if(writable&&e.exit==null)views.addView(button("Record last working day",false){exitForm(e)})
