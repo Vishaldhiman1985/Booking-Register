@@ -353,22 +353,37 @@ internal class PmsFinanceWorkspace(
         }
         if(staff&&peopleMode=="Employees"&&selectedEmployee==null){
             views.addView(row().apply{
-                addView(label("${p.employees.size} staff",21f,true),LinearLayout.LayoutParams(0,-2,1f))
-                if(writable)addView(button("+ Staff",false){employeeForm(null)})
+                addView(col().apply{addView(label("${p.employees.size} staff",20f,true));addView(label("Staff · Attendance · Salary",12f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
+                if(writable)addView(label("+ Staff",14f,true,teal).apply{setPadding(dp(14),dp(12),dp(6),dp(12));setOnClickListener{employeeForm(null)}})
             })
-            views.addView(label("Staff · Attendance · Salary",13f,color=muted))
-            p.employees.groupBy{it.department}.toSortedMap().forEach{(department,employees)->
-                views.addView(card().apply{
-                    background=GradientDrawable().apply{setColor(Color.parseColor("#E8F7EC"));cornerRadius=dp(12).toFloat()}
-                    addView(row().apply{addView(label(department,16f,true,teal),LinearLayout.LayoutParams(0,-2,1f));addView(label("${employees.size} staff",13f,true,teal))})
-                })
-                employees.sortedBy{it.name.lowercase()}.forEach{e->views.addView(card().apply{
-                    addView(row().apply{
-                        addView(col().apply{addView(label(e.name,17f,true));addView(label(e.role,13f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
-                        addView(label("›",24f,true,teal))
-                    })
-                    setOnClickListener{selectedEmployee=e.id;employeeTab=0;peopleMonth=YearMonth.now().coerceAtLeast(YearMonth.from(e.joined));e.exit?.let{peopleMonth=minOf(peopleMonth,YearMonth.from(it))};scroll.scrollTo(0,0);render()}
-                })}
+            if(p.employees.isEmpty())views.addView(label("No staff yet. Tap + Staff to add your first employee.",14f))
+            val groups=p.employees.groupBy{displayStaffDepartment(it.department)}
+            val order=listOf("Management","Kitchen","Housekeeping","Marketing and Sales")
+            groups.keys.sortedWith(compareBy<String>{order.indexOf(it).let{index->if(index<0)Int.MAX_VALUE else index}}.thenBy{it.lowercase()}).forEach{department->
+                val employees=groups.getValue(department).sortedBy{it.name.lowercase()}
+                val (accent,light)=staffPalette(department)
+                views.addView(row().apply{
+                    background=GradientDrawable().apply{setColor(light);cornerRadius=dp(12).toFloat()}
+                    setPadding(dp(13),dp(12),dp(13),dp(12))
+                    addView(label(department,15f,true,accent),LinearLayout.LayoutParams(0,-2,1f))
+                    addView(label("${employees.size} staff",11f,true,accent))
+                },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(7)})
+                employees.forEach{e->
+                    views.addView(row().apply{
+                        background=GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=dp(12).toFloat();setStroke(dp(1),0xFFE2E6E9.toInt())}
+                        setPadding(dp(12),dp(12),dp(12),dp(12))
+                        addView(View(host).apply{setBackgroundColor(accent)},LinearLayout.LayoutParams(dp(3),dp(35)))
+                        addView(col().apply{
+                            setPadding(dp(10),0,0,0)
+                            addView(label(e.name,15f,true));addView(label(e.role.ifBlank{department},12f,color=muted))
+                        },LinearLayout.LayoutParams(0,-2,1f))
+                        if(writable)addView(label("Edit",12f,true,accent).apply{
+                            setPadding(dp(12),dp(11),dp(10),dp(11));setOnClickListener{employeeForm(e)}
+                        })
+                        addView(label("›",22f,color=muted))
+                        setOnClickListener{selectedEmployee=e.id;employeeTab=0;peopleMonth=YearMonth.now().coerceAtLeast(YearMonth.from(e.joined));e.exit?.let{peopleMonth=minOf(peopleMonth,YearMonth.from(it))};scroll.scrollTo(0,0);render()}
+                    },LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+                }
             }
             views.addView(row().apply{
                 listOf("Salary ledger","Advances").forEach{mode->addView(button(mode,false){peopleMode=mode;render()},LinearLayout.LayoutParams(0,-2,1f))}
@@ -473,22 +488,49 @@ internal class PmsFinanceWorkspace(
         })
     }
     private fun rule(parent:LinearLayout){parent.addView(View(host).apply{setBackgroundColor(0xFFE2E8EB.toInt())},LinearLayout.LayoutParams(-1,dp(1)))}
+    private fun displayStaffDepartment(name:String)=when(name.trim().lowercase(Locale.ROOT)){
+        "administration"->"Management"
+        "marketing","marketing & sales","sales & marketing"->"Marketing and Sales"
+        else->name
+    }
+    private fun staffPalette(name:String):Pair<Int,Int> = when(name.trim().lowercase(Locale.ROOT)){
+        "management","administration"->0xFF214A9B.toInt() to 0xFFEAF1FF.toInt()
+        "kitchen"->0xFF9C510E.toInt() to 0xFFFFF1E1.toInt()
+        "housekeeping"->0xFF07786C.toInt() to 0xFFE6F7F2.toInt()
+        "marketing and sales","marketing","sales"->0xFF6F42A3.toInt() to 0xFFF3ECFF.toInt()
+        "front office","reception"->0xFF1C718C.toInt() to 0xFFE7F5FB.toInt()
+        else->0xFF43566F.toInt() to 0xFFF0F3F8.toInt()
+    }
+    private fun selectStaffMonth(first:YearMonth,last:YearMonth){
+        val input=edit("YYYY-MM",peopleMonth.toString(),7)
+        val d=AlertDialog.Builder(host).setTitle("Payroll month").setView(input).setNegativeButton("Cancel",null).setPositiveButton("Open",null).create()
+        d.setOnShowListener{d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            try{
+                val target=YearMonth.parse(input.text.toString().trim())
+                require(target in first..last){"Choose an employment month from $first to $last"}
+                peopleMonth=target;d.dismiss();render()
+            }catch(e:Exception){input.error=e.message?:"Use YYYY-MM"}
+        }}
+        d.show()
+    }
     private fun renderEmployee(p:PmsPeopleSnapshot,e:PmsPerson){
         val first=YearMonth.from(e.joined)
         val last=minOf(YearMonth.now(),e.exit?.let{YearMonth.from(it)}?:YearMonth.now())
         val term=e.term(peopleMonth)
         views.addView(row().apply{
-            addView(button("‹ Salary",false){selectedEmployee=null;scroll.scrollTo(0,0);render()},LinearLayout.LayoutParams(0,-2,1f))
-            if(writable)addView(button("Edit Staff",false){employeeForm(e)})
+            setPadding(dp(6),dp(6),dp(7),dp(6))
+            addView(label("‹",28f,color=ink).apply{gravity=Gravity.CENTER;setOnClickListener{selectedEmployee=null;scroll.scrollTo(0,0);render()}},LinearLayout.LayoutParams(dp(35),dp(43)))
+            addView(label("Salary",20f,true),LinearLayout.LayoutParams(0,-2,1f))
+            if(writable)addView(label("Edit Staff",13f,true,teal).apply{setPadding(dp(8),dp(10),dp(8),dp(10));setOnClickListener{employeeForm(e)}})
         })
         views.addView(row().apply{
-            addView(col().apply{addView(label(e.name,18f,true));addView(label(e.role,13f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
-            addView(col().apply{gravity=Gravity.END;addView(label(term?.let{money(it.monthly)+"/Month"}?:"—",15f,true));addView(label(e.department,12f,true,teal))})
+            addView(col().apply{addView(label(e.name,18f,true));addView(label(e.role.ifBlank{displayStaffDepartment(e.department)},13f,color=muted))},LinearLayout.LayoutParams(0,-2,1f))
+            addView(col().apply{gravity=Gravity.END;addView(label(term?.let{money(it.monthly)+"/Month"}?:"—",15f,true));addView(label(displayStaffDepartment(e.department),12f,true,staffPalette(e.department).first))})
         })
         views.addView(row().apply{
-            addView(button("‹",false){if(peopleMonth>first){peopleMonth=peopleMonth.minusMonths(1);render()}})
-            addView(label(peopleMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy",Locale.ENGLISH)),17f,true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,-2,1f))
-            addView(button("›",false){if(peopleMonth<last){peopleMonth=peopleMonth.plusMonths(1);render()}})
+            addView(label("‹",24f,true,if(peopleMonth>first)ink else 0xFFC3C5C8.toInt()).apply{gravity=Gravity.CENTER;setOnClickListener{if(peopleMonth>first){peopleMonth=peopleMonth.minusMonths(1);render()}}},LinearLayout.LayoutParams(dp(46),dp(43)))
+            addView(label(peopleMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy",Locale.ENGLISH))+"  ⌄",17f,true).apply{gravity=Gravity.CENTER;setOnClickListener{selectStaffMonth(first,last)}},LinearLayout.LayoutParams(0,dp(43),1f))
+            addView(label("›",24f,true,if(peopleMonth<last)ink else 0xFFC3C5C8.toInt()).apply{gravity=Gravity.CENTER;setOnClickListener{if(peopleMonth<last){peopleMonth=peopleMonth.plusMonths(1);render()}}},LinearLayout.LayoutParams(dp(46),dp(43)))
         })
         rule(views)
         views.addView(HorizontalScrollView(host).apply{
@@ -503,6 +545,7 @@ internal class PmsFinanceWorkspace(
                     },LinearLayout.LayoutParams(dp(if(i==3)120 else 105),-2))
                 }
             })
+            post{scrollTo(dp(employeeTab*105),0)}
         })
         val issued=p.charges.firstOrNull{it.sourceId==e.id&&it.period==peopleMonth&&it.kind=="SALARY"}
         when(employeeTab){
@@ -550,7 +593,7 @@ internal class PmsFinanceWorkspace(
                 val closed=minOf(peopleMonth.atEndOfMonth(),e.exit?:peopleMonth.atEndOfMonth())<=LocalDate.now()
                 val base=term?.let{runCatching{FinancePayrollPolicy.calculate(peopleMonth,it.monthly,e.joined,e.exit,draft?.absence?:0,it.rest,draft?.extra?:0,draft?.adjustment?:bonus)}.getOrNull()}
                 val gross=issued?.amount?:draft?.gross?:base?.grossPayPaise
-                val shownBase=if(issued!=null)issued.salaryBase else base?.basePayPaise
+                val shownBase=if(issued!=null)issued.salaryBase else draft?.let{it.gross-it.adjustment}?:base?.basePayPaise
                 val adjustment=if(issued!=null)issued.salaryAdjustment else draft?.adjustment?:bonus
                 val advance=if(issued!=null)issued.allocated else gross?.let{g->
                     FinanceSalaryAdvancePolicy.plan(peopleMonth,g,p.advances.filter{it.sourceId==e.id&&it.reversedOn==null}.map{FinanceSalaryAdvancePolicy.Advance(it.id,it.date.toString(),it.amount,it.available)}).sumOf{it.amount}
