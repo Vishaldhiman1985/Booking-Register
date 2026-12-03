@@ -224,6 +224,29 @@ internal class PmsFinancePage(
             },
             sessionValid = { sessionValid() && activeProperty == property },
             retry = { load() },
+            consolidated = if(choices.count{it.remoteId!=null}>1) suspend {
+                check(sessionValid()&&activeProperty==property)
+                val named=choices.filter{it.remoteId!=null}
+                check(serverPropertyKeys()==named.mapNotNull{it.remoteId}.toSet()){"Properties changed. Refresh Finance."}
+                val source=checkNotNull(reportingSource)
+                val ledgers=named.associate{target->
+                    val other=PmsFinanceStore(hotelId,target.key,user)
+                    target.key to (other.reportSnapshot() to PmsPeopleSnapshot.decode(other.people("LIST",null)))
+                }
+                check(sessionValid()&&activeProperty==property)
+                check(serverPropertyKeys()==named.mapNotNull{it.remoteId}.toSet()){"Properties changed. Refresh Finance."}
+                val names=named.associate{it.key to it.label}
+                val scoped=object:PmsReportSource{
+                    override val propertyNames=names
+                    override val firstDate=named.mapNotNull{source.firstDateFor(it.key)}.minOrNull()
+                    override fun period(start:LocalDate,endInclusive:LocalDate,propertyId:String?):PmsPeriodFacts{
+                        if(!sessionValid()||activeProperty!=property)return PmsPeriodFacts()
+                        if(propertyId!=null)return if(propertyId in names)source.period(start,endInclusive,propertyId) else PmsPeriodFacts()
+                        return combinePropertyFacts(names.keys.map{source.period(start,endInclusive,it)})
+                    }
+                }
+                scoped to ledgers
+            } else null,
             reportSource = object:PmsReportSource {
                 override val propertyNames = mapOf(property.key to property.label)
                 override val firstDate = reportingSource?.firstDateFor(property.key)

@@ -67,6 +67,23 @@ internal class PmsFinanceStore(
             requireNotNull(doc.getLong("allocatedPaise")),date(doc),requireNotNull(doc.getString("method")),doc.getString("reference").orEmpty(),doc.getTimestamp("reversedOn")?.toDate()?.toInstant()?.atZone(java.time.ZoneOffset.UTC)?.toLocalDate(),doc.getString("reversalReason").orEmpty())
     }
 
+    /** On-demand, read-only report data. Never publish an incomplete or cached ledger. */
+    suspend fun reportSnapshot():PmsLedgerSnapshot {
+        checkSession()
+        val source=com.google.firebase.firestore.Source.SERVER
+        suspend fun verified(query:com.google.firebase.firestore.Query):List<DocumentSnapshot>{
+            val result=query.get(source).await()
+            check(!result.metadata.isFromCache&&!result.metadata.hasPendingWrites()){"Finance data is not confirmed"}
+            return result.documents
+        }
+        val a=verified(vendors).map(::vendor)
+        val b=verified(bills).filter{it.getBoolean("discarded")!=true}.map(::bill)
+        val c=verified(payments).map(::payment)
+        val d=verified(advances).map(::advance)
+        checkSession()
+        return PmsLedgerSnapshot(a,b,c,d).also{check(it.reconciles()){"Finance balances are not reconciled"}}
+    }
+
     fun observe(onChange: (PmsLedgerSnapshot?, Boolean) -> Unit): List<ListenerRegistration> {
         checkSession()
         var a: List<PmsVendor>? = null

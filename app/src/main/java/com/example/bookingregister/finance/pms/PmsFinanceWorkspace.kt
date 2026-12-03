@@ -62,6 +62,7 @@ internal class PmsFinanceWorkspace(
     private val verifyWrite: suspend () -> Unit,
     private val sessionValid: () -> Boolean,
     private val retry: () -> Unit,
+    private val consolidated: (suspend ()->Pair<PmsReportSource,Map<String,Pair<PmsLedgerSnapshot,PmsPeopleSnapshot>>>)? = null,
     private val reportSource: PmsReportSource
 ) : LinearLayout(host) {
     private val teal = Color.parseColor("#278C83")
@@ -83,6 +84,10 @@ internal class PmsFinanceWorkspace(
     private var selectedEmployee:String?=null
     private var vendorQuery=""
     private var orderFilterOpen=false
+    private var allReports=false
+    private var consolidatedJob:Job?=null
+    private var consolidatedError:String?=null
+    private var consolidatedData:Pair<PmsReportSource,Map<String,Pair<PmsLedgerSnapshot,PmsPeopleSnapshot>>>?=null
     private var people: PmsPeopleSnapshot? = null
     private var peopleLoading=false
     private var peopleError:String?=null
@@ -188,7 +193,7 @@ internal class PmsFinanceWorkspace(
         listeners = emptyList()
         writeJob?.cancel()
         stockJob?.cancel()
-        peopleJob?.cancel();taxJob?.cancel();bridgeJob?.cancel();catalogJob?.cancel()
+        peopleJob?.cancel();taxJob?.cancel();bridgeJob?.cancel();catalogJob?.cancel();consolidatedJob?.cancel()
         people=null
         dialog?.dismiss()
         dialog = null
@@ -197,6 +202,7 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun navigate(name:String) {
+        consolidatedJob?.cancel();allReports=false;consolidatedData=null;consolidatedError=null
         section=name;statementVendor=null;selectedEmployee=null;attendanceEmployee=null;peopleMode="Employees";pendingOnly=false;duesOnly=false
         taxMode=false;taxJob?.cancel();bridgeMode=false;auditMode=false;bridgeJob?.cancel()
         if(name=="Purchase"){purchaseMode="Orders";orderFilterOpen=false}
@@ -697,31 +703,67 @@ internal class PmsFinanceWorkspace(
         }
     }
 
-    private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
-        if(bridgeMode){if(auditMode)renderAuditReview(data,p) else renderProfitBridge(data,p);return}
-        val property=reportSource.propertyNames.keys.single()
-        val today=LocalDate.now()
+    private fun reportRows(property:String,data:PmsLedgerSnapshot,p:PmsPeopleSnapshot,today:LocalDate):List<RecordedBill>{
         fun row(id:String,date:LocalDate,period:YearMonth,amount:Long,source:String,department:String,type:String):RecordedBill {
             val classification=catalog.expense.findType(type)
-            return RecordedBill(id,date,period,amount,source,department,type,classification?.second?.name,classification?.first?.name,property)
+            return RecordedBill("$property:$id",date,period,amount,source,department,type,classification?.second?.name,classification?.first?.name,property)
         }
-        // Existing supplier and issued payee liabilities are read only. Never turn
-        // cash payments or advances into expense rows. Government liabilities use
-        // a separate register and are not vendor bills in the original report engine.
-        val rows=data.bills.filter{!it.date.isAfter(today)}.map{
+        return data.bills.filter{!it.date.isAfter(today)}.map{
             row("bill:${it.id}",it.date,YearMonth.from(it.date),it.amount,
                 if(it.notes.startsWith("Purchase Order · "))"PO" else "MANUAL",it.department,it.typeCode)
         }+p.charges.filter{it.expenseAmount>0L&&!it.date.isAfter(today)}.map{
             row("charge:${it.id}",it.date,it.period,it.expenseAmount,if(it.kind in listOf("SALARY","EXIT_BENEFIT"))"PAYROLL" else "FIXED",it.department,it.typeCode)
         }
-        val ledger=RecordedLedger(rows,today,reportSource.propertyNames)
-        val report=ReportingScreen(host,ReportingScreen.Snapshot(emptyList(),emptyList(),reportSource.propertyNames,
-            recorded=ledger,pms=reportSource,initialProperty=property))
+    }
+    private fun loadConsolidated(){
+        val loader=consolidated?:return
+        consolidatedJob?.cancel()
+        consolidatedData=null;consolidatedError=null;render()
+        consolidatedJob=host.lifecycleScope.launch{
+            try{
+                val result=loader()
+                if(isAttachedToWindow&&sessionValid()&&allReports)consolidatedData=result
+            }catch(e:Exception){
+                if(e is CancellationException)throw e
+                consolidatedError="Consolidated accounts unavailable. Refresh and retry."
+            }finally{if(isAttachedToWindow&&sessionValid()&&allReports)render()}
+        }
+    }
+    private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
+        if(bridgeMode){if(auditMode)renderAuditReview(data,p) else renderProfitBridge(data,p);return}
+        if(consolidated!=null)views.addView(button(if(allReports)"‹ Back to $propertyLabel" else "All properties",false){
+            allReports=!allReports
+            if(allReports)loadConsolidated() else {consolidatedJob?.cancel();render()}
+        })
+        val today=LocalDate.now()
+        val property=reportSource.propertyNames.keys.single()
+        val source:PmsReportSource
+        val rows:List<RecordedBill>
+        if(allReports){
+            val combined=consolidatedData
+            if(combined==null){
+                views.addView(label(consolidatedError?:"Loading all active property accounts…",15f,color=muted))
+                if(consolidatedError!=null)views.addView(button("Retry",false){loadConsolidated()})
+                return
+            }
+            source=combined.first
+            rows=combined.second.flatMap{(key,pair)->reportRows(key,pair.first,pair.second,today)}
+            views.addView(label("Active named properties · read-only snapshot · excludes legacy/unassigned records",12f,color=muted))
+            views.addView(button("Refresh consolidated report",false){loadConsolidated()})
+        }else{
+            source=reportSource
+            rows=reportRows(property,data,p,today)
+        }
+        val ledger=RecordedLedger(rows,today,source.propertyNames)
+        val report=ReportingScreen(host,ReportingScreen.Snapshot(emptyList(),emptyList(),source.propertyNames,
+            recorded=ledger,pms=source,initialProperty=if(allReports)null else property))
         val reportHost=LinearLayout(host).apply { orientation=VERTICAL }
         views.addView(reportHost,LinearLayout.LayoutParams(-1,-2))
         report.renderInto(reportHost)
-        views.addView(button("Departmental profitability review",false){bridgeMode=true;auditMode=false;loadProfitBridge()})
-        views.addView(button("Audit integrity review",false){bridgeMode=true;auditMode=true;loadProfitBridge()})
+        if(!allReports){
+            views.addView(button("Departmental profitability review",false){bridgeMode=true;auditMode=false;loadProfitBridge()})
+            views.addView(button("Audit integrity review",false){bridgeMode=true;auditMode=true;loadProfitBridge()})
+        }
     }
 
     private fun loadProfitBridge(){
@@ -1021,10 +1063,23 @@ internal class PmsFinanceWorkspace(
                 addView(button(if(allActivity)"Show less" else "View all ›",false){allActivity=!allActivity;render()})
             })
             views.addView(row().apply{
-                listOf("All","Bills","Payments","Advances").forEach{mode->
-                    addView(button(mode,activityMode==mode){activityMode=mode;allActivity=false;render()}.apply{textSize=12f;minWidth=0;minimumWidth=0;setPadding(dp(2),0,dp(2),0);maxLines=1},LinearLayout.LayoutParams(0,-2,1f))
+                listOf("All","Bills","Payments","Advances","Revenue").forEach{mode->
+                    addView(button(mode,activityMode==mode){activityMode=mode;allActivity=false;render()}.apply{textSize=11f;minWidth=0;minimumWidth=0;setPadding(0,0,0,0);maxLines=1},LinearLayout.LayoutParams(0,-2,1f))
                 }
             })
+            if(activityMode=="Revenue"){
+                val end=minOf(to,LocalDate.now())
+                val facts=reportSource.period(from,end,null)
+                views.addView(card().apply{
+                    addView(label("Recorded revenue · Booking Register",18f,true))
+                    addView(label("Read-only sales, not cash receipts. GST excluded.",12f,color=muted))
+                    listOf("Room sales" to facts.roomSales,"Food sales" to facts.foodSales,"Other services" to facts.otherSales,"Total revenue" to facts.totalRevenue).forEach{(name,amount)->
+                        addView(row().apply{addView(label(name,14f),LinearLayout.LayoutParams(0,-2,1f));addView(label(amount?.let(::money)?:"—",15f,true,teal))})
+                    }
+                    if(facts.totalRevenue==null)addView(label("Some revenue records are unavailable for this period.",12f,color=muted))
+                })
+                return
+            }
             if(activityMode!="Bills"){
                 val events=PmsFinanceActivity.entries(data,accounts,from,to,LocalDate.now()).filter{e->
                     when(activityMode){"Payments"->e.kind in listOf("PAYMENT","REVERSAL","ADJUSTMENT");"Advances"->e.kind in listOf("ADVANCE","ADJUSTMENT","REVERSAL");else->true}
