@@ -28,6 +28,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -63,6 +64,7 @@ internal class PmsFinanceWorkspace(
     private val writable: Boolean,
     initialSection: String,
     private val onSection: (String) -> Unit,
+    private val onDetail: (Boolean) -> Unit,
     private val verifyWrite: suspend () -> Unit,
     private val sessionValid: () -> Boolean,
     private val retry: () -> Unit,
@@ -84,6 +86,18 @@ internal class PmsFinanceWorkspace(
         backgroundTintList=ColorStateList.valueOf(teal);setTextColor(Color.WHITE)
         minWidth=0; minimumWidth=0;setPadding(0,0,0,0);visibility=View.GONE
         setOnClickListener{snapshot?.let{expenseForm(it)}}
+    }
+    private val detailBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            when {
+                section == "Manpower" && selectedEmployee != null -> selectedEmployee = null
+                section == "Vendors" && statementVendor != null -> statementVendor = null
+                section == "Fixed costs" -> { navigate("Expenses"); return }
+                pendingOnly -> pendingOnly = false
+            }
+            scroll.scrollTo(0, 0)
+            render()
+        }
     }
     private var selectedEmployee:String?=null
     private var employeeTab=0
@@ -171,6 +185,7 @@ internal class PmsFinanceWorkspace(
     }
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        host.onBackPressedDispatcher.addCallback(host, detailBack)
         listeners = store.observe { data, error ->
             if (!isAttachedToWindow) return@observe
             snapshot = data.takeIf { sessionValid() }
@@ -196,6 +211,7 @@ internal class PmsFinanceWorkspace(
         })
     }
     override fun onDetachedFromWindow() {
+        detailBack.remove()
         listeners.forEach { it.remove() }
         listeners = emptyList()
         writeJob?.cancel()
@@ -275,6 +291,12 @@ internal class PmsFinanceWorkspace(
         }
     }
     private fun render() {
+        val detail = sessionValid() && ((section == "Manpower" && selectedEmployee != null) ||
+            (section == "Vendors" && statementVendor != null) ||
+            section == "Fixed costs" || (section == "Expenses" && pendingOnly))
+        detailBack.isEnabled = detail
+        nav.visibility = if (detail) View.GONE else View.VISIBLE
+        onDetail(detail)
         views.removeAllViews()
         addExpense.visibility=if(section=="Expenses"&&writable&&snapshot!=null&&sessionValid()&&!taxMode&&!duesOnly&&!pendingOnly)View.VISIBLE else View.GONE
         views.setPadding(dp(8),dp(6),dp(8),if(addExpense.visibility==View.VISIBLE)dp(78) else dp(8))
@@ -456,7 +478,7 @@ internal class PmsFinanceWorkspace(
         val last=minOf(YearMonth.now(),e.exit?.let{YearMonth.from(it)}?:YearMonth.now())
         val term=e.term(peopleMonth)
         views.addView(row().apply{
-            addView(button("‹ Salary",false){selectedEmployee=null;render()},LinearLayout.LayoutParams(0,-2,1f))
+            addView(button("‹ Salary",false){selectedEmployee=null;scroll.scrollTo(0,0);render()},LinearLayout.LayoutParams(0,-2,1f))
             if(writable)addView(button("Edit Staff",false){employeeForm(e)})
         })
         views.addView(row().apply{
@@ -1146,7 +1168,7 @@ internal class PmsFinanceWorkspace(
         if(taxMode){renderTaxEvidence();return}
         if(pendingOnly){
             val pending=data.bills.filter{it.stockPending}
-            views.addView(button("‹ Expenses",false){pendingOnly=false;render()})
+            views.addView(button("‹ Expenses",false){pendingOnly=false;scroll.scrollTo(0,0);render()})
             views.addView(label("Pending stock quantities (${pending.size})",20f,true))
             views.addView(label("All periods · Select a bill to enter quantities",13f,color=muted))
             pending.sortedByDescending{it.date}.forEach{bill->views.addView(card().apply{
@@ -1666,7 +1688,7 @@ internal class PmsFinanceWorkspace(
         val to = statementTo
         val selected = entries.filter { (from == null || it.date >= from) &&
             (to == null || it.date <= to) }
-        views.addView(button("‹ All vendors",false){statementVendor=null;render()})
+        views.addView(button("‹ All vendors",false){statementVendor=null;scroll.scrollTo(0,0);render()})
         views.addView(label(vendor.name,21f,true))
         views.addView(label(if(vendor.archived)"Archived supplier" else "Registered supplier",12f,color=muted))
         views.addView(card().apply{

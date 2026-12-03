@@ -194,18 +194,19 @@ internal class PmsFinancePage(
                 if (activeProperty == property) return
                 if (!sessionValid()) { load(); return }
                 rememberKey(property.key)
-                showProperty(detail, property)
+                showProperty(detail, property, heading)
             }
         }
         val initial = choices[selection.selectedItemPosition.coerceIn(0, choices.lastIndex)]
         if (activeProperty != initial) {
             rememberKey(initial.key)
-            showProperty(detail, initial)
+            showProperty(detail, initial, heading)
         }
     }
 
-    private fun showProperty(detail: LinearLayout, property: PmsFinanceProperty) {
+    private fun showProperty(detail: LinearLayout, property: PmsFinanceProperty, heading: View) {
         activeProperty = property
+        heading.visibility = View.VISIBLE
         detail.removeAllViews()
         val writable = property.remoteId != null || choices.none { it.remoteId != null }
         val user = uid ?: return
@@ -216,6 +217,7 @@ internal class PmsFinancePage(
             writable = writable,
             initialSection = section,
             onSection = { section = it },
+            onDetail = { heading.visibility = if (it) View.GONE else View.VISIBLE },
             verifyWrite = {
                 check(sessionValid() && activeProperty == property)
                 check(serverPropertyKeys() == choices.mapNotNull { it.remoteId }.toSet()) {
