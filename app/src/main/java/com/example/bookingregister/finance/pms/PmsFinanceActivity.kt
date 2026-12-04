@@ -10,7 +10,7 @@ internal object PmsFinanceActivity {
         val vendors=ledger.vendors.associateBy{it.id}
         val bills=ledger.bills.associateBy{it.id}
         ledger.bills.forEach{b->result+=Event("bill:"+b.id,b.date,"BILL",if(b.notes.startsWith("Purchase Order · "))"Purchase Order" else "Direct expense",b.vendorName,b.amount,b.id)}
-        ledger.payments.filter{it.advanceId==null}.groupBy{it.groupId?:it.id}.values.forEach{g->
+        ledger.payments.filter{it.advanceId==null && it.vendorBatchId == null}.groupBy{it.groupId?:it.id}.values.forEach{g->
             val p=g.first();val name=vendors[p.vendorId]?.name?:bills[p.billId]?.vendorName?:"Supplier"
             result+=Event("payment:"+(p.groupId?:p.id),p.date,"PAYMENT","Payment",name+" · "+p.method,g.sumOf{it.amount},p.billId.takeIf{g.size==1})
             p.reversedOn?.let{result+=Event("reverse:"+(p.groupId?:p.id),it,"REVERSAL","Payment reversal",name+" · "+p.reversalReason,g.sumOf{a->a.amount})}
@@ -21,9 +21,22 @@ internal object PmsFinanceActivity {
             a.reversedOn?.let{result+=Event("reverse-advance:"+a.id,it,"REVERSAL","Advance reversal",name+" · "+a.reversalReason,a.amount)}
         }
         ledger.payments.filter{it.advanceId!=null}.forEach{p->result+=Event("allocation:"+p.id,p.date,"ADJUSTMENT","Advance applied",vendors[p.vendorId]?.name?:"Supplier",p.amount,p.billId)}
+        PmsVendorAccountProjection.cash(ledger, people).filter { it.vendorBatch }.forEach { payment ->
+            val name = vendors[payment.vendorId]?.name ?: "Supplier"
+            result += Event("vendor-batch:" + payment.id, payment.date, "PAYMENT", "Payment · $name",
+                "$name · ${payment.method}", payment.amount)
+            payment.reversedOn?.let {
+                result += Event("vendor-batch-reversal:" + payment.id, it, "REVERSAL", "Payment reversal",
+                    "$name · ${payment.reversalReason}", payment.amount)
+            }
+        }
         people?.let{p->
             p.charges.filterNot{it.isTax}.forEach{c->result+=Event("charge:"+c.id,c.date,"BILL",if(c.kind=="FIXED")"Recurring bill" else "Payroll",c.name,c.amount,chargeId=c.id)}
-            p.payments.groupBy{it.groupId?:it.id}.values.forEach{g->
+            p.payments.filter { it.vendorAdvanceId != null }.forEach { payment ->
+                result += Event("allocation:${payment.id}", payment.date, "ADJUSTMENT", "Advance applied",
+                    payment.name, payment.amount, chargeId = payment.chargeId)
+            }
+            p.payments.filter { it.vendorBatchId == null && it.vendorAdvanceId == null }.groupBy{it.groupId?:it.id}.values.forEach{g->
                 val first=g.first();result+=Event("people-payment:"+(first.groupId?:first.id),first.date,"PAYMENT","Payment",first.name+" · "+first.method,g.sumOf{it.amount},chargeId=first.chargeId.takeIf{g.size==1})
                 first.reversedOn?.let{result+=Event("people-reversal:"+(first.groupId?:first.id),it,"REVERSAL","Payment reversal",first.name+" · "+first.reversalReason,g.sumOf{a->a.amount})}
             }

@@ -32,6 +32,128 @@ describe("native property purchasing and stock",()=>{
         await root.collection("vendors").doc(vendorId).set({hotelRemoteId:"finance-test",propertyKey:"p1",name:"Supplier",typeCodes:["HE0201","HE0403"],archived:false});
     });
     afterAll(async()=>{await deleteApp(app)});
+    test("a saved order draft resumes with the same serial and posts nothing before placement", async () => {
+        const target = {...scope, propertyKey: "draft-purchasing"};
+        const root = db.doc("hotels/" + scope.hotelId + "/financeProperties/" + target.propertyKey);
+        await db.doc("hotels/" + scope.hotelId + "/managedProperties/" + target.propertyKey).set({
+            hotelRemoteId: scope.hotelId, isDeleted: false
+        });
+        await root.collection("vendors").doc(vendorId).set({
+            hotelRemoteId: scope.hotelId, propertyKey: target.propertyKey, name: "Supplier",
+            typeCodes: ["HE0201"], archived: false
+        });
+        const call = (action: string, fields: Record<string, unknown>, op = randomUUID(), uid = "owner") =>
+            invoke(action, fields, op, uid, target);
+        const initial = {vendorId, typeCode: "HE0201", department: "Kitchen", date, lines: [entry("rice", 1)]};
+        const draftId = randomUUID();
+        await expect(call("SAVE_ORDER_DRAFT", initial, randomUUID(), "staff")).rejects.toThrow();
+        const first = await call("SAVE_ORDER_DRAFT", initial, draftId);
+        expect(await call("SAVE_ORDER_DRAFT", initial, draftId)).toEqual(first);
+        expect(first).toMatchObject({id: draftId, serial: 1, status: "DRAFT", revision: 1});
+        await expect(call("RECEIVE", {orderId: draftId, revision: 1, date, lines: [{itemId: "rice", received: q(1)}]})).rejects.toThrow();
+        expect((await root.collection("stockReceipts").get()).empty).toBe(true);
+        expect((await root.collection("bills").get()).empty).toBe(true);
+        const edited = {...initial, draftId, revision: 1, lines: [entry("rice", 2)]};
+        await call("SAVE_ORDER_DRAFT", edited);
+        await expect(call("PLACE", edited)).rejects.toThrow();
+        const placement = randomUUID();
+        expect(await call("PLACE", {...edited, revision: 2}, placement))
+            .toMatchObject({id: draftId, serial: 1, status: "PENDING_DELIVERY", revision: 3});
+        await call("PLACE", {...edited, revision: 2}, placement);
+        await expect(call("SAVE_ORDER_DRAFT", {...edited, revision: 3})).rejects.toThrow();
+        expect((await root.collection("orders").doc(draftId).get()).get("lines")[0].quantity).toBe(q(2));
+        expect((await root.collection("stockReceipts").get()).empty).toBe(true);
+        expect((await root.collection("bills").get()).empty).toBe(true);
+    }, 45000);
+    test("manual opening settled amounts do not fabricate cash and remain after a payment reversal", async () => {
+        const target = {...scope, propertyKey: "expense-opening"};
+        const ref = db.doc("hotels/" + scope.hotelId + "/financeProperties/" + target.propertyKey);
+        await db.doc("hotels/" + scope.hotelId + "/managedProperties/" + target.propertyKey).set({
+            hotelRemoteId: scope.hotelId, isDeleted: false
+        });
+        await ref.collection("vendors").doc(vendorId).set({
+            hotelRemoteId: scope.hotelId, propertyKey: target.propertyKey, name: "Supplier",
+            typeCodes: ["HE1003"], archived: false
+        });
+        const call = (action: string, fields: Record<string, unknown>, op = randomUUID()) =>
+            invoke(action, fields, op, "owner", target);
+        const initial = {bill: {vendorId, vendorName: "Supplier", amount: 90_000, paid: 40_000,
+            date, typeCode: "HE1003", categoryCode: "HC10", department: "Administration",
+            gst: true, notes: "Original settled amount captured", stockPending: false}};
+        const id = randomUUID();
+        await call("CREATE_MANUAL_EXPENSE", initial, id);
+        await call("CREATE_MANUAL_EXPENSE", initial, id);
+        const bill = ref.collection("bills").doc(id);
+        const payments = ref.collection("payments");
+        expect((await bill.get()).data()).toMatchObject({paidPaise: 40_000, openingPaidPaise: 40_000, lastPaymentId: ""});
+        expect((await payments.get()).size).toBe(0);
+        const edit = {billId: id, revision: 1, amount: 90_000, openingPaid: 30_000, date,
+            gst: true, notes: "Corrected opening amount", reason: "Verified original bill"};
+        await call("EDIT_MANUAL_BILL", edit);
+        expect((await payments.get()).size).toBe(0);
+        const pay = {billId: id, amount: 10_000, date, method: "UPI", reference: "Actual settlement"};
+        const paymentId = randomUUID();
+        await call("PAY_EXPENSE_BILL", pay, paymentId);
+        await call("PAY_EXPENSE_BILL", pay, paymentId);
+        await expect(call("PAY_EXPENSE_BILL", pay)).rejects.toThrow(/Reference/);
+        expect((await payments.get()).size).toBe(1);
+        expect((await bill.get()).data()).toMatchObject({paidPaise: 40_000, openingPaidPaise: 30_000});
+        await expect(call("EDIT_MANUAL_BILL", {...edit, revision: 3})).rejects.toThrow(/recorded payments/);
+        await call("REVERSE_VENDOR_PAYMENT", {vendorId, paymentId, isAdvance: false, reason: "Correct recorded payment"});
+        expect((await bill.get()).data()).toMatchObject({paidPaise: 30_000, openingPaidPaise: 30_000, lastPaymentId: ""});
+        expect((await payments.get()).size).toBe(1);
+    }, 45000);
+    test("links a delivered order once without duplicating its payable or physical receipt", async () => {
+        const target = {...scope, propertyKey: "link-property"};
+        const other = db.doc("hotels/finance-test/financeProperties/" + target.propertyKey);
+        const storedScope = {hotelRemoteId: scope.hotelId, propertyKey: target.propertyKey};
+        await db.doc("hotels/finance-test/managedProperties/" + target.propertyKey).set({
+            hotelRemoteId: scope.hotelId, isDeleted: false
+        });
+        await other.collection("vendors").doc(vendorId).set({
+            ...storedScope, name: "Supplier", typeCodes: ["HE0201"], archived: false
+        });
+        const call = (action: string, fields: Record<string, unknown>, op = randomUUID(), uid = "owner") =>
+            invoke(action, fields, op, uid, target);
+        const {id: orderId} = await call("PLACE", {
+            vendorId, typeCode: "HE0201", department: "Kitchen", date, lines: [entry("rice", 1)]
+        });
+        await call("RECEIVE", {
+            orderId, revision: 1, date, lines: [{itemId: "rice", received: q(1), unavailable: false}],
+            invoice: {date, amount: 96000, gst: true, note: "Matching invoice", verified: true}
+        });
+        const draft = {
+            vendorId, vendorName: "Supplier", categoryCode: "HC02", typeCode: "HE0201", department: "Kitchen",
+            amount: 96000, paid: 3000, date, gst: true, notes: "", method: "Cash", reference: "Deposit on manual bill"
+        };
+        const {id: wrong} = await call("CREATE_STOCK_BILL", {bill: {...draft, amount: 99000, reference: "Unrelated deposit"}});
+        const {id: manual} = await call("CREATE_STOCK_BILL", {bill: draft});
+        const fields = {billId: manual, billRevision: 1, orderId, orderRevision: 2};
+        await expect(invoke("LINK_DELIVERED_ORDER", fields)).rejects.toThrow();
+        await expect(call("LINK_DELIVERED_ORDER", fields, randomUUID(), "staff")).rejects.toThrow();
+        await expect(call("LINK_DELIVERED_ORDER", {...fields, billId: wrong})).rejects.toThrow();
+        await expect(call("LINK_DELIVERED_ORDER", {...fields, billRevision: 2})).rejects.toThrow();
+        const payable = other.collection("bills").doc(orderId);
+        const paidEvent = other.collection("payments").doc(randomUUID());
+        await paidEvent.set({...storedScope, billId: orderId, amountPaise: 1000, vendorId});
+        await expect(call("LINK_DELIVERED_ORDER", fields)).rejects.toThrow(/reconciliation/);
+        await paidEvent.delete(); // Remove only this test fixture in the demo emulator.
+
+        const request = randomUUID();
+        const result = await call("LINK_DELIVERED_ORDER", fields, request);
+        expect(await call("LINK_DELIVERED_ORDER", fields, request)).toEqual(result);
+        await expect(call("LINK_DELIVERED_ORDER", fields)).rejects.toThrow();
+        await expect(call("DIRECT_STOCK", {billId: manual, date, lines: [entry("rice", 1)]})).rejects.toThrow();
+        expect((await other.collection("stockReceipts").get()).size).toBe(1);
+        const generated = await payable.get();
+        expect(generated.get("discarded")).toBe(true);
+        expect(generated.get("replacedByManualBillId")).toBe(manual);
+        const kept = await other.collection("bills").doc(manual).get();
+        expect(kept.get("stockPending")).toBe(false);
+        expect(kept.get("paidPaise")).toBe(3000);
+        expect((await other.collection("payments").get()).size).toBe(2);
+        expect((await other.collection("orders").doc(orderId).get()).get("linkedManualBillId")).toBe(manual);
+    }, 45000);
     test("expense visibility stays property scoped and never changes the master",async()=>{
         const fields={category:"HC02",visible:false,types:{"HE0201":false},revision:0};
         await expect(invoke("VISIBILITY_SAVE",fields,randomUUID(),"staff")).rejects.toThrow();
@@ -177,6 +299,16 @@ describe("native property purchasing and stock",()=>{
         p=await preview();
         expect(p.pending).toBe(1);
         expect(p.rows.find((r:any)=>r.itemId==="rice").received).toBe(q(9));
+        const savedRows = p.rows;
+        const ownerFields = {month: m, itemId: "rice", owner: "Housekeeping", expectedOwner: ""};
+        const ownershipRequest = randomUUID();
+        const ownership = await invoke("SET_STOCK_OWNER", ownerFields, ownershipRequest);
+        expect(await invoke("SET_STOCK_OWNER", ownerFields, ownershipRequest)).toEqual(ownership);
+        await expect(invoke("SET_STOCK_OWNER", {...ownerFields, owner: "Bar"})).rejects.toThrow();
+        await expect(invoke("SET_STOCK_OWNER", {...ownerFields, itemId: "unknown"})).rejects.toThrow();
+        p = await preview();
+        expect(p.ownerOverrides).toEqual({rice: "Housekeeping"});
+        expect(p.rows).toEqual(savedRows);
         const counts=p.rows.map((r:any)=>({key:r.key,quantity:0}));
         await expect(invoke("CLOSE",{month:m,revision:p.revision,draftRevision:p.draftRevision,counts})).rejects.toThrow();
         await invoke("SAVE_DRAFT",{month:m,revision:p.revision,draftRevision:p.draftRevision,counts:counts.slice(0,1)});
@@ -190,8 +322,11 @@ describe("native property purchasing and stock",()=>{
         const rice=p.rows.find((r:any)=>r.itemId==="rice");
         expect(rice.opening+rice.received).toBe(q(12));
         await expect(invoke("CLOSE",{month:m,revision:p.revision,draftRevision:p.draftRevision,counts:[]})).rejects.toThrow();
-        await invoke("CLOSE",{month:m,revision:p.revision,draftRevision:p.draftRevision,counts:p.rows.map((r:any)=>({key:r.key,quantity:r.itemId==="rice"?q(3):0}))});
-        expect((await preview()).closed).toBe(true);
+        const closeFields={month:m,revision:p.revision,draftRevision:p.draftRevision,counts:p.rows.map((r:any)=>({key:r.key,quantity:r.itemId==="rice"?q(3):0}))};
+        await expect(invoke("CLOSE",{...closeFields, manager:" "})).rejects.toThrow();
+        await invoke("CLOSE",{...closeFields, manager:"Test stock manager"});
+        expect(await preview()).toMatchObject({closed:true,approvedByName:"Test stock manager"});
+        await expect(invoke("SET_STOCK_OWNER", {...ownerFields, expectedOwner: "Housekeeping", owner: "Bar"})).rejects.toThrow();
         const next=await preview(current);expect(next.openingReady).toBe(true);
         expect(next.rows.find((r:any)=>r.itemId==="rice").opening).toBe(q(3));
         const valued=await executePmsFinance(db,"owner",{...scope,action:"VALUATION",month:m}) as any;

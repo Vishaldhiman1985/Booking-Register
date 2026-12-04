@@ -13,7 +13,10 @@ internal object PmsPeopleStatement {
         }
         p.payments.filter{it.sourceId==sourceId}.groupBy{it.groupId?:it.id}.forEach{(id,g)->
             val first=g.first();val amount=g.sumOf{it.amount}
-            rows+=Entry("payment:"+id,first.date,"Payment · "+first.party+" · "+first.method,-amount,0,paymentId=id.takeIf{first.reversedOn==null})
+            val allocation = first.vendorAdvanceId != null
+            val headline = if (allocation) "Vendor advance applied" else "Payment · ${first.party} · ${first.method}"
+            val reversible = !allocation && first.vendorBatchId == null && first.reversedOn == null
+            rows += Entry("payment:$id", first.date, headline, -amount, 0, paymentId = id.takeIf { reversible })
             first.reversedOn?.let{rows+=Entry("reverse-payment:"+id,it,"Payment reversal · "+first.reversalReason,amount,0)}
         }
         var balance=0L

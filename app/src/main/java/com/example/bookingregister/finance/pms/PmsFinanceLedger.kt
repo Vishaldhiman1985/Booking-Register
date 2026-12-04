@@ -18,16 +18,19 @@ internal data class PmsBill(
     val amount: Long, val paid: Long, val date: LocalDate, val gstBill: Boolean,
     val notes: String, val stockPending: Boolean,val revision:Long=1,
     val stockTracked:Boolean=typeCode in com.example.bookingregister.finance.dev.FinanceGlobalCatalogDefaults.initiallyStockable,
-    val stockGroups:Set<String>?=null
+    val stockGroups:Set<String>?=null, val openingPaid: Long = 0L
 ) {
     val due: Long get() = FinanceActivityPolicy.due(amount, paid, 0L)
 }
 internal data class PmsPayment(
     val id: String, val billId: String, val vendorId: String, val amount: Long,
     val date: LocalDate, val method: String, val reference: String,
-    val groupId: String? = null, val groupAmount: Long? = null, val advanceId: String? = null, val reversedOn:LocalDate?=null,val reversalReason:String=""
+    val groupId: String? = null, val groupAmount: Long? = null, val advanceId: String? = null, val reversedOn:LocalDate?=null,val reversalReason:String="",
+    val vendorBatchId: String? = null, val vendorBatchAmount: Long? = null
 )
-internal data class PmsVendorAdvance(val id:String,val vendorId:String,val amount:Long,val allocated:Long,val date:LocalDate,val method:String,val reference:String,val reversedOn:LocalDate?=null,val reversalReason:String="") {
+internal data class PmsRecurringAdvanceAllocation(val id: String, val chargeId: String, val amount: Long, val date: LocalDate)
+internal data class PmsVendorAdvance(val id:String,val vendorId:String,val amount:Long,val allocated:Long,val date:LocalDate,val method:String,val reference:String,val reversedOn:LocalDate?=null,val reversalReason:String="",
+    val recurringAllocations: List<PmsRecurringAdvanceAllocation> = emptyList()) {
     val available get()=if(reversedOn!=null)0L else FinanceActivityPolicy.remainingAdvance(amount,allocated)
 }
 internal data class PmsLedgerSnapshot(
@@ -53,11 +56,17 @@ internal data class PmsLedgerSnapshot(
         if(advancesById.size!=advances.size || advances.any{it.amount<=0L||it.allocated !in 0L..it.amount})return false
         val allocations=payments.filter{it.advanceId!=null}
         if(allocations.any{p-> val a=advancesById[p.advanceId];a==null||p.groupId!=null||a.vendorId!=p.vendorId||p.date<a.date})return false
-        if(advances.any{a->allocations.filter{it.advanceId==a.id}.fold(0L){sum,p->Math.addExact(sum,p.amount)}!=a.allocated})return false
+        if (advances.any { advance ->
+                val fixed = advance.recurringAllocations
+                fixed.distinctBy { it.id }.size != fixed.size || fixed.any { it.amount <= 0L || it.date < advance.date } ||
+                    Math.addExact(fixed.sumOf { it.amount }, allocations.filter { it.advanceId == advance.id }
+                        .sumOf { it.amount }) != advance.allocated
+            }) return false
         val totals = payments.filter{it.reversedOn==null}.groupBy { it.billId }.mapValues { (_, p) -> p.fold(0L) { total, payment -> Math.addExact(total, payment.amount) } }
         return bills.all {
             it.amount in 1..MAX_BILL_PAISE && it.paid in 0..it.amount &&
-                (totals[it.id] ?: 0L) == it.paid &&
+                it.openingPaid in 0L..it.paid &&
+                Math.addExact(totals[it.id] ?: 0L, it.openingPaid) == it.paid &&
                 (it.vendorId != RANDOM_PURCHASE || it.paid == it.amount)
         }
     }
@@ -105,7 +114,9 @@ internal object PmsFinanceLedger {
 
     fun availableVendorAdvances(snapshot:PmsLedgerSnapshot,asOf:LocalDate):List<PmsVendorAdvance> =
         snapshot.advances.filter{!it.date.isAfter(asOf)&&(it.reversedOn==null||it.reversedOn>asOf)}.map{a->
-            a.copy(reversedOn=null,allocated=snapshot.payments.filter{it.advanceId==a.id&&!it.date.isAfter(asOf)}.fold(0L){sum,p->Math.addExact(sum,p.amount)})
+            val direct = snapshot.payments.filter { it.advanceId == a.id && it.date <= asOf }.sumOf { it.amount }
+            val recurring = a.recurringAllocations.filter { it.date <= asOf }.sumOf { it.amount }
+            a.copy(reversedOn = null, allocated = Math.addExact(direct, recurring))
         }.filter{it.available>0L}
 
     data class Entry(val id: String, val date: LocalDate, val title: String, val amount: Long, val balance: Long, val order:Int=if(amount<0)2 else 0)

@@ -2,8 +2,9 @@ import {getApp} from "firebase-admin/app";
 import {FieldValue, Firestore, getFirestore} from "firebase-admin/firestore";
 import {HttpsError,onCall} from "firebase-functions/v2/https";
 import {createHash} from "node:crypto";
-import {checkedScope,requireEntryOpen} from "./pmsFinancePurchase";
+import {checkedScope,isStockTrackedExpense,requireEntryOpen} from "./pmsFinancePurchase";
 import {typeCategories} from "./pmsFinanceMaster";
+import {linkedPayments, linkedVendorContracts} from "./pmsVendorAccount";
 
 type Bag=Record<string,unknown>;
 const fail=(message:string):never=>{throw new HttpsError("invalid-argument",message);};
@@ -21,6 +22,11 @@ const methods=["Cash","UPI","Bank transfer","Card","Other"];
 const departments=["Kitchen","Housekeeping","Maintenance","Bar","Administration","Services","F&B","Rooms","Sales & Marketing","Shared Operations"];
 const department=(v:unknown)=>{const s=string(v,30);return departments.includes(s)?s:fail("Invalid department");};
 const end=(m:string)=>{const d=new Date(m+"-01T00:00:00Z");d.setUTCMonth(d.getUTCMonth()+1);d.setUTCDate(0);return d.toISOString().slice(0,10);};
+const previousMonth = (m: string) => {
+    const day = new Date(m + "-01T00:00:00Z");
+    day.setUTCMonth(day.getUTCMonth() - 1);
+    return day.toISOString().slice(0, 7);
+};
 const canonical=(v:unknown):unknown=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,canonical(x)])):v;
 export function salaryPreview(period:string,join:string,exit:string,monthly:number,rest:number,absence:number,extra:number,adjustment:number){
     month(period);date(join);if(exit)date(exit);
@@ -118,11 +124,108 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
         const target=async(c:FirebaseFirestore.CollectionReference,value:unknown)=>{
             const ref=c.doc(uuid(value)),snap=await tx.get(ref);if(!snap.exists)return conflict("Record unavailable");return {ref,data:snap.data()!};
         };
+        const contractVendor = async (value: unknown, type: string, historical = false) => {
+            const vendorId = uuid(value);
+            const vendor = await tx.get(root.collection("vendors").doc(vendorId));
+            if (!vendor.exists || vendor.get("hotelRemoteId") !== hotel || vendor.get("propertyKey") !== property) {
+                return conflict("Choose a vendor from the selected property");
+            }
+            const types = vendor.get("typeCodes");
+            if (!historical && (vendor.get("archived") === true || !Array.isArray(types) || !types.includes(type))) {
+                return conflict("Choose an active vendor that supplies this expense type");
+            }
+            return {vendorId, name: string(vendor.get("name"))};
+        };
+        const checkSharedReference = async (source: string, method: string, reference: string) => {
+            if (!reference) return;
+            const contract = await tx.get(plans.doc(source));
+            const vendorId = contract.get("vendorId");
+            if (typeof vendorId !== "string") return;
+            const [direct, vendorAdvances, linked] = await Promise.all([
+                tx.get(root.collection("payments").where("vendorId", "==", vendorId).limit(5001)),
+                tx.get(root.collection("vendorAdvances").where("vendorId", "==", vendorId).limit(5001)),
+                linkedVendorContracts(tx, root, vendorId)
+            ]);
+            if (direct.size > 5000 || vendorAdvances.size > 5000) return conflict("Too many historic payments for this vendor");
+            const contractPayments = await linkedPayments(tx, root, linked);
+            if ([...direct.docs, ...vendorAdvances.docs, ...contractPayments].some(p =>
+                p.get("method") === method && p.get("reference") === reference)) return conflict("Reference already recorded for this vendor and method");
+        };
         if(action==="ADD_EMPLOYEE"){
             const joined=pastDate(input.joined),name=string(input.name),role=string(input.role,80),dept=department(input.department),
                 monthly=number(input.monthly,1),rest=number(input.rest,0,10),payDay=number(input.payDay,1,28);
             tx.create(employees.doc(op),{name,role,department:dept,joined,exit:"",terms:[{effective:joined.slice(0,7),monthly,rest,payDay}],revision:1,...audit});
             return complete({id:op});
+        }
+        if (action === "EDIT_STAFF" || action === "EMPLOYEE_DESIGNATION") {
+            const employee = await target(employees, input.employeeId);
+            const record = employee.data;
+            const revision = number(input.revision, 1);
+            const reason = string(input.reason, 240, 5);
+            const role = string(input.role, 80);
+            if (record.revision !== revision) return conflict("Employee changed; refresh");
+            if (action === "EMPLOYEE_DESIGNATION") {
+                if (role === record.role) return conflict("Designation is unchanged");
+                tx.update(employee.ref, {role, revision: revision + 1, ...edit});
+                return complete({id: employee.ref.id, reason, oldDesignation: record.role, designation: role});
+            }
+            if (record.exitReview) return conflict("Final settlement already reviewed. Accountant correction required.");
+            const name = string(input.name);
+            const dept = department(input.department);
+            const joined = pastDate(input.joined);
+            const monthly = number(input.monthly, 1);
+            const effective = month(input.effective);
+            if (record.exit && joined > record.exit) return conflict("Joining date cannot be later than departure");
+            const terms = (record.terms as Bag[]).map(term => ({...term}));
+            const lastTerm = terms[terms.length - 1];
+            if (!lastTerm) return conflict("Original salary terms are unavailable");
+            const joinChanged = joined !== record.joined;
+            const rateChanged = monthly !== lastTerm.monthly;
+            if (!joinChanged && !rateChanged && record.name === name && record.role === role && record.department === dept) {
+                return conflict("No staff details changed");
+            }
+            if (joinChanged || rateChanged) {
+                const issued = await tx.get(charges.where("sourceId", "==", employee.ref.id).limit(1001));
+                if (issued.size > 1000) return conflict("Too many issued records for a staff correction");
+                const posted = issued.docs.filter(row => row.get("kind") === "SALARY").map(row => String(row.get("period"))).sort();
+                const first = joined.slice(0, 7), previous = String(record.joined).slice(0, 7);
+                const impacted = [first, previous].sort();
+                if (joinChanged) {
+                    if (posted.some(period => period <= first || period >= impacted[0] && period <= impacted[1])) {
+                        return conflict("Joining date affects issued salary. Accountant review required.");
+                    }
+                    const [marked, bonusRows, advanceRows, cash] = await Promise.all([
+                        tx.get(attendance.where("sourceId", "==", employee.ref.id).limit(1001)),
+                        tx.get(bonuses.where("sourceId", "==", employee.ref.id).limit(1001)),
+                        tx.get(advances.where("sourceId", "==", employee.ref.id).limit(1001)),
+                        tx.get(payments.where("sourceId", "==", employee.ref.id).limit(1001))
+                    ]);
+                    if ([marked, bonusRows, advanceRows, cash].some(rows => rows.size > 1000)) return conflict("Too many historical records to correct joining");
+                    if (marked.docs.some(row => Object.keys(row.get("days") ?? {}).some(day => day < joined) ||
+                        String(row.get("period")) >= impacted[0] && String(row.get("period")) <= impacted[1] &&
+                        (row.get("manualLeave") || (row.get("approvedExtraPaid") ?? 0) > 0))) {
+                        return conflict("Joining date conflicts with attendance or confirmed leave");
+                    }
+                    if (bonusRows.docs.some(row => row.get("active") === true && String(row.get("date")) < joined) ||
+                        [...advanceRows.docs, ...cash.docs].some(row => !row.get("reversedOn") && String(row.get("date")) < joined)) {
+                        return conflict("Joining date falls after a documented bonus, advance or payment");
+                    }
+                    if (terms.length === 1 && first !== previous) terms[0].effective = first;
+                }
+                if (rateChanged) {
+                    if (effective < first || posted.some(period => period >= effective) ||
+                        effective < String(terms[terms.length - 1]?.effective)) return conflict("Choose a salary month after issued and existing rates");
+                    const sameMonth = terms.findIndex(term => term.effective === effective);
+                    const next = {...terms[terms.length - 1], monthly, effective};
+                    if (sameMonth >= 0) terms[sameMonth] = next;
+                    else terms.push(next);
+                }
+            }
+            const previous = {name: record.name, role: record.role, department: record.department,
+                joined: record.joined, monthly: lastTerm.monthly};
+            tx.update(employee.ref, {name, role, department: dept, joined, terms, revision: revision + 1, ...edit});
+            return complete({id: employee.ref.id, previous, updated: {name, role, department: dept, joined, monthly},
+                reason, effective});
         }
         if(action==="EMPLOYEE_TERMS"||action==="EMPLOYEE_EXIT"){
             const e=await target(employees,input.employeeId),rev=number(input.revision,1);
@@ -331,13 +434,31 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             const c=await target(plans,input.contractId),rev=number(input.revision,1),last=month(input.lastMonth);
             const issued=await tx.get(charges.where("sourceId","==",c.ref.id).limit(1001));
             if(c.data.revision!==rev||c.data.lastMonth||issued.size>1000||issued.docs.some(x=>String(x.get("period"))>last)||last<String(c.data.terms[0].effective))return conflict("Contract changed or end would invalidate issued costs");
-            tx.update(c.ref,{lastMonth:last,revision:rev+1,...edit});return complete({id:c.ref.id});
+            const reason = input.reason === undefined && !c.data.vendorId ? "" : string(input.reason, 240, 3);
+            tx.update(c.ref,{lastMonth:last,revision:rev+1,...edit});
+            return complete({id:c.ref.id,lastMonth:last,reason});
         }
-        if(action==="ADD_CONTRACT"||action==="CONTRACT_TERMS"){
-            const e=action==="CONTRACT_TERMS"?await target(plans,input.contractId):null;
+        if (action === "LINK_CONTRACT_VENDOR") {
+            const contract = await target(plans, input.contractId);
+            const rev = number(input.revision, 1);
+            if (contract.data.revision !== rev || contract.data.vendorId) {
+                return conflict("The contract changed or already has a vendor");
+            }
+            const vendor = await contractVendor(input.vendorId, String(contract.data.typeCode), true);
+            const reason = string(input.reason, 240, 3);
+            // The existing contract name, bills, payments and their evidence stay intact.
+            tx.update(contract.ref, {vendorId: vendor.vendorId, revision: rev + 1, ...edit});
+            return complete({id: contract.ref.id, vendorId: vendor.vendorId, reason});
+        }
+        if(action==="ADD_CONTRACT"||action==="CONTRACT_TERMS"||action==="EDIT_CONTRACT"){
+            const structural = action === "EDIT_CONTRACT";
+            const e=action!=="ADD_CONTRACT"?await target(plans,input.contractId):null;
             const effective=month(input.effective),amount=number(input.amount,1),mode=string(input.mode,20),rate=number(input.rate,0,10000),day=number(input.day,1,31);
-            const type=e?String(e.data.typeCode):string(input.typeCode,12);
-            if(!["HE0501","HE0502","HE0503","HE0505","HE1001","HE1002","HE1003","HE1004"].includes(type)||!typeCategories[type])return fail("Select a supported fixed expense type");
+            const type=e&&!structural?String(e.data.typeCode):string(input.typeCode,12);
+            if (!/^HE[0-9]{4}$/.test(type) || !typeCategories[type] || typeCategories[type] === "HC01") {
+                return fail("Select an expense type outside staff expenses");
+            }
+            if (await isStockTrackedExpense(tx, root, type)) return fail("Use Purchase / Stock for stock-tracked expenses");
             if(!["HE0501","HE0502","HE0503"].includes(type)&&mode!=="NONE")return fail("Lease tax declaration applies to lease/rent only");
             leaseSplit(amount,mode,rate);
             const propertyGst=string(input.propertyGst,20),landlordStatus=string(input.landlordStatus,20);
@@ -345,6 +466,43 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(mode==="RCM"&&(propertyGst!=="REGISTERED"||landlordStatus!=="UNREGISTERED"))return fail("RCM selection requires confirmed registered property and unregistered landlord");
             if(mode==="LANDLORD_GST"&&landlordStatus!=="REGISTERED")return fail("Confirm landlord registration for landlord GST");
             const term={effective,amount,mode,rate,day,propertyGst,landlordStatus};
+            if (structural && e) {
+                const rev = number(input.revision, 1);
+                const terms = e.data.terms as Bag[];
+                const reason = string(input.reason, 240, 3);
+                const vendor = await contractVendor(input.vendorId, type);
+                const dept = department(input.department);
+                if (e.data.revision !== rev || e.data.lastMonth || !e.data.vendorId) {
+                    return conflict("Contract changed, ended or needs a verified vendor link");
+                }
+                const oldVendor = await contractVendor(e.data.vendorId, String(e.data.typeCode), true);
+                const oldVendorDoc = await tx.get(root.collection("vendors").doc(oldVendor.vendorId));
+                if (oldVendorDoc.get("archived") === true) return conflict("Restore the existing vendor before editing");
+                const issued = await tx.get(charges.where("sourceId", "==", e.ref.id).limit(1001));
+                if (issued.size > 1000) return conflict("Too many issued records");
+                const latest = issued.docs.map(row => String(row.get("period"))).sort().pop();
+                const current = today().slice(0, 7);
+                if (latest ? effective <= latest || effective <= current || effective <= String(terms[0].effective)
+                    : effective < current || terms.length !== 1) {
+                    return conflict("Choose an eligible unissued month and review any pending revisions");
+                }
+                if (vendor.vendorId !== e.data.vendorId || type !== e.data.typeCode) {
+                    const siblings = await tx.get(plans.where("vendorId", "==", vendor.vendorId).limit(501));
+                    if (siblings.size > 500 || siblings.docs.some(row => row.id !== e.ref.id &&
+                        row.get("typeCode") === type && (!row.get("lastMonth") || row.get("lastMonth") >= effective))) {
+                        return conflict("The changed vendor and expense type overlap another agreement");
+                    }
+                }
+                const fields = {...vendor, typeCode: type, department: dept, terms: [term]};
+                if (!latest) {
+                    tx.update(e.ref, {...fields, revision: rev + 1, ...edit});
+                    return complete({id: e.ref.id, reason, previous: terms, effective});
+                }
+                const lastMonth = previousMonth(effective);
+                tx.update(e.ref, {lastMonth, successorId: op, revision: rev + 1, ...edit});
+                tx.create(plans.doc(op), {...fields, lastMonth: "", predecessorId: e.ref.id, revision: 1, ...audit});
+                return complete({id: op, predecessorId: e.ref.id, lastMonth, reason, effective});
+            }
             if(e){
                 const rev=number(input.revision,1),terms=e.data.terms as Bag[];
                 const issued=await tx.get(charges.where("sourceId","==",e.ref.id).limit(1001));
@@ -353,7 +511,8 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
                 if(e.data.revision!==rev||e.data.lastMonth||terms.length>=120||effective<=String(terms[terms.length-1].effective)||effective<=latest)return conflict("Choose a later unissued month");
                 tx.update(e.ref,{terms:[...terms,term],revision:rev+1,...edit});return complete({id:e.ref.id});
             }
-            tx.create(plans.doc(op),{name:string(input.name),department:department(input.department),typeCode:type,lastMonth:"",terms:[term],revision:1,...audit});
+            const party = input.vendorId === undefined ? {name: string(input.name)} : await contractVendor(input.vendorId, type);
+            tx.create(plans.doc(op),{...party,department:department(input.department),typeCode:type,lastMonth:"",terms:[term],revision:1,...audit});
             return complete({id:op});
         }
         if(action==="SYNC_SALARY"){
@@ -450,6 +609,8 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             if(prior.size>5000)return conflict("Too many payee payments");
             const group=prior.docs.filter(p=>p.get("groupId")===paymentId||p.id===paymentId&&!p.get("groupId"));
             if(!group.length||group.length>200||group.some(p=>p.get("reversedOn")))return conflict("Payment not found or already reversed");
+            if (group.some(p => p.get("vendorBatchId"))) return conflict("Reverse this grouped payment from the vendor ledger");
+            if (group.some(p => p.get("vendorAdvanceId"))) return conflict("Allocated advances require accountant review");
             if(group.some(p=>p.get("groupId"))&&(group.some(p=>p.get("groupId")!==paymentId||p.get("party")!=="PAYEE"||p.get("groupAmount")!==group[0].get("groupAmount"))||group.reduce((a,p)=>a+number(p.get("amount"),1),0)!==group[0].get("groupAmount")))return conflict("Payment group does not reconcile");
             const chargeIds=[...new Set(group.map(p=>String(p.get("chargeId"))))];
             const bills=await Promise.all(chargeIds.map(cid=>tx.get(charges.doc(cid))));
@@ -482,6 +643,7 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             const [bills,prior]=await Promise.all([tx.get(charges.where("sourceId","==",sourceId).limit(1001)),tx.get(payments.where("sourceId","==",sourceId).limit(5001))]);
             if(bills.size>1000||prior.size>5000)return conflict("Too many payee entries");
             if(reference&&prior.docs.some(p=>p.get("method")===method&&p.get("reference")===reference))return conflict("Reference already recorded");
+            await checkSharedReference(sourceId, method, reference);
             const candidates=bills.docs.filter(c=>c.get("kind")!=="LEASE_TAX"&&String(c.get("date"))<=d).sort((a,b)=>String(a.get("date")).localeCompare(String(b.get("date")))||String(a.get("dueDate")||a.get("date")).localeCompare(String(b.get("dueDate")||b.get("date")))||a.id.localeCompare(b.id));
             let remaining=amount;
             const plan:{billId:string;amountPaise:number}[]=[];
@@ -506,10 +668,11 @@ export async function executePmsPeople(db:Firestore,uid:string,raw:unknown):Prom
             await requireEntryOpen(tx,root,d);
             if(!methods.includes(method)||!["PAYEE","GOVERNMENT"].includes(party)||d<c.period+"-01")return fail("Invalid payment");
             const gov=party==="GOVERNMENT",total=gov?c.government:c.amount,paid=gov?c.governmentPaid:c.paid;
-            if(c.kind==="LEASE_TAX")string(input.reference,120,3);
+            const reference = string(input.reference, 120, c.kind === "LEASE_TAX" ? 3 : 0);
+            if (!gov && c.kind === "FIXED") await checkSharedReference(String(c.sourceId), method, reference);
             if(amount>total-paid)return conflict("Payment exceeds outstanding balance");
             tx.update(ref,{[gov?"governmentPaid":"paid"]:paid+amount,...edit});
-            tx.create(payments.doc(op),{chargeId,sourceId:c.sourceId,name:c.name,party,amount,date:d,method,reference:string(input.reference,120,0),...audit});
+            tx.create(payments.doc(op),{chargeId,sourceId:c.sourceId,name:c.name,party,amount,date:d,method,reference,...audit});
             return complete({id:op});
         }
         return fail("Unknown action");

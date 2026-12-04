@@ -3,6 +3,7 @@ import { DocumentData, FieldValue, Firestore, Timestamp, Transaction, getFiresto
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { createHash, randomUUID } from "node:crypto";
 import { itemMaster, typeCategories, typeGroups } from "./pmsFinanceMaster";
+import {linkedPayments, linkedVendorContracts, postVendorAccount, reverseVendorAccount} from "./pmsVendorAccount";
 
 const owners = ["Kitchen", "Housekeeping", "Maintenance", "Bar", "Administration", "Services"] as const;
 const units = ["kg","gram","litre","ml","piece","packet","box","bottle","dozen","bag","roll","set","pair","carton","ream"];
@@ -48,6 +49,12 @@ function itemOf(itemId:string,rows:CatalogRow[]=[]):CatalogItem|undefined{
 function activeGroup(group:string,rows:CatalogRow[]){const v=rows.find(r=>r.kind==="GROUP"&&r.key===group)?.value;return v?v.active===true:seedGroups.has(group);}
 function groupsOf(type:string,rows:CatalogRow[]){return (rows.find(r=>r.kind==="TYPE"&&r.key===type)?.value.groups??typeGroups[type]??[]) as string[];}
 function tracks(type:string,rows:CatalogRow[]){return (rows.find(r=>r.kind==="TYPE"&&r.key===type)?.value.stockable??mandatoryStock.has(type))===true;}
+export async function isStockTrackedExpense(tx: Transaction, root: FirebaseFirestore.DocumentReference, type: string) {
+    const hotel = root.parent.parent!;
+    const override = await tx.get(hotel.collection("financeCatalogDefaults").doc("TYPE_" + type));
+    const stockable = override.get("value.stockable");
+    return typeof stockable === "boolean" ? stockable : tracks(type, []);
+}
 function historicalTracks(b:FirebaseFirestore.DocumentSnapshot){return (b.get("stockTracked")??mandatoryStock.has(b.get("typeCode")))===true;}
 function canUse(type:string,itemId:string,rows:CatalogRow[]=[],snapshotGroups?:string[]):boolean {
     const x=itemOf(itemId,rows);
@@ -223,7 +230,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             return finish({category,revision:revision+1});
         }
         const settings=db.collection("hotels").doc(hotel).collection("financeCatalogDefaults");
-        const needsCatalog=["CATALOG_DEFAULTS","CATALOG_DEFAULT_SAVE","CREATE_STOCK_BILL","PLACE","DIRECT_STOCK","INITIAL","AMEND_OPENING","EDIT_MANUAL_BILL"].includes(action);
+        const needsCatalog=["CATALOG_DEFAULTS","CATALOG_DEFAULT_SAVE","CREATE_STOCK_BILL","CREATE_MANUAL_EXPENSE","PLACE","SAVE_ORDER_DRAFT","DIRECT_STOCK","INITIAL","AMEND_OPENING","EDIT_MANUAL_BILL"].includes(action);
         const catalogDocs=needsCatalog?await tx.get(settings.limit(3001)):null;
         if(catalogDocs&&catalogDocs.size>3000)return precondition("Catalog limit reached");
         const catalogRows:CatalogRow[]=catalogDocs?.docs.map(d=>d.data() as CatalogRow)??[];
@@ -469,6 +476,14 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         if(action==="REVERSE_VENDOR_PAYMENT"){
             const vendorId=operationId(input.vendorId),target=id(input.paymentId),reason=str(input.reason,240,8),date=today();
             await requireEntryOpen(tx,root,date);
+            if (input.isAdvance !== true) {
+                const original = await tx.get(root.collection("purchaseOperations").doc(target));
+                if (original.get("result.kind") === "vendor-account") {
+                    if (original.get("result.vendorId") !== vendorId) return precondition("Payment belongs to another vendor");
+                    const expected = int(original.get("result.amount"), 1, 100_000_000_000);
+                    return finish(await reverseVendorAccount(tx, root, vendorId, target, expected, date, reason, uid, stamp));
+                }
+            }
             const payments=root.collection("payments"),all=(await tx.get(payments.where("vendorId","==",vendorId).limit(5001))).docs;
             if(all.length>5000)return precondition("Too many payments");
             const advance=input.isAdvance===true;
@@ -479,7 +494,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 return finish({id:target});
             }
             const group=all.filter(p=>p.get("groupId")===target||(p.id===target&&!p.get("groupId")));
-            if(!group.length||group.length>200||group.some(p=>p.get("advanceId")||p.get("reversedOn")))return precondition("Payment unavailable or already reversed");
+            if(!group.length||group.length>200||group.some(p=>p.get("advanceId")||p.get("reversedOn")||p.get("vendorBatchId")))return precondition("Payment unavailable or already reversed");
             const groupIds=new Set(group.map(p=>p.id));
             const billIds=[...new Set(group.map(p=>String(p.get("billId"))))];
             const current=await Promise.all(billIds.map(b=>tx.get(bills.doc(b))));
@@ -487,13 +502,32 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 if(!b.exists||b.get("vendorId")!==vendorId)return precondition("Bill unavailable");
                 const amount=group.filter(p=>p.get("billId")===b.id).reduce((t,p)=>t+int(p.get("amountPaise"),1,100_000_000_000),0);
                 const paid=int(b.get("paidPaise"),0,100_000_000_000)-amount;
-                if(paid<0)return precondition("Bill balance does not reconcile");
+                const opening = int(b.get("openingPaidPaise") ?? 0, 0, 100_000_000_000);
+                if(paid<opening)return precondition("Bill balance does not reconcile");
                 const last=all.filter(p=>p.get("billId")===b.id&&!p.get("reversedOn")&&!groupIds.has(p.id)).sort((a,b)=>b.get("date").toMillis()-a.get("date").toMillis()||b.id.localeCompare(a.id))[0];
-                if((paid>0)!==Boolean(last))return precondition("Bill payment history does not reconcile");
+                if((paid>opening)!==Boolean(last))return precondition("Bill payment history does not reconcile");
                 tx.update(b.ref,{paidPaise:paid,lastPaymentId:last?.id||"",revision:int(b.get("revision"),1,Number.MAX_SAFE_INTEGER-1)+1,updatedAt:stamp,updatedByUid:uid});
             }
             for(const p of group)tx.update(p.ref,{reversedOn:timestamp(date),reversalReason:reason,reversedByUid:uid});
             return finish({id:target,amount:group.reduce((t,p)=>t+p.get("amountPaise"),0)});
+        }
+        if (action === "SET_VENDOR_ARCHIVED") {
+            const vendorId = operationId(input.vendorId), archived = bool(input.archived);
+            const revision = int(input.revision, 1, Number.MAX_SAFE_INTEGER - 1), reason = str(input.reason, 240, 5);
+            const vendor = await tx.get(root.collection("vendors").doc(vendorId));
+            if (!vendor.exists || vendor.get("hotelRemoteId") !== hotel || vendor.get("propertyKey") !== property ||
+                vendor.get("revision") !== revision) return precondition("Vendor changed. Refresh and try again.");
+            if (vendor.get("archived") === archived) return precondition("Vendor already has this status");
+            if (archived) {
+                const contracts = await tx.get(root.collection("peopleContracts").where("lastMonth", "==", "").limit(1001));
+                const name = String(vendor.get("name")).trim().toLowerCase();
+                if (contracts.size > 1000 || contracts.docs.some(contract => contract.get("vendorId") === vendorId ||
+                    (!contract.get("vendorId") && String(contract.get("name")).trim().toLowerCase() === name))) {
+                    return precondition("Review active recurring agreements before archiving this vendor");
+                }
+            }
+            tx.update(vendor.ref, {archived, revision: revision + 1, changeReason: reason, updatedAt: stamp, updatedByUid: uid});
+            return finish({id: vendorId, archived, revision: revision + 1, reason});
         }
         if(action==="VENDOR_ADVANCE"){
             const vendorId=operationId(input.vendorId),date=businessDate(input.date),amount=int(input.amount,1,100_000_000_000);
@@ -504,11 +538,42 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             if(!vendor.exists||vendor.get("archived")===true||vendor.get("hotelRemoteId")!==hotel||vendor.get("propertyKey")!==property)return precondition("Vendor unavailable");
             const advances=root.collection("vendorAdvances");
             if(reference){
-                const [priorAdvances,priorPayments]=await Promise.all([tx.get(advances.where("vendorId","==",vendorId)),tx.get(root.collection("payments").where("vendorId","==",vendorId))]);
-                if([...priorAdvances.docs,...priorPayments.docs].some(d=>d.get("method")===method&&d.get("reference")===reference))return precondition("Reference already recorded for this vendor and method");
+                const [priorAdvances,priorPayments,contracts]=await Promise.all([tx.get(advances.where("vendorId","==",vendorId)),tx.get(root.collection("payments").where("vendorId","==",vendorId)),linkedVendorContracts(tx,root,vendorId)]);
+                const recurring = await linkedPayments(tx, root, contracts);
+                if([...priorAdvances.docs,...priorPayments.docs,...recurring].some(d=>d.get("method")===method&&d.get("reference")===reference))return precondition("Reference already recorded for this vendor and method");
             }
             tx.create(advances.doc(op),{...scope,vendorId,amountPaise:amount,allocatedPaise:0,date:timestamp(date),method,reference,createdAt:stamp,createdByUid:uid});
             return finish({id:op});
+        }
+        if (action === "ALLOCATE_RECURRING_ADVANCE") {
+            const advanceId = operationId(input.advanceId), chargeId = id(input.chargeId);
+            const amount = int(input.amount, 1, 100_000_000_000), date = today();
+            await requireEntryOpen(tx, root, date);
+            const [advance, charge] = await Promise.all([
+                tx.get(root.collection("vendorAdvances").doc(advanceId)),
+                tx.get(root.collection("peopleCharges").doc(chargeId))
+            ]);
+            if (!advance.exists || advance.get("reversedOn") || advance.get("hotelRemoteId") !== hotel ||
+                advance.get("propertyKey") !== property || !charge.exists || charge.get("kind") !== "FIXED") {
+                return precondition("Advance or recurring bill unavailable");
+            }
+            const vendorId = operationId(advance.get("vendorId")), sourceId = operationId(charge.get("sourceId"));
+            const contract = await tx.get(root.collection("peopleContracts").doc(sourceId));
+            if (!contract.exists || contract.get("vendorId") !== vendorId) return precondition("Advance belongs to another vendor");
+            if (String(charge.get("dueDate") ?? charge.get("date")) > date ||
+                advance.get("date").toDate().toISOString().slice(0, 10) > date) return precondition("Future bill or advance");
+            const total = int(advance.get("amountPaise"), 1, 100_000_000_000), used = int(advance.get("allocatedPaise"), 0, total);
+            const billed = int(charge.get("amount"), 1, 100_000_000_000), paid = int(charge.get("paid"), 0, billed);
+            if (amount > Math.min(total - used, billed - paid)) return precondition("Amount exceeds advance or bill balance");
+            const history = arr(advance.get("recurringAllocations") ?? [], 1000, 0);
+            if (history.length === 1000) return precondition("Too many allocations for this advance");
+            tx.update(advance.ref, {allocatedPaise: used + amount, recurringAllocations: [...history, {id: op, chargeId, amount, date}]});
+            tx.update(charge.ref, {paid: paid + amount, updatedAt: stamp, updatedByUid: uid});
+            tx.create(root.collection("peoplePayments").doc(op), {
+                sourceId, chargeId, name: charge.get("name"), party: "PAYEE", date, amount,
+                vendorAdvanceId: advanceId, method: advance.get("method"), reference: "", createdAt: stamp, createdByUid: uid
+            });
+            return finish({id: op, amount, chargeId});
         }
         if(action==="ALLOCATE_VENDOR_ADVANCE"){
             const advanceId=operationId(input.advanceId),billId=id(input.billId),amount=int(input.amount,1,100_000_000_000);
@@ -528,6 +593,53 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 method:advance.get("method"),reference:"",advanceId,createdAt:stamp,createdByUid:uid});
             return finish({id:op});
         }
+        if (action === "PAY_EXPENSE_BILL") {
+            const billId = id(input.billId), date = businessDate(input.date), amount = int(input.amount, 1, 100_000_000_000);
+            const method = str(input.method, 30), reference = str(input.reference, 240, 0);
+            if (!["Bank transfer", "UPI", "Cash", "Card", "Other"].includes(method)) return invalid("Invalid payment method");
+            await requireEntryOpen(tx, root, date);
+            const bill = await tx.get(bills.doc(billId));
+            if (!bill.exists || bill.get("discarded") === true || bill.get("hotelRemoteId") !== hotel ||
+                bill.get("propertyKey") !== property) return precondition("Bill unavailable");
+            const vendorId = operationId(bill.get("vendorId"));
+            const vendor = await tx.get(root.collection("vendors").doc(vendorId));
+            if (!vendor.exists || vendor.get("hotelRemoteId") !== hotel || vendor.get("propertyKey") !== property)
+                return precondition("Vendor unavailable");
+            const total = int(bill.get("amountPaise"), 1, 100_000_000_000), paid = int(bill.get("paidPaise"), 0, total);
+            if (date < bill.get("date").toDate().toISOString().slice(0, 10) || amount > total - paid)
+                return precondition("Payment exceeds outstanding or predates bill");
+            const payments = root.collection("payments");
+            if (reference) {
+                const [history, advances, contracts] = await Promise.all([
+                    tx.get(payments.where("vendorId", "==", vendorId).limit(5001)),
+                    tx.get(root.collection("vendorAdvances").where("vendorId", "==", vendorId).limit(5001)),
+                    linkedVendorContracts(tx, root, vendorId)
+                ]);
+                if (history.size > 5000 || advances.size > 5000) return precondition("Too many vendor payments");
+                const recurring = await linkedPayments(tx, root, contracts);
+                if ([...history.docs, ...advances.docs, ...recurring].some(row =>
+                    row.get("method") === method && row.get("reference") === reference))
+                    return precondition("Reference already recorded for this vendor and method");
+            }
+            tx.update(bill.ref, {paidPaise: paid + amount, lastPaymentId: op,
+                revision: int(bill.get("revision"), 1, Number.MAX_SAFE_INTEGER - 1) + 1, updatedAt: stamp, updatedByUid: uid});
+            tx.create(payments.doc(op), {...scope, billId, vendorId, amountPaise: amount, date: timestamp(date),
+                method, reference, createdAt: stamp, createdByUid: uid});
+            return finish({id: op, amount});
+        }
+        if (action === "PAY_VENDOR_ACCOUNT") {
+            const vendorId = operationId(input.vendorId);
+            const date = businessDate(input.date);
+            const amount = int(input.amount, 1, 100_000_000_000);
+            const method = str(input.method, 30), reference = str(input.reference, 240, 0);
+            if (!["Bank transfer", "UPI", "Cash", "Other"].includes(method)) return invalid("Invalid payment method");
+            await requireEntryOpen(tx, root, date);
+            const reviewed = arr(input.allocations, 200).map(raw => {
+                const allocation = obj(raw);
+                return {billId: id(allocation.billId), amountPaise: int(allocation.amountPaise, 1, 100_000_000_000)};
+            });
+            return finish(await postVendorAccount(tx, root, scope, {vendorId, amount, date, method, reference, reviewed, op, uid, stamp}));
+        }
         if(action==="PAY_VENDOR"){
             const vendorId=operationId(input.vendorId), date=businessDate(input.date), amount=int(input.amount,1,100_000_000_000);
             await requireEntryOpen(tx,root,date);
@@ -536,8 +648,9 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             const vendor=await tx.get(root.collection("vendors").doc(vendorId));
             if(!vendor.exists||vendor.get("hotelRemoteId")!==hotel||vendor.get("propertyKey")!==property)return precondition("Vendor unavailable");
             if(reference){
-                const [priorAdvances,priorPayments]=await Promise.all([tx.get(root.collection("vendorAdvances").where("vendorId","==",vendorId)),tx.get(root.collection("payments").where("vendorId","==",vendorId))]);
-                if([...priorAdvances.docs,...priorPayments.docs].some(d=>d.get("method")===method&&d.get("reference")===reference))return precondition("Reference already recorded for this vendor and method");
+                const [priorAdvances,priorPayments,contracts]=await Promise.all([tx.get(root.collection("vendorAdvances").where("vendorId","==",vendorId)),tx.get(root.collection("payments").where("vendorId","==",vendorId)),linkedVendorContracts(tx,root,vendorId)]);
+                const recurring = await linkedPayments(tx, root, contracts);
+                if([...priorAdvances.docs,...priorPayments.docs,...recurring].some(d=>d.get("method")===method&&d.get("reference")===reference))return precondition("Reference already recorded for this vendor and method");
             }
             // Original FinancePayeeAllocationPolicy: oldest bill date, due date, then ID.
             // Supplier bills have the same bill date and due date in the original engine.
@@ -578,7 +691,8 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             const oldDate=bill.get("date").toDate().toISOString().slice(0,10),reason=str(input.reason,240,3);
             await requireEntryOpen(tx,root,oldDate);
             const linked=historicalTracks(bill)&&bill.get("stockPending")!==true;
-            const before={amount:bill.get("amountPaise"),date:oldDate,gst:bill.get("gstBill"),notes:bill.get("notes"),revision:bill.get("revision"),vendorId:bill.get("vendorId"),vendorName:bill.get("vendorName"),typeCode:bill.get("typeCode"),categoryCode:bill.get("categoryCode")??typeCategories[bill.get("typeCode")],department:bill.get("department")??"",stockPending:bill.get("stockPending")===true};
+            const opening = int(bill.get("openingPaidPaise") ?? 0, 0, 100_000_000_000);
+            const before={amount:bill.get("amountPaise"),date:oldDate,gst:bill.get("gstBill"),notes:bill.get("notes"),revision:bill.get("revision"),vendorId:bill.get("vendorId"),vendorName:bill.get("vendorName"),typeCode:bill.get("typeCode"),categoryCode:bill.get("categoryCode")??typeCategories[bill.get("typeCode")],department:bill.get("department")??"",stockPending:bill.get("stockPending")===true, openingPaidPaise: opening};
             if(action==="DISCARD_MANUAL_BILL"){
                 if(linked||events.size||bill.get("paidPaise")!==0)return precondition("Payment or received stock history requires supervised correction");
                 tx.update(ref,{discarded:true,stockPending:false,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
@@ -587,14 +701,17 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             }
             const amount=int(input.amount,1,100_000_000_000),date=businessDate(input.date),gst=bool(input.gst),notes=str(input.notes,500,0);
             await requireEntryOpen(tx,root,date);
-            if(linked||bill.get("paidPaise")!==0||events.docs.some(p=>!p.get("reversedOn")))return precondition("Correct recorded payments or confirmed stock before editing this expense");
-            const vendorId=input.vendorId===undefined?before.vendorId:operationId(input.vendorId);
+            if(linked||bill.get("paidPaise")!==opening||events.docs.some(p=>!p.get("reversedOn")))return precondition("Correct recorded payments or confirmed stock before editing this expense");
+            const vendorId=input.vendorId===undefined?before.vendorId:input.vendorId==="no_payee"?"no_payee":operationId(input.vendorId);
             const typeCode=input.typeCode===undefined?before.typeCode:str(input.typeCode,12);
             const categoryCode=typeCategories[typeCode];
             const department=input.department===undefined?before.department:str(input.department,30);
-            if(!categoryCode||input.department!==undefined&&!financialDepartments.includes(department)||vendorId==="no_payee")return invalid("Select a valid supplier, expense type and department");
+            if(!categoryCode||input.department!==undefined&&!financialDepartments.includes(department))return invalid("Select a valid supplier, expense type and department");
+            const capturedPaid = int(input.openingPaid === undefined ? opening : input.openingPaid, 0, amount);
+            if (vendorId === "no_payee" && capturedPaid !== amount) return invalid("Random Purchase must be fully paid");
             let vendorName=before.vendorName;
-            if(vendorId!==before.vendorId||typeCode!==before.typeCode){
+            if (vendorId === "no_payee") vendorName = "Random Purchase";
+            else if(vendorId!==before.vendorId||typeCode!==before.typeCode){
                 const v=await tx.get(root.collection("vendors").doc(vendorId));
                 if(!v.exists||v.get("archived")===true||!(v.get("typeCodes")||[]).includes(typeCode))return precondition("Vendor does not supply this expense type");
                 vendorName=str(v.get("name"),120);
@@ -602,11 +719,12 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             const stockPending=typeCode===before.typeCode?before.stockPending:tracks(typeCode,catalogRows);
             const stockGroups=typeCode===before.typeCode?(bill.get("stockGroups")??typeGroups[typeCode]??[]):groupsOf(typeCode,catalogRows);
             if(stockPending)openMonth(c,date.slice(0,7));
-            tx.update(ref,{amountPaise:amount,date:timestamp(date),gstBill:gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending,stockTracked:stockPending,stockGroups,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
+            tx.update(ref,{amountPaise:amount,paidPaise:capturedPaid,openingPaidPaise:capturedPaid,date:timestamp(date),gstBill:gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending,stockTracked:stockPending,stockGroups,revision:before.revision+1,updatedAt:stamp,updatedByUid:uid});
             if(before.stockPending||stockPending)syncControl(true);
-            return finish({id:billId,before,after:{amount,date,gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending},reason});
+            return finish({id:billId,before,after:{amount,date,gst,notes,vendorId,vendorName,typeCode,categoryCode,department,stockPending,openingPaidPaise:capturedPaid},reason});
         }
-        if(action==="CREATE_STOCK_BILL"){
+        if(action==="CREATE_STOCK_BILL" || action === "CREATE_MANUAL_EXPENSE"){
+            const opening = action === "CREATE_MANUAL_EXPENSE";
             const a=obj(input.bill), type=str(a.typeCode,12),category=typeCategories[type],department=str(a.department,30);
             if(!category||a.categoryCode!==category||!financialDepartments.includes(department))return invalid("Invalid bill classification");
             const stockPending=tracks(type,catalogRows);
@@ -624,27 +742,44 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 vendorName=str(v.get("name"),120);
                 if(a.vendorName!==vendorName)return precondition("Vendor changed");
             }
-            const method=str(a.method,24),reference=str(a.reference,240,0);
-            if(!["Cash","UPI","Bank transfer","Card","Other"].includes(method))return invalid("Invalid payment method");
+            const method = opening ? "" : str(a.method,24), reference = opening ? "" : str(a.reference,240,0);
+            if(!opening && !["Cash","UPI","Bank transfer","Card","Other"].includes(method))return invalid("Invalid payment method");
             tx.create(bills.doc(op),{...scope,vendorId,vendorName,categoryCode:category,typeCode:type,department,
                 amountPaise:amount,paidPaise:paid,date:timestamp(date),gstBill:gst,notes,stockPending,stockTracked:stockPending,stockGroups:groupsOf(type,catalogRows),
-                lastPaymentId:paid>0?op:"",revision:1,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
-            if(paid>0)tx.create(root.collection("payments").doc(op),{...scope,billId:op,vendorId,amountPaise:paid,
+                ...(opening ? {openingPaidPaise: paid} : {}), lastPaymentId:!opening&&paid>0?op:"",revision:1,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
+            if(!opening&&paid>0)tx.create(root.collection("payments").doc(op),{...scope,billId:op,vendorId,amountPaise:paid,
                 date:timestamp(date),method,reference,createdAt:stamp,createdByUid:uid});
             if(stockPending)syncControl(true);return finish({id:op});
         }
-        if(action==="PLACE"){
+        if(action==="PLACE" || action === "SAVE_ORDER_DRAFT"){
+            const placed = action === "PLACE";
+            const legacyId = input.draftId === undefined ? null : operationId(input.draftId);
+            const ref = orders.doc(legacyId ?? op);
+            const existing = legacyId ? await tx.get(ref) : null;
+            if (existing && (!existing.exists || existing.get("status") !== "DRAFT" ||
+                existing.get("hotelRemoteId") !== hotel || existing.get("propertyKey") !== property ||
+                existing.get("revision") !== int(input.revision, 1, 999999999))) {
+                return stale();
+            }
             const vendorId=operationId(input.vendorId),type=str(input.typeCode,12),category=typeCategories[type];
             const department=str(input.department,30), date=businessDate(input.date);
             if(!/^HE[0-9]{4}$/.test(type)||!category||!groupsOf(type,catalogRows).length||!financialDepartments.includes(department))return invalid("Select valid expense type and department");
             const v=await tx.get(root.collection("vendors").doc(vendorId));
-            if(!v.exists||v.get("archived")===true||!(v.get("typeCodes")||[]).includes(type))return precondition("Vendor does not supply this expense type");
+            if(!v.exists||v.get("hotelRemoteId")!==hotel||v.get("propertyKey")!==property||
+                v.get("archived")===true||!(v.get("typeCodes")||[]).includes(type))return precondition("Vendor does not supply this expense type");
             const lines=physicalLines(input.lines,type,false,catalogRows).map(l=>({...l,received:0,unavailable:0}));
-            markUsed(lines);c.serial=int(c.serial+1,1,999999999);
-            tx.create(orders.doc(op),{...scope,vendorId,vendorName:v.get("name"),categoryCode:category,typeCode:type,department,date,serial:c.serial,
-                status:"PENDING_DELIVERY",lines,revision:1,invoiceAmount:null,createdAt:stamp,createdByUid:uid,updatedAt:stamp,updatedByUid:uid});
-            syncControl(false);
-            return finish({id:op,serial:c.serial});
+            if (placed) markUsed(lines);
+            const serial = existing ? int(existing.get("serial"), 1, 999999999) : (c.serial = int(c.serial + 1, 1, 999999999));
+            const status = placed ? "PENDING_DELIVERY" : "DRAFT";
+            const revision = existing ? int(existing.get("revision"), 1, 999999999) + 1 : 1;
+            const fields = {...scope, vendorId, vendorName: v.get("name"), categoryCode: category, typeCode: type,
+                department, date, serial, status, lines, revision, invoiceAmount: null, updatedAt: stamp, updatedByUid: uid};
+            if (existing) tx.update(ref, fields);
+            else {
+                tx.create(ref, {...fields, createdAt: stamp, createdByUid: uid});
+                syncControl(false);
+            }
+            return finish({id: ref.id, serial, status, revision});
         }
         if(action==="ORDER_HISTORY"){
             const orderId=operationId(input.orderId),ref=orders.doc(orderId);
@@ -684,6 +819,74 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             tx.update(ref,{status:"DELIVERED",invoiceAmount:inv.amount,revision:order.revision+1,updatedAt:stamp,updatedByUid:uid});
             return finish({id:orderId,status:"DELIVERED"});
         }
+        if (action === "LINK_DELIVERED_ORDER") {
+            const billId = operationId(input.billId);
+            const orderId = operationId(input.orderId);
+            if (billId === orderId) return invalid("Select a separate manual bill and purchase order");
+            const [manual, order, generated, ownOrder, stock] = await Promise.all([
+                tx.get(bills.doc(billId)),
+                tx.get(orders.doc(orderId)),
+                tx.get(bills.doc(orderId)),
+                tx.get(orders.doc(billId)),
+                tx.get(receipts.where("sourceId", "==", orderId).limit(1001))
+            ]);
+            const inProperty = (doc: {get(field: string): unknown}) =>
+                doc.get("hotelRemoteId") === hotel && doc.get("propertyKey") === property;
+            if (!manual.exists || !inProperty(manual) || ownOrder.exists ||
+                manual.get("discarded") === true || manual.get("stockPending") !== true) {
+                return precondition("Manual expense is unavailable or its stock is already confirmed");
+            }
+            if (!order.exists || !inProperty(order) || order.get("status") !== "DELIVERED" ||
+                order.get("linkedManualBillId")) {
+                return precondition("Delivered order is unavailable or already linked");
+            }
+            if (manual.get("revision") !== int(input.billRevision, 1, 999999999) ||
+                order.get("revision") !== int(input.orderRevision, 1, 999999999)) return stale();
+            const vendorId = operationId(manual.get("vendorId"));
+            const amount = int(manual.get("amountPaise"), 1, 100_000_000_000);
+            if (order.get("vendorId") !== vendorId || order.get("invoiceAmount") !== amount) {
+                return precondition("The vendor and final invoice amount must match the manual expense");
+            }
+            if (stock.size > 1000 || !stock.docs.some(receipt => inProperty(receipt) &&
+                receipt.get("source") === "ORDER" &&
+                (receipt.get("lines") as Line[]).some(line => line.quantity > 0))) {
+                return precondition("No received stock can be verified for this purchase order");
+            }
+            if (!generated.exists || !inProperty(generated) || generated.get("discarded") === true ||
+                generated.get("vendorId") !== vendorId || generated.get("amountPaise") !== amount ||
+                generated.get("stockPending") === true ||
+                !String(generated.get("notes") ?? "").startsWith("Purchase Order · ")) {
+                return precondition("The original purchase payable cannot be reconciled");
+            }
+            const [vendor, postedPayments, allocations] = await Promise.all([
+                tx.get(root.collection("vendors").doc(vendorId)),
+                tx.get(root.collection("payments").where("billId", "==", orderId).limit(1)),
+                tx.get(root.collection("costCenterAssignments")
+                    .where("sourceKey", "in", ["bill:vendor:" + billId, "bill:vendor:" + orderId]).limit(1))
+            ]);
+            if (!vendor.exists || !inProperty(vendor)) return precondition("Registered vendor unavailable");
+            if (generated.get("paidPaise") !== 0 || !postedPayments.empty || !allocations.empty) {
+                return precondition("The purchase payable has payment or allocation evidence and requires supervised reconciliation");
+            }
+            await requireEntryOpen(tx, root, manual.get("date").toDate().toISOString().slice(0, 10));
+            await requireEntryOpen(tx, root, generated.get("date").toDate().toISOString().slice(0, 10));
+            // Retain all three source documents. Finance continues to count the manual bill and
+            // the physical PO receipts. The duplicate generated payable stays as audit evidence.
+            tx.update(manual.ref, {
+                stockPending: false, stockTracked: true, revision: manual.get("revision") + 1,
+                updatedAt: stamp, updatedByUid: uid
+            });
+            tx.update(generated.ref, {
+                discarded: true, replacedByManualBillId: billId,
+                revision: int(generated.get("revision"), 1, 999999999) + 1, updatedAt: stamp, updatedByUid: uid
+            });
+            tx.update(order.ref, {
+                linkedManualBillId: billId, revision: order.get("revision") + 1,
+                updatedAt: stamp, updatedByUid: uid
+            });
+            syncControl(true);
+            return finish({id: billId, orderId, excludedPayableId: orderId, amountPaise: amount});
+        }
         if(action==="DIRECT_STOCK"){
             const billId=operationId(input.billId),ref=bills.doc(billId),snap=await tx.get(ref);
             if(!snap.exists||snap.get("stockPending")!==true)return precondition("Bill stock is already recorded or not required");
@@ -710,8 +913,14 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             c.opening=after;syncControl(true);
             return finish({month:m,action,reason,before,after});
         }
-        if(!["PREVIEW","SAVE_DRAFT","CLOSE","AMEND_CLOSING","VALUATION","SAVE_COST"].includes(action))return invalid("Unknown Finance action");
+        if(!["PREVIEW","SAVE_DRAFT","CLOSE","AMEND_CLOSING","VALUATION","SAVE_COST","SET_STOCK_OWNER"].includes(action))return invalid("Unknown Finance action");
         const existing=await tx.get(months.doc(m));
+        const ownerSettings = root.collection("stockItemOwners");
+        const ownerOverrides = async () => {
+            const docs = await tx.get(ownerSettings.limit(3001));
+            if (docs.size > 3000) return precondition("Too many stock department settings");
+            return Object.fromEntries(docs.docs.map(row => [row.id, row.get("owner")]));
+        };
         if(existing.exists){
             if(action==="VALUATION"||action==="SAVE_COST"){
                 const rows=existing.get("rows") as StockRow[];
@@ -757,7 +966,7 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
                 return finish({month:m,action,reason,manager,before,after});
             }
             if(!read)return precondition("Month is already closed");
-            return {month:m,rows:existing.get("rows"),closed:true,openingReady:true,expected,revision:c.revision,canCount:false,pending:0,firstMonth:c.startMonth,draftRevision:0,canAmendClosing:c.closedThrough===m};
+            return {month:m,rows:existing.get("rows"),closed:true,openingReady:true,expected,revision:c.revision,canCount:false,pending:0,firstMonth:c.startMonth,draftRevision:0,canAmendClosing:c.closedThrough===m,ownerOverrides:await ownerOverrides(),approvedByName:existing.get("approvedByName")??""};
         }
         const [receiptDocs,overdue,draft]=await Promise.all([tx.get(receipts.where("month","==",m).limit(5001)),pending(m),tx.get(drafts.doc(m))]);
         if(receiptDocs.size>5000)return precondition("Too many receipts for closing");
@@ -771,7 +980,16 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
         if(action==="VALUATION"||action==="SAVE_COST")return precondition("Approve physical stock first");
         if(read){
             const withDraft=ready&&draft.exists&&draft.get("revision")===c.revision?completeCounts(rows,draft.get("counts"),false):rows;
-            return {month:m,rows:withDraft,closed:false,openingReady:ready,expected,revision:c.revision,canCount,pending:overdue.length,firstMonth,initialSet:!!c.startMonth,draftRevision,canAmendOpening:c.startMonth===m&&!c.closedThrough};
+            return {month:m,rows:withDraft,closed:false,openingReady:ready,expected,revision:c.revision,canCount,pending:overdue.length,firstMonth,initialSet:!!c.startMonth,draftRevision,canAmendOpening:c.startMonth===m&&!c.closedThrough,ownerOverrides:await ownerOverrides()};
+        }
+        if (action === "SET_STOCK_OWNER") {
+            const itemId = id(input.itemId), owner = str(input.owner, 24), expectedOwner = str(input.expectedOwner, 24, 0);
+            if (!owners.some(option => option === owner) || !rows.some(row => row.itemId === itemId))
+                return precondition("Choose an item and a stock department for this property");
+            const setting = ownerSettings.doc(itemId), prior = await tx.get(setting);
+            if ((prior.get("owner") ?? "") !== expectedOwner) return stale();
+            tx.set(setting, {...scope, owner, updatedAt: stamp, updatedByUid: uid});
+            return finish({month: m, itemId, owner, previous: expectedOwner});
         }
         if(!canCount)return precondition("Set opening stock or close previous months; count on month end or later");
         if(int(input.revision,0,999999999)!==c.revision||int(input.draftRevision,0,999999999)!==draftRevision)return stale();
@@ -782,7 +1000,8 @@ export async function executePmsFinance(db:Firestore,uid:string,data:unknown):Pr
             return finish({month:m});
         }
         if(overdue.length)return precondition("Complete stock pending expenses before closing");
-        tx.create(months.doc(m),{...scope,month:m,rows:checked,receiptIds:receiptDocs.docs.map(d=>d.id).sort(),approvedAt:stamp,approvedByUid:uid,revision:c.revision});
+        const approvedByName = input.manager === undefined ? "" : str(input.manager,120);
+        tx.create(months.doc(m),{...scope,month:m,rows:checked,receiptIds:receiptDocs.docs.map(d=>d.id).sort(),approvedAt:stamp,approvedByUid:uid,approvedByName,revision:c.revision});
         c.closedThrough=m;c.opening=checked.filter(r=>r.closing!>0).map(r=>({itemId:r.itemId,name:r.name,unit:r.unit,department:r.department,quantity:r.closing!}));
         syncControl(true);tx.delete(drafts.doc(m));
         return finish({month:m});

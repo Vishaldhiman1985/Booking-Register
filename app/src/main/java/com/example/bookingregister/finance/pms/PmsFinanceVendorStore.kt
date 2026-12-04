@@ -1,6 +1,5 @@
 package com.example.bookingregister.finance.pms
 
-import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -11,7 +10,6 @@ import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.tasks.await
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.util.Date
 
 /** Single property-scoped Firestore store. Bills are expenses; payments are cash movements,
  * never additional expenses. Atomic transactions keep the bill's paid total and statement in sync. */
@@ -34,7 +32,6 @@ internal class PmsFinanceStore(
     private val advances=property.collection("vendorAdvances")
     private fun checkSession() = check(auth.currentUser?.uid == uid) { "Sign in again" }
     private fun base() = mapOf("hotelRemoteId" to hotelId, "propertyKey" to propertyKey)
-    private fun timestamp(date: LocalDate) = Timestamp(Date.from(date.atStartOfDay().toInstant(ZoneOffset.UTC)))
     private fun date(doc: DocumentSnapshot) = requireNotNull(doc.getTimestamp("date")).toDate().toInstant()
         .atOffset(ZoneOffset.UTC).toLocalDate()
     private fun scope(doc: DocumentSnapshot) {
@@ -52,19 +49,26 @@ internal class PmsFinanceStore(
             requireNotNull(doc.getString("categoryCode")), requireNotNull(doc.getString("typeCode")),
             requireNotNull(doc.getString("department")), requireNotNull(doc.getLong("amountPaise")),
             requireNotNull(doc.getLong("paidPaise")), date(doc), requireNotNull(doc.getBoolean("gstBill")),
-            doc.getString("notes").orEmpty(), requireNotNull(doc.getBoolean("stockPending")),requireNotNull(doc.getLong("revision")),doc.getBoolean("stockTracked") ?: (doc.getString("typeCode").orEmpty() in com.example.bookingregister.finance.dev.FinanceGlobalCatalogDefaults.initiallyStockable),(doc.get("stockGroups") as? List<*>)?.map{it as String}?.toSet())
+            doc.getString("notes").orEmpty(), requireNotNull(doc.getBoolean("stockPending")),requireNotNull(doc.getLong("revision")),doc.getBoolean("stockTracked") ?: (doc.getString("typeCode").orEmpty() in com.example.bookingregister.finance.dev.FinanceGlobalCatalogDefaults.initiallyStockable),(doc.get("stockGroups") as? List<*>)?.map{it as String}?.toSet(),
+            doc.getLong("openingPaidPaise") ?: 0L)
     }
     private fun payment(doc: DocumentSnapshot): PmsPayment {
         scope(doc)
         return PmsPayment(doc.id, requireNotNull(doc.getString("billId")), requireNotNull(doc.getString("vendorId")),
             requireNotNull(doc.getLong("amountPaise")), date(doc), requireNotNull(doc.getString("method")),
-            doc.getString("reference").orEmpty(),doc.getString("groupId"),doc.getLong("groupAmount"),doc.getString("advanceId"),doc.getTimestamp("reversedOn")?.toDate()?.toInstant()?.atZone(java.time.ZoneOffset.UTC)?.toLocalDate(),doc.getString("reversalReason").orEmpty())
+            doc.getString("reference").orEmpty(),doc.getString("groupId"),doc.getLong("groupAmount"),doc.getString("advanceId"),doc.getTimestamp("reversedOn")?.toDate()?.toInstant()?.atZone(java.time.ZoneOffset.UTC)?.toLocalDate(),doc.getString("reversalReason").orEmpty(),
+            doc.getString("vendorBatchId"), doc.getLong("vendorBatchAmount"))
     }
 
     private fun advance(doc:DocumentSnapshot):PmsVendorAdvance {
         scope(doc)
+        val recurring = (doc.get("recurringAllocations") as? List<*>).orEmpty().map {
+            val allocation = it as Map<*, *>
+            PmsRecurringAdvanceAllocation(allocation["id"] as String, allocation["chargeId"] as String,
+                (allocation["amount"] as Number).toLong(), LocalDate.parse(allocation["date"] as String))
+        }
         return PmsVendorAdvance(doc.id,requireNotNull(doc.getString("vendorId")),requireNotNull(doc.getLong("amountPaise")),
-            requireNotNull(doc.getLong("allocatedPaise")),date(doc),requireNotNull(doc.getString("method")),doc.getString("reference").orEmpty(),doc.getTimestamp("reversedOn")?.toDate()?.toInstant()?.atZone(java.time.ZoneOffset.UTC)?.toLocalDate(),doc.getString("reversalReason").orEmpty())
+            requireNotNull(doc.getLong("allocatedPaise")),date(doc),requireNotNull(doc.getString("method")),doc.getString("reference").orEmpty(),doc.getTimestamp("reversedOn")?.toDate()?.toInstant()?.atZone(java.time.ZoneOffset.UTC)?.toLocalDate(),doc.getString("reversalReason").orEmpty(), recurring)
     }
 
     /** On-demand, read-only report data. Never publish an incomplete or cached ledger. */
@@ -197,54 +201,26 @@ internal class PmsFinanceStore(
         }.await()
     }
 
-    suspend fun createBill(id: String, selected: PmsBill, method: String, reference: String) {
+    suspend fun createBill(id: String, selected: PmsBill) {
         checkSession()
         require(selected.amount in 1..MAX_BILL_PAISE && selected.paid in 0..selected.amount)
         require(selected.vendorId != RANDOM_PURCHASE || selected.paid == selected.amount)
         require(selected.date <= LocalDate.now() && selected.date.year >= 2020)
-        require(method in PmsFinanceLedger.methods && reference.length <= 240 && selected.notes.length <= 500)
-        // All new expenses are classified by the current shared server catalog.
-        purchase("CREATE_STOCK_BILL",id,mapOf("bill" to mapOf(
-            "vendorId" to selected.vendorId,"vendorName" to selected.vendorName,
-            "categoryCode" to selected.categoryCode,"typeCode" to selected.typeCode,
-            "department" to selected.department,"amount" to selected.amount,"paid" to selected.paid,
-            "date" to selected.date.toString(),"gst" to selected.gstBill,"notes" to selected.notes,"method" to method,"reference" to reference,
+        require(selected.notes.length <= 500)
+        purchase("CREATE_MANUAL_EXPENSE", id, mapOf("bill" to mapOf(
+            "vendorId" to selected.vendorId, "vendorName" to selected.vendorName,
+            "categoryCode" to selected.categoryCode, "typeCode" to selected.typeCode,
+            "department" to selected.department, "amount" to selected.amount, "paid" to selected.paid,
+            "date" to selected.date.toString(), "gst" to selected.gstBill, "notes" to selected.notes,
             "stockPending" to selected.stockPending
         )))
     }
-
-    private fun paymentFields(billId: String, vendorId: String, amount: Long, date: LocalDate,
-                              method: String, reference: String) = base() + mapOf(
-        "billId" to billId, "vendorId" to vendorId, "amountPaise" to amount,
-        "date" to timestamp(date), "method" to method, "reference" to reference,
-        "createdAt" to FieldValue.serverTimestamp(), "createdByUid" to uid
-    )
 
     suspend fun payBill(id: String, billId: String, amount: Long, date: LocalDate, method: String, reference: String) {
         checkSession()
         require(amount in 1..MAX_BILL_PAISE && date <= LocalDate.now() && method in PmsFinanceLedger.methods)
         require(reference.length <= 240)
-        val paymentRef = payments.document(id)
-        val billRef = bills.document(billId)
-        firestore.runTransaction { tx ->
-            checkSession()
-            val current = tx.get(billRef)
-            val prior = tx.get(paymentRef)
-            if (prior.exists()) {
-                check(payment(prior) == PmsPayment(id, billId, bill(current).vendorId, amount, date, method, reference))
-                return@runTransaction Unit
-            }
-            val selected = bill(current)
-            check(selected.vendorId != RANDOM_PURCHASE && amount <= selected.due && date >= selected.date) {
-                "Payment exceeds outstanding or predates bill"
-            }
-            tx.update(billRef, mapOf(
-                "paidPaise" to Math.addExact(selected.paid, amount), "lastPaymentId" to id,
-                "revision" to Math.addExact(requireNotNull(current.getLong("revision")), 1L),
-                "updatedAt" to FieldValue.serverTimestamp(), "updatedByUid" to uid
-            ))
-            tx.set(paymentRef, paymentFields(billId, selected.vendorId, amount, date, method, reference))
-            Unit
-        }.await()
+        purchase("PAY_EXPENSE_BILL", id, mapOf("billId" to billId, "amount" to amount,
+            "date" to date.toString(), "method" to method, "reference" to reference))
     }
 }

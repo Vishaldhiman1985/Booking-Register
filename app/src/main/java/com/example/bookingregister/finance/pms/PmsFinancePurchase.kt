@@ -46,7 +46,7 @@ internal data class PmsPurchaseLine(val itemId:String,val name:String,val unit:S
 }
 internal data class PmsPurchaseOrder(val id:String,val serial:Long,val vendorId:String,val vendorName:String,
     val typeCode:String,val department:String,val date:LocalDate,val status:String,val revision:Long,
-    val invoiceAmount:Long?,val lines:List<PmsPurchaseLine>) {
+    val invoiceAmount:Long?,val lines:List<PmsPurchaseLine>, val linkedManualBillId: String? = null) {
     val number get()="PO-"+serial.toString().padStart(4,'0')
 }
 internal data class PmsStockRow(val key:String,val itemId:String,val name:String,val unit:String,val department:String,
@@ -55,7 +55,8 @@ internal data class PmsStockRow(val key:String,val itemId:String,val name:String
 }
 internal data class PmsStockPreview(val month:YearMonth,val rows:List<PmsStockRow>,val closed:Boolean,
     val openingReady:Boolean,val expected:String,val revision:Long,val canCount:Boolean,val pending:Int,
-    val firstMonth:String,val initialSet:Boolean,val draftRevision:Long,val canAmendOpening:Boolean=false,val canAmendClosing:Boolean=false)
+    val firstMonth:String,val initialSet:Boolean,val draftRevision:Long,val canAmendOpening:Boolean=false,val canAmendClosing:Boolean=false,
+    val ownerOverrides: Map<String, String> = emptyMap(), val approvedByName: String = "")
 internal object PmsPurchaseDecode {
     fun map(raw:Any?)=raw as? Map<*,*> ?: error("Invalid Finance data")
     fun str(raw:Map<*,*>,key:String)=raw[key] as? String ?: error("Invalid $key")
@@ -67,13 +68,15 @@ internal object PmsPurchaseDecode {
         (raw["invoiceAmount"] as? Number)?.toLong(),list(raw,"lines").map {
             PmsPurchaseLine(str(it,"itemId"),str(it,"name"),str(it,"unit"),str(it,"department"),long(it,"quantity"),
                 long(it,"received"),long(it,"unavailable"))
-        })
+        }, raw["linkedManualBillId"] as? String)
     fun preview(raw:Any?):PmsStockPreview {
         val m=map(raw)
         return PmsStockPreview(YearMonth.parse(str(m,"month")),list(m,"rows").map {
             PmsStockRow(str(it,"key"),str(it,"itemId"),str(it,"name"),str(it,"unit"),str(it,"department"),
                 long(it,"opening"),long(it,"received"),(it["closing"] as? Number)?.toLong())
         },flag(m,"closed"),flag(m,"openingReady"),str(m,"expected"),long(m,"revision"),flag(m,"canCount"),
-            long(m,"pending").toInt(),str(m,"firstMonth"),m["initialSet"] as? Boolean ?: true,long(m,"draftRevision"),m["canAmendOpening"]==true,m["canAmendClosing"]==true)
+            long(m,"pending").toInt(),str(m,"firstMonth"),m["initialSet"] as? Boolean ?: true,long(m,"draftRevision"),m["canAmendOpening"]==true,m["canAmendClosing"]==true,
+            (m["ownerOverrides"] as? Map<*, *>).orEmpty().entries.associate { (id, owner) -> (id as String) to (owner as String) },
+            (m["approvedByName"] as? String).orEmpty())
     }
 }

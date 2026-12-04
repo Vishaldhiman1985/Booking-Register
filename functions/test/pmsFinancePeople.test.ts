@@ -3,6 +3,7 @@ import {Timestamp,getFirestore} from "firebase-admin/firestore";
 import {randomUUID} from "node:crypto";
 import {beforeAll,afterAll,describe,expect,test} from "vitest";
 import {executePmsPeople,salaryPreview,advancePlan,leaseSplit} from "../src/pmsFinancePeople";
+import {executePmsFinance} from "../src/pmsFinancePurchase";
 
 const projectId="demo-booking-register",hotelId="people-test",propertyKey="p1";
 const app=initializeApp({projectId},"pms-people-tests"),db=getFirestore(app);
@@ -24,6 +25,165 @@ describe("native payroll and recurring costs",()=>{
         await food("f1","p1","ISSUED",100);await food("f2","p2","ISSUED",999);await food("f3","p1","CANCELLED",444);
     });
     afterAll(async()=>{await deleteApp(app)});
+    test("staff profiles can be corrected without rewriting an issued salary", async () => {
+        const property = "staff-profile";
+        await db.doc("hotels/" + hotelId + "/managedProperties/" + property).set({hotelRemoteId: hotelId, isDeleted: false});
+        const root = db.doc("hotels/" + hotelId + "/financeProperties/" + property);
+        const call = (action: string, fields: Record<string, unknown>, operation = randomUUID()) =>
+            invoke(action, fields, operation, "owner", property);
+        const {id} = await call("ADD_EMPLOYEE", {name: "Original Staff", role: "Helper", department: "Kitchen",
+            joined: date, monthly: 150_000, rest: 4, payDay: 7});
+        const {id: issued} = await call("ISSUE_SALARY", {employeeId: id, period: m, revision: 1, absence: 0, extra: 0,
+            adjustment: 0, reason: ""});
+        const issuedBill = root.collection("peopleCharges").doc(issued);
+        const before = (await issuedBill.get()).data();
+        const fields = {employeeId: id, revision: 1, name: "Staff corrected", role: "Senior Chef", department: "Kitchen",
+            joined: date, monthly: 150_000, effective: m, reason: "Verified staff directory"};
+        await expect(call("EDIT_STAFF", {...fields, joined: m + "-02"})).rejects.toThrow(/issued salary/);
+        await expect(call("EDIT_STAFF", {...fields, monthly: 160_000})).rejects.toThrow(/issued and existing rates/);
+        const request = randomUUID();
+        expect(await call("EDIT_STAFF", fields, request)).toMatchObject({id});
+        await call("EDIT_STAFF", fields, request);
+        await expect(call("EMPLOYEE_DESIGNATION", {employeeId: id, revision: 1, role: "Chef", reason: "Verified staff promotion"}))
+            .rejects.toThrow(/changed/);
+        await call("EMPLOYEE_DESIGNATION", {employeeId: id, revision: 2, role: "Chef", reason: "Verified staff promotion"});
+        expect((await root.collection("peopleEmployees").doc(id).get()).data())
+            .toMatchObject({name: "Staff corrected", role: "Chef", revision: 3});
+        expect((await issuedBill.get()).data()).toEqual(before);
+    }, 45000);
+    test("one vendor payment settles recurring and direct liabilities in order and reverses atomically", async () => {
+        const property = "vendor-account";
+        await db.doc("hotels/" + hotelId + "/managedProperties/" + property).set({hotelRemoteId: hotelId, isDeleted: false});
+        const root = db.doc("hotels/" + hotelId + "/financeProperties/" + property);
+        const vendorId = randomUUID(), billId = randomUUID();
+        const scope = {hotelRemoteId: hotelId, propertyKey: property};
+        await root.collection("vendors").doc(vendorId).set({
+            ...scope, name: "Vendor across expenses", typeCodes: ["HE0501", "HE1003"], archived: false, revision: 1
+        });
+        const people = (action: string, fields: Record<string, unknown> = {}, op = randomUUID()) =>
+            invoke(action, fields, op, "owner", property);
+        const purchase = (action: string, fields: Record<string, unknown>, operationId = randomUUID(), propertyId = property) =>
+            executePmsFinance(db, "owner", {hotelId, propertyKey: propertyId, action, operationId, ...fields}) as Promise<any>;
+        const contract = (await people("ADD_CONTRACT", {vendorId, department: "Administration", typeCode: "HE0501",
+            effective: m, amount: 20_000, mode: "NONE", rate: 0, day: 2,
+            propertyGst: "UNKNOWN", landlordStatus: "UNKNOWN"})).id;
+        const archive = {vendorId, archived: true, revision: 1, reason: "Vendor no longer supplies the property"};
+        await expect(purchase("SET_VENDOR_ARCHIVED", archive)).rejects.toThrow(/active recurring/);
+        const charge = (await people("ISSUE_FIXED", {contractId: contract, period: m, revision: 1})).id;
+        const direct = root.collection("bills").doc(billId);
+        const recurring = root.collection("peopleCharges").doc(charge);
+        await direct.set({...scope, vendorId, date: Timestamp.fromDate(new Date(m + "-03T00:00:00Z")),
+            typeCode: "HE1003", amountPaise: 30_000, paidPaise: 0, revision: 1, lastPaymentId: ""});
+
+        const fields = {vendorId, date: m + "-04", amount: 35_000, method: "UPI", reference: "Shared bank proof",
+            allocations: [{billId: "recurring_" + charge, amountPaise: 20_000}, {billId, amountPaise: 15_000}]};
+        await expect(purchase("PAY_VENDOR_ACCOUNT", fields, randomUUID(), "p2")).rejects.toThrow();
+        await expect(purchase("PAY_VENDOR_ACCOUNT", {...fields, allocations: fields.allocations.slice().reverse()})).rejects.toThrow();
+        const batch = randomUUID();
+        const result = await purchase("PAY_VENDOR_ACCOUNT", fields, batch);
+        expect(await purchase("PAY_VENDOR_ACCOUNT", fields, batch)).toEqual(result);
+        await expect(purchase("PAY_VENDOR_ACCOUNT", {...fields, amount: 1}, batch)).rejects.toThrow();
+        await expect(purchase("VENDOR_ADVANCE", {vendorId, date: fields.date, method: fields.method,
+            amount: 1, reference: fields.reference})).rejects.toThrow(/Reference/);
+        expect((await direct.get()).get("paidPaise")).toBe(15_000);
+        expect((await recurring.get()).get("paid")).toBe(20_000);
+        const directPayments = await root.collection("payments").get();
+        const recurringPayments = await root.collection("peoplePayments").get();
+        expect(directPayments.docs).toHaveLength(1);
+        expect(recurringPayments.docs).toHaveLength(1);
+        expect(directPayments.docs[0].get("vendorBatchId")).toBe(batch);
+        expect(recurringPayments.docs[0].get("vendorBatchId")).toBe(batch);
+        await expect(people("REVERSE_PEOPLE_PAYMENT", {sourceId: contract, paymentId: recurringPayments.docs[0].get("groupId"),
+            reason: "Correct shared vendor payment"})).rejects.toThrow(/vendor ledger/);
+        const reversal = {vendorId, paymentId: batch, isAdvance: false, reason: "Correct shared vendor payment"};
+        const reversalId = randomUUID();
+        const reversed = await purchase("REVERSE_VENDOR_PAYMENT", reversal, reversalId);
+        expect(await purchase("REVERSE_VENDOR_PAYMENT", reversal, reversalId)).toEqual(reversed);
+        await expect(purchase("REVERSE_VENDOR_PAYMENT", reversal)).rejects.toThrow();
+        expect((await direct.get()).get("paidPaise")).toBe(0);
+        expect((await recurring.get()).get("paid")).toBe(0);
+        expect((await directPayments.docs[0].ref.get()).get("reversedOn")).toBeInstanceOf(Timestamp);
+        expect((await recurringPayments.docs[0].ref.get()).get("reversedOn")).toMatch(/^20/);
+
+        const advanceId = randomUUID(), allocationId = randomUUID();
+        await purchase("VENDOR_ADVANCE", {vendorId, date: fields.date, method: "Cash", reference: "",
+            amount: 12_000}, advanceId);
+        const allocation = {advanceId, chargeId: charge, amount: 7_000};
+        await expect(purchase("ALLOCATE_RECURRING_ADVANCE", allocation, randomUUID(), "p2")).rejects.toThrow();
+        const applied = await purchase("ALLOCATE_RECURRING_ADVANCE", allocation, allocationId);
+        expect(await purchase("ALLOCATE_RECURRING_ADVANCE", allocation, allocationId)).toEqual(applied);
+        await expect(purchase("ALLOCATE_RECURRING_ADVANCE", allocation)).rejects.toThrow(/exceeds/);
+        expect((await recurring.get()).get("paid")).toBe(7_000);
+        const advance = root.collection("vendorAdvances").doc(advanceId);
+        expect((await advance.get()).data()).toMatchObject({allocatedPaise: 7_000,
+            recurringAllocations: [{id: allocationId, amount: 7_000, chargeId: charge}]});
+        expect((await root.collection("peoplePayments").doc(allocationId).get()).data())
+            .toMatchObject({vendorAdvanceId: advanceId, chargeId: charge, amount: 7_000, reference: ""});
+        await expect(people("REVERSE_PEOPLE_PAYMENT", {sourceId: contract, paymentId: allocationId,
+            reason: "Correct the recorded payment"})).rejects.toThrow(/accountant review/);
+        await expect(purchase("REVERSE_VENDOR_PAYMENT", {...reversal, paymentId: advanceId, isAdvance: true}))
+            .rejects.toThrow(/allocated/);
+        await people("CONTRACT_END", {contractId: contract, revision: 1, lastMonth: m, reason: "Agreement ended"});
+        const archiveId = randomUUID();
+        const archived = await purchase("SET_VENDOR_ARCHIVED", archive, archiveId);
+        expect(await purchase("SET_VENDOR_ARCHIVED", archive, archiveId)).toEqual(archived);
+        expect((await root.collection("vendors").doc(vendorId).get()).data()).toMatchObject({archived: true, revision: 2});
+        expect((await recurring.get()).get("paid")).toBe(7_000);
+    }, 45000);
+    test("verified vendor identity and future contract successors preserve every issued bill", async () => {
+        const property = "contract-parity";
+        await db.doc("hotels/" + hotelId + "/managedProperties/" + property).set({hotelRemoteId: hotelId, isDeleted: false});
+        const root = db.doc("hotels/" + hotelId + "/financeProperties/" + property);
+        const vendorId = randomUUID(), successorVendor = randomUUID(), outside = randomUUID();
+        for (const [id, name] of [[vendorId, "Existing landlord"], [successorVendor, "New landlord"]]) {
+            await root.collection("vendors").doc(id).set({
+                hotelRemoteId: hotelId, propertyKey: property, name, typeCodes: ["HE0501", "HE0201"], archived: false
+            });
+        }
+        await db.doc("hotels/" + hotelId + "/financeProperties/p1/vendors/" + outside).set({
+            hotelRemoteId: hotelId, propertyKey: "p1", name: "Other property", typeCodes: ["HE0501"], archived: false
+        });
+        const command = (action: string, fields: Record<string, unknown> = {}, op = randomUUID(), uid = "owner") =>
+            invoke(action, fields, op, uid, property);
+        const current = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 7);
+        const next = new Date(current + "-01T00:00:00Z");
+        next.setUTCMonth(next.getUTCMonth() + 1);
+        const future = next.toISOString().slice(0, 7);
+        const terms = {typeCode: "HE0501", effective: m, amount: 100_000, mode: "NONE", rate: 0, day: 5,
+            propertyGst: "UNKNOWN", landlordStatus: "UNKNOWN", department: "Administration"};
+        await expect(command("ADD_CONTRACT", {...terms, vendorId: outside})).rejects.toThrow();
+        await expect(command("ADD_CONTRACT", {...terms, vendorId, typeCode: "HE0201"})).rejects.toThrow(/stock-tracked/);
+        const {id: contract} = await command("ADD_CONTRACT", {...terms, name: "Frozen vendor name"});
+        const charge = (await command("ISSUE_FIXED", {contractId: contract, period: m, revision: 1})).id;
+        const before = (await root.collection("peopleCharges").doc(charge).get()).data();
+        const link = {contractId: contract, vendorId, revision: 1, reason: "Original lease identifies this vendor"};
+        await expect(command("LINK_CONTRACT_VENDOR", {...link, vendorId: outside})).rejects.toThrow();
+        await expect(command("LINK_CONTRACT_VENDOR", link, randomUUID(), "staff")).rejects.toThrow();
+        const request = randomUUID();
+        expect(await command("LINK_CONTRACT_VENDOR", link, request)).toMatchObject({id: contract, vendorId});
+        await command("LINK_CONTRACT_VENDOR", link, request);
+        await expect(command("LINK_CONTRACT_VENDOR", {...link, vendorId: successorVendor, revision: 2})).rejects.toThrow();
+        expect((await root.collection("peopleContracts").doc(contract).get()).data()).toMatchObject({
+            vendorId, name: "Frozen vendor name", revision: 2
+        });
+        const changes = {...terms, contractId: contract, vendorId: successorVendor, revision: 2,
+            reason: "Ownership transferred", amount: 150_000};
+        await expect(command("EDIT_CONTRACT", {...changes, effective: current})).rejects.toThrow();
+        const editRequest = randomUUID();
+        expect(await command("EDIT_CONTRACT", {...changes, effective: future}, editRequest))
+            .toMatchObject({id: editRequest, predecessorId: contract, lastMonth: current});
+        await command("EDIT_CONTRACT", {...changes, effective: future}, editRequest);
+        expect((await root.collection("peopleCharges").doc(charge).get()).data()).toEqual(before);
+        expect((await root.collection("peopleContracts").doc(editRequest).get()).data()).toMatchObject({
+            name: "New landlord", vendorId: successorVendor, predecessorId: contract
+        });
+        const unissued = (await command("ADD_CONTRACT", {...terms, vendorId, effective: future})).id;
+        const result = await command("EDIT_CONTRACT", {...changes, contractId: unissued, vendorId, effective: future, revision: 1});
+        expect(result.id).toBe(unissued);
+        expect((await root.collection("peopleContracts").doc(unissued).get()).data()).toMatchObject({
+            vendorId, revision: 2, terms: [{effective: future, amount: 150_000, day: 5}]
+        });
+    }, 45000);
     test("pure parity: calendar proration, credits not deductions, tax split, advance allocation",()=>{
         expect(salaryPreview("2024-02","2024-02-15","",2900000,4,3,0,0)).toMatchObject({covered:15,base:1500000,gross:1500000,credit:2,unresolved:1});
         expect(()=>salaryPreview("2024-02","2024-02-30","",2900000,4,3,0,0)).toThrow();

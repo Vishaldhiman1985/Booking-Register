@@ -108,7 +108,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         }
     }
     @Suppress("DEPRECATION")
-    fun show(){
+    fun show(): Dialog {
         val dialog=Dialog(activity,android.R.style.Theme_Material_Light_NoActionBar)
         val root=col().apply{setBackgroundColor(white)}
         val header=row().apply{
@@ -156,6 +156,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
             }
         }
         ViewCompat.requestApplyInsets(root)
+        return dialog
     }
     /** Embedded reports use the Finance host's safe system insets and global bottom navigation. */
     fun renderInto(root:LinearLayout){

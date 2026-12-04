@@ -1,8 +1,12 @@
 package com.example.bookingregister.finance.dev
 
 import android.graphics.Color
+import android.graphics.Typeface
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.TextView
 
 /** Native PMS palette used by the restored Finance report views. */
 internal object FinanceUi {
@@ -10,6 +14,8 @@ internal object FinanceUi {
     val muted=Color.parseColor("#64707E")
     val green=Color.parseColor("#006E3C")
     val mint=Color.parseColor("#E8F7EC")
+    val surface=Color.rgb(247, 250, 248)
+    val referenceEdge=Color.rgb(222, 231, 228)
     val edge=Color.parseColor("#E2E8EB")
     val blue=Color.parseColor("#628FC7")
     val red=Color.parseColor("#D36459")
@@ -19,4 +25,33 @@ internal object FinanceUi {
         cornerRadius=radius*density
         setStroke((density+.5f).toInt(),stroke)
     }
+
+    fun card(context: Context) = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = shape(context, stroke = referenceEdge)
+        val padding = dp(context, 13)
+        setPadding(padding, padding, padding, padding)
+    }
+
+    fun label(context: Context, value: String, size: Float = 14f, bold: Boolean = false, color: Int = ink) =
+        TextView(context).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(null, Typeface.BOLD)
+        }
+
+    fun action(context: Context, value: String, primary: Boolean = false, click: () -> Unit) =
+        label(context, value, 14f, true, if (primary) Color.WHITE else green).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(context, 48)
+            val padding = dp(context, 10)
+            setPadding(padding, padding, padding, padding)
+            val fill = if (primary) green else mint
+            background = shape(context, fill, fill, 12)
+            isFocusable = true
+            setOnClickListener { click() }
+        }
+
+    private fun dp(context: Context, value: Int) = (context.resources.displayMetrics.density * value + .5f).toInt()
 }

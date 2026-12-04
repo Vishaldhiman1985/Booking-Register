@@ -20,6 +20,7 @@ import androidx.room.withTransaction
 import com.bookingregister.reporting.PmsReportSource
 import com.bookingregister.reporting.PmsPeriodFacts
 import com.example.bookingregister.finance.dev.PmsSnapshot
+import com.example.bookingregister.finance.dev.FinanceUi
 import com.example.bookingregister.data.AppDatabase
 import com.example.bookingregister.data.entities.FoodBillStatus
 import com.example.bookingregister.account.domain.BackendAccessManager
@@ -63,7 +64,6 @@ internal class PmsFinancePage(
     private val uid = auth.currentUser?.uid
     private val body = LinearLayout(host).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(12), dp(4), dp(12), 0)
     }
     private var loadJob: Job? = null
     private var activeProperty: PmsFinanceProperty? = null
@@ -82,7 +82,7 @@ internal class PmsFinancePage(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(Color.parseColor("#F5F7F8"))
+        setBackgroundColor(Color.WHITE)
         addView(body, LinearLayout.LayoutParams(-1, -1))
     }
 
@@ -174,7 +174,10 @@ internal class PmsFinancePage(
         val heading = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            addView(button("‹ Booking").apply { textSize=12f; setOnClickListener { host.onBackPressedDispatcher.onBackPressed() } })
+            setPadding(dp(12), dp(3), dp(12), dp(3))
+            addView(FinanceUi.action(host, "‹ Booking") { host.onBackPressedDispatcher.onBackPressed() }.apply {
+                textSize = 12f
+            })
         }
         val selection = Spinner(host).apply {
             adapter = ArrayAdapter(host, android.R.layout.simple_spinner_dropdown_item, choices.map { it.label })
@@ -183,7 +186,10 @@ internal class PmsFinancePage(
             contentDescription = "Select finance property"
         }
         heading.addView(selection, LinearLayout.LayoutParams(0,-2,1f))
-        heading.addView(button("↻").apply { contentDescription="Refresh Finance"; setOnClickListener { load() } })
+        heading.addView(FinanceUi.action(host, "↻", click = ::load).apply {
+            contentDescription = "Refresh Finance"
+            minimumWidth = dp(48)
+        })
         body.addView(heading)
         val detail = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
         body.addView(detail, LinearLayout.LayoutParams(-1,0,1f))
