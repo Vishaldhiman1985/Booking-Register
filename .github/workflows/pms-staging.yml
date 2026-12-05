@@ -23,7 +23,11 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
           log-accepted-android-sdk-licenses: false
+      # Resolve the same version-pinned Robolectric SDK via the official Maven Central mirror.
+      # Direct Central returned HTTP 429; no test is skipped or changed.
       - name: Verify Booking Register and native navigation tests
+        env:
+          ROBOLECTRIC_DEPENDENCY_REPO: https://maven-central.storage-download.googleapis.com/maven2/
         run: |
           bash gradlew --no-daemon -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false \
             :app:testDebugUnitTest :app:testStagingUnitTest
