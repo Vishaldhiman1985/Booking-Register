@@ -9,6 +9,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.example.bookingregister.R
 import com.example.bookingregister.ui.views.BookingChartView
+import com.google.android.material.button.MaterialButton
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +27,31 @@ class PmsFooterNavigationTest {
         }
     }
 
+    private class TestPage(activity: AppCompatActivity, initialSection: String, val key: String?,
+                           private val onSection: (String) -> Unit) : LinearLayout(activity), PmsHostedPage {
+        var section = initialSection
+        var blocked = false
+        private var deferred: (() -> Unit)? = null
+        override fun openSection(section: String) {
+            beforeLeave {
+                this.section = section
+                onSection(section)
+            }
+        }
+        override fun beforeLeave(action: () -> Unit) {
+            if (blocked) deferred = action else action()
+        }
+        fun completeSave() {
+            blocked = false
+            val next = deferred
+            deferred = null
+            next?.invoke()
+        }
+    }
+
+    private fun descendants(v: View): List<View> =
+        listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { descendants(v.getChildAt(it)) } else emptyList()
+
     @Test fun enabledOnlyForIsolatedStagingPackage() {
         assertTrue(PmsFooterNavigation.isEnabled("com.bookingregister.app.staging"))
         assertFalse(PmsFooterNavigation.isEnabled("com.bookingregister.app"))
@@ -33,51 +59,100 @@ class PmsFooterNavigationTest {
         assertFalse(PmsFooterNavigation.isEnabled("com.bookingregister.app.staging.other"))
     }
 
-    @Test fun navigationKeepsTheChartMountedAndReusesExistingActions() {
+    @Test fun sharesHeaderAndFooterReusesFinanceWorkspaceAndKeepsBookingChartMounted() {
         Robolectric.buildActivity(NavigationTestActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val ribbon = LinearLayout(activity)
+            val menu = MaterialButton(activity).apply { text = "Menu" }
+            ribbon.addView(TextView(activity).apply { text = "Testing Synced" })
+            ribbon.addView(menu)
+            root.addView(ribbon)
             val frame = FrameLayout(activity)
             val chart = BookingChartView(activity)
             frame.addView(chart, FrameLayout.LayoutParams(-1,-1))
             root.addView(frame, LinearLayout.LayoutParams(-1,0,1f))
             activity.setContentView(root)
-
             var revenue = 0
             var occupancy = 0
             var balance = 0
-            var more = 0
-            val host = PmsFooterNavigation(activity, root, frame,
-                { revenue++ }, { occupancy++ }, { balance++ }, { more++ }, { TextView(activity).apply { text = "Native Finance" } }, { TextView(activity).apply { text = "Native Business health" } })
+            var menuClicks = 0
+            menu.setOnClickListener { menuClicks++ }
+            val propertyChanges = mutableListOf<String?>()
+            val pages = mutableListOf<TestPage>()
+            val host = PmsFooterNavigation(activity, root, frame, ribbon, menu,
+                { revenue++ }, { occupancy++ }, { balance++ }, { propertyChanges.add(it) },
+                { section, key, onSection -> TestPage(activity, section, key, onSection).also { pages.add(it) } })
             host.install()
-            assertEquals(listOf("Bookings","Finance","Reports","More"),
+            host.updateProperties(listOf(PmsPropertyChoice("a", "Kukoo's Nest"), PmsPropertyChoice("b", "Majestic Pines")))
+            assertEquals(listOf("Booking", "Expense", "Purchase", "Vendors", "Reports"),
                 (0 until host.footer.menu.size()).map { host.footer.menu.getItem(it).title.toString() })
             assertEquals(R.id.pms_nav_bookings, host.footer.selectedItemId)
+            assertNull(host.selectedPropertyKey)
+            assertTrue(host.propertySelector.text.toString().contains("All Properties"))
+            assertSame(host.propertySelector, ribbon.getChildAt(ribbon.childCount - 1))
 
-            host.footer.selectedItemId = R.id.pms_nav_finance
+            // With multiple properties, opening an operational page does not silently pick one.
+            host.footer.selectedItemId = R.id.pms_nav_expenses
+            assertNull(pages.single().key)
+            assertEquals(R.id.pms_nav_expenses, host.footer.selectedItemId)
+            host.selectProperty("a")
+            val finance = pages.last()
+            assertEquals("a", finance.key)
+            assertEquals(listOf("a"), propertyChanges)
+            assertTrue(host.propertySelector.text.toString().contains("Kukoo's Nest"))
             assertSame(frame, chart.parent)
             assertSame(chart, frame.getChildAt(0))
-            assertEquals(R.id.pms_nav_finance, host.footer.selectedItemId)
-            assertEquals("Native Finance", (frame.getChildAt(1) as FrameLayout).getChildAt(0).let { (it as TextView).text.toString() })
+            assertEquals(View.VISIBLE, ribbon.visibility)
+            assertEquals(View.VISIBLE, host.footer.visibility)
+
+            host.footer.selectedItemId = R.id.pms_nav_purchase
+            assertEquals("Purchase", finance.section)
+            assertEquals(2, pages.size)
+            finance.blocked = true
+            host.footer.selectedItemId = R.id.pms_nav_vendors
+            assertEquals(R.id.pms_nav_purchase, host.footer.selectedItemId)
+            finance.completeSave()
+            assertEquals(R.id.pms_nav_vendors, host.footer.selectedItemId)
+            assertEquals("Vendors", finance.section)
+            assertEquals(2, pages.size)
+
+            // Changing scope must not detach a page while a stock draft is saving.
+            finance.blocked = true
+            host.selectProperty("b")
+            assertEquals("a", host.selectedPropertyKey)
+            finance.completeSave()
+            assertEquals("b", host.selectedPropertyKey)
+            assertEquals("b", pages.last().key)
+            assertEquals("Vendors", pages.last().section)
+            assertEquals(listOf("a", "b"), propertyChanges)
 
             host.footer.selectedItemId = R.id.pms_nav_reports
-            fun descendants(v: View): List<View> =
-                listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { descendants(v.getChildAt(it)) } else emptyList()
-            for (label in listOf("Revenue","Occupancy","Balance")) {
-                descendants(frame).filterIsInstance<TextView>().first { it.text.toString()==label }.performClick()
+            for (label in listOf("Revenue", "Occupancy", "Balance")) {
+                descendants(frame).filterIsInstance<TextView>().first { it.text.toString() == label }.performClick()
             }
             assertEquals(1, revenue)
             assertEquals(1, occupancy)
             assertEquals(1, balance)
-            descendants(frame).filterIsInstance<TextView>().first { it.text.toString()=="Business health" }.performClick()
-            assertEquals("Native Business health", (frame.getChildAt(1) as FrameLayout).getChildAt(0).let { (it as TextView).text.toString() })
-            host.footer.selectedItemId = R.id.pms_nav_more
-            assertEquals(1, more)
-            assertEquals(R.id.pms_nav_reports, host.footer.selectedItemId)
+            descendants(frame).filterIsInstance<TextView>().first { it.text.toString() == "Business health" }.performClick()
+            assertEquals("Business health", pages.last().section)
+            assertEquals("b", pages.last().key)
+            menu.performClick()
+            assertEquals(1, menuClicks)
             activity.onBackPressedDispatcher.onBackPressed()
             assertEquals(R.id.pms_nav_bookings, host.footer.selectedItemId)
             assertSame(chart, frame.getChildAt(0))
             assertSame(root, frame.parent)
+            assertEquals("b", host.selectedPropertyKey)
+            assertEquals(View.VISIBLE, host.footer.visibility)
+
+            // For a single-property organization, entering a financial tab visibly selects it.
+            host.selectProperty(null)
+            host.updateProperties(listOf(PmsPropertyChoice("a", "Kukoo's Nest")))
+            host.footer.selectedItemId = R.id.pms_nav_expenses
+            assertEquals("a", host.selectedPropertyKey)
+            assertEquals("a", pages.last().key)
+            assertTrue(host.propertySelector.text.toString().contains("Kukoo's Nest"))
         }
     }
 }

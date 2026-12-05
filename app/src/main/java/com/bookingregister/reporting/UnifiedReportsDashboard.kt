@@ -153,7 +153,7 @@ internal class UnifiedReportsDashboard(
                 }
             }
         }
-        add(base,spinner,4)
+        if(!snapshot.fixedPropertyScope)add(base,spinner,4)
         add(base,row().apply{
             addView(View(activity),LinearLayout.LayoutParams(0,1,0.15f))
             listOf(Grain.YEAR to "Annual",Grain.MONTH to "Monthly",Grain.WEEK to "Weekly").forEachIndexed{i,(g,label)->

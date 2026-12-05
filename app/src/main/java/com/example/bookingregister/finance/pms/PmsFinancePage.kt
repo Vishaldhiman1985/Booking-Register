@@ -7,17 +7,19 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AlertDialog
+import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
+import com.bookingregister.reporting.RecordedLedger
+import com.bookingregister.reporting.ReportingScreen
 import com.bookingregister.reporting.PmsReportSource
 import com.bookingregister.reporting.PmsPeriodFacts
 import com.example.bookingregister.finance.dev.PmsSnapshot
 import com.example.bookingregister.data.AppDatabase
 import com.example.bookingregister.data.entities.FoodBillStatus
 import com.example.bookingregister.account.domain.BackendAccessManager
-import com.example.bookingregister.reporting.property.PropertyReportRawData
 import com.example.bookingregister.reporting.property.PropertyReportingDataSource
+import com.example.bookingregister.ui.navigation.PmsHostedPage
 import com.google.android.material.button.MaterialButton
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -34,10 +36,10 @@ internal class PmsFinancePage(
     private val host: AppCompatActivity,
     private val hotelId: String,
     private val hotelName: () -> String,
-    private val selectedKey: () -> String?,
-    private val rememberKey: (String) -> Unit,
-    private val initialSection:String="Expenses"
-) : LinearLayout(host) {
+    private val selectedKey: String?,
+    private val initialSection: String,
+    private val onSection: (String) -> Unit
+) : LinearLayout(host), PmsHostedPage {
     private val teal = Color.parseColor("#278C83")
     private val ink = Color.parseColor("#202B39")
     private val muted = Color.parseColor("#596574")
@@ -48,10 +50,16 @@ internal class PmsFinancePage(
         orientation = LinearLayout.VERTICAL
     }
     private var loadJob: Job? = null
-    private var propertyPicker: AlertDialog? = null
+    private var consolidatedReport: ReportingScreen? = null
+    private val reportBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (consolidatedReport?.navigateBack() == true) return
+            isEnabled = false
+            host.onBackPressedDispatcher.onBackPressed()
+        }
+    }
     private var activeProperty: PmsFinanceProperty? = null
     private var choices: List<PmsFinanceProperty> = emptyList()
-    private var raw: PropertyReportRawData? = null
     private var reportingSource: PmsSnapshot? = null
     private var generation = 0
     private var accessUntil = 0L
@@ -71,12 +79,14 @@ internal class PmsFinancePage(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        host.onBackPressedDispatcher.addCallback(host, reportBack)
         auth.addAuthStateListener(authListener)
         load()
     }
 
     override fun onDetachedFromWindow() {
         stopContent()
+        reportBack.remove()
         auth.removeAuthStateListener(authListener)
         super.onDetachedFromWindow()
     }
@@ -84,10 +94,10 @@ internal class PmsFinancePage(
     private fun stopContent() {
         generation++
         loadJob?.cancel()
-        propertyPicker?.dismiss()
-        propertyPicker = null
+        reportBack.isEnabled = false
+        consolidatedReport = null
         body.removeAllViews()
-        raw = null
+        choices = emptyList()
         reportingSource = null
         activeProperty = null
         accessUntil = 0L
@@ -98,7 +108,8 @@ internal class PmsFinancePage(
 
     private fun showStatus(message: String, retry: Boolean) {
         body.removeAllViews()
-        body.addView(label("Finance", 25f, ink, true))
+        body.setPadding(dp(16), dp(14), dp(16), dp(14))
+        body.addView(label(if (section == "Business health") "Reports" else section, 25f, ink, true))
         body.addView(label(message, 15f, muted))
         if (retry) body.addView(button("Retry").apply { setOnClickListener { load() } })
     }
@@ -143,7 +154,6 @@ internal class PmsFinancePage(
                     showStatus("Properties are syncing. Try again shortly.", true)
                     return@launch
                 }
-                raw = snapshot
                 reportingSource = reportSource
                 choices = properties
                 render()
@@ -154,31 +164,97 @@ internal class PmsFinancePage(
         }
     }
 
-    private fun render() {
-        val initial = choices.firstOrNull { it.key == selectedKey() } ?: choices.first()
-        showProperty(initial)
+    override fun openSection(section: String) {
+        val workspace = body.getChildAt(0) as? PmsFinanceWorkspace
+        if (workspace != null) {
+            workspace.openHostedSection(section)
+        } else {
+            this.section = section
+            onSection(section)
+            load()
+        }
     }
 
-    private fun chooseProperty() {
-        if (!sessionValid()) { load(); return }
-        val properties = choices
-        val selected = properties.indexOf(activeProperty)
-        propertyPicker?.dismiss()
-        propertyPicker = AlertDialog.Builder(host)
-            .setTitle("Select finance property")
-            .setSingleChoiceItems(properties.map { it.label }.toTypedArray(), selected) { picker, position ->
-                picker.dismiss()
-                val property = properties[position]
-                if (!sessionValid()) load() else if (activeProperty != property) showProperty(property)
+    override fun beforeLeave(action: () -> Unit) {
+        val workspace = body.getChildAt(0) as? PmsFinanceWorkspace
+        if (workspace != null) workspace.beforeHostLeave(action) else action()
+    }
+
+    private fun render() {
+        if (selectedKey == null) {
+            if (section == "Business health") {
+                showAllPropertyReports()
+            } else {
+                // All Properties is a viewing scope, never an implicit write destination.
+                showStatus("Select a property using the top ribbon to view and manage its accounts.", false)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            return
+        }
+        val property = choices.firstOrNull { it.key == selectedKey }
+        if (property == null) {
+            showStatus("This property is unavailable. Select an available property from the top ribbon.", true)
+            return
+        }
+        showProperty(property)
+    }
+
+    private fun showAllPropertyReports() {
+        val version = generation
+        val source = checkNotNull(reportingSource)
+        // Reuse the existing consolidation scope: named active properties only;
+        // the legacy/unassigned ledger is separately selectable.
+        val named = choices.filter { it.remoteId != null }
+        val targets = named.ifEmpty { choices }
+        val user = uid ?: return
+        val names = targets.associate { it.key to it.label }
+        showStatus("Loading all active property accounts…", false)
+        loadJob = host.lifecycleScope.launch {
+            try {
+                val serverKeys = named.mapNotNull { it.remoteId }.toSet()
+                check(serverPropertyKeys() == serverKeys)
+                val ledgers = targets.associate { target ->
+                    val store = PmsFinanceStore(hotelId, target.key, user)
+                    target.key to (store.reportSnapshot() to PmsPeopleSnapshot.decode(store.people("LIST", null)))
+                }
+                check(serverPropertyKeys() == serverKeys)
+                if (generation != version || !sessionValid()) return@launch
+                val scoped = object : PmsReportSource {
+                    override val propertyNames = names
+                    override val firstDate = targets.mapNotNull { source.firstDateFor(it.key) }.minOrNull()
+                    override fun period(start: LocalDate, endInclusive: LocalDate, propertyId: String?): PmsPeriodFacts {
+                        if (generation != version || !sessionValid()) return PmsPeriodFacts()
+                        if (propertyId != null) return if (propertyId in names)
+                            source.period(start, endInclusive, propertyId) else PmsPeriodFacts()
+                        return combinePropertyFacts(names.keys.map { source.period(start, endInclusive, it) })
+                    }
+                }
+                val today = LocalDate.now()
+                val catalog = PmsFinanceCatalog(host.applicationContext)
+                val rows = ledgers.flatMap { (key, pair) -> recordedFinanceReportRows(catalog, key, pair.first, pair.second, today) }
+                val ledger = RecordedLedger(rows, today, names)
+                body.removeAllViews()
+                body.setPadding(dp(14), dp(8), dp(14), dp(8))
+                body.addView(label("Business health", 21f, ink, true))
+                if (named.isNotEmpty() && targets.size != choices.size)
+                    body.addView(label("Active properties only. Select Legacy / Unassigned separately for those records.", 12f, muted))
+                body.addView(button("Refresh consolidated report").apply { setOnClickListener { load() } })
+                val reportBody = LinearLayout(host).apply { orientation = VERTICAL }
+                body.addView(reportBody, LinearLayout.LayoutParams(-1, 0, 1f))
+                consolidatedReport = ReportingScreen(host, ReportingScreen.Snapshot(
+                    emptyList(), emptyList(), names, recorded = ledger, pms = scoped, fixedPropertyScope = true
+                )).also { it.renderInto(reportBody) }
+                reportBack.isEnabled = true
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (generation == version) showStatus("Consolidated accounts unavailable. Refresh and retry.", true)
+            }
+        }
     }
 
     private fun showProperty(property: PmsFinanceProperty) {
         activeProperty = property
-        rememberKey(property.key)
         body.removeAllViews()
+        body.setPadding(0, 0, 0, 0)
         val writable = property.remoteId != null || choices.none { it.remoteId != null }
         val user = uid ?: return
         body.addView(PmsFinanceWorkspace(
@@ -187,8 +263,7 @@ internal class PmsFinancePage(
             store = PmsFinanceStore(hotelId, property.key, user),
             writable = writable,
             initialSection = section,
-            onSection = { section = it },
-            chooseProperty = ::chooseProperty,
+            onSection = { section = it; onSection(it) },
             verifyWrite = {
                 check(sessionValid() && activeProperty == property)
                 check(serverPropertyKeys() == choices.mapNotNull { it.remoteId }.toSet()) {
@@ -197,29 +272,6 @@ internal class PmsFinancePage(
             },
             sessionValid = { sessionValid() && activeProperty == property },
             retry = { load() },
-            consolidated = if(choices.count{it.remoteId!=null}>1) suspend {
-                check(sessionValid()&&activeProperty==property)
-                val named=choices.filter{it.remoteId!=null}
-                check(serverPropertyKeys()==named.mapNotNull{it.remoteId}.toSet()){"Properties changed. Refresh Finance."}
-                val source=checkNotNull(reportingSource)
-                val ledgers=named.associate{target->
-                    val other=PmsFinanceStore(hotelId,target.key,user)
-                    target.key to (other.reportSnapshot() to PmsPeopleSnapshot.decode(other.people("LIST",null)))
-                }
-                check(sessionValid()&&activeProperty==property)
-                check(serverPropertyKeys()==named.mapNotNull{it.remoteId}.toSet()){"Properties changed. Refresh Finance."}
-                val names=named.associate{it.key to it.label}
-                val scoped=object:PmsReportSource{
-                    override val propertyNames=names
-                    override val firstDate=named.mapNotNull{source.firstDateFor(it.key)}.minOrNull()
-                    override fun period(start:LocalDate,endInclusive:LocalDate,propertyId:String?):PmsPeriodFacts{
-                        if(!sessionValid()||activeProperty!=property)return PmsPeriodFacts()
-                        if(propertyId!=null)return if(propertyId in names)source.period(start,endInclusive,propertyId) else PmsPeriodFacts()
-                        return combinePropertyFacts(names.keys.map{source.period(start,endInclusive,it)})
-                    }
-                }
-                scoped to ledgers
-            } else null,
             reportSource = object:PmsReportSource {
                 override val propertyNames = mapOf(property.key to property.label)
                 override val firstDate = reportingSource?.firstDateFor(property.key)

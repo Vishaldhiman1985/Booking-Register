@@ -65,6 +65,9 @@ import com.example.bookingregister.ui.payments.PaymentsActivity
 import com.example.bookingregister.ui.reporting.RevenueReportActivity
 import com.example.bookingregister.ui.login.LoginActivity
 import com.example.bookingregister.ui.navigation.PmsFooterNavigation
+import com.example.bookingregister.ui.navigation.PmsPropertyChoice
+import com.example.bookingregister.booking.domain.BookingPropertyPolicy
+import com.example.bookingregister.finance.pms.PmsFinanceScope
 import com.example.bookingregister.finance.pms.PmsFinancePage
 import com.example.bookingregister.ui.views.BookingChartView
 import com.example.bookingregister.ui.views.BookingDaysProvider
@@ -132,6 +135,10 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
     private var currentHotel: HotelEntity? = null
     private var realtimeSyncError: String? = null
     private var outstandingBalance = 0.0
+    private var pmsNavigation: PmsFooterNavigation? = null
+    private var selectedPropertyKey: String? = null
+    private var propertiesLoaded = false
+    private var scopedBalances: Map<String, Double>? = null
     private var autoHealStarted = false
     private val revenueLedgerBuilder = RevenueLedgerBuilder()
     private val revenueCalculator = RevenueCalculator()
@@ -191,6 +198,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         balanceSummaryButton = findViewById(R.id.btnBalanceSummary)
         revenueSummaryButton.setOnClickListener {
             startActivity(Intent(this, RevenueReportActivity::class.java).apply {
+                selectedPropertyKey?.let { putExtra(RevenueReportActivity.EXTRA_INITIAL_PROPERTY_KEY, it) }
                 putExtra(
                     RevenueReportActivity.EXTRA_REPORT_KIND,
                     RevenueReportActivity.KIND_REVENUE
@@ -203,12 +211,14 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         }
         occupancySummaryButton.setOnClickListener {
             startActivity(Intent(this, RevenueReportActivity::class.java).apply {
+                selectedPropertyKey?.let { putExtra(RevenueReportActivity.EXTRA_INITIAL_PROPERTY_KEY, it) }
                 putExtra(RevenueReportActivity.EXTRA_REPORT_KIND, RevenueReportActivity.KIND_OCCUPANCY)
                 putExtra(RevenueReportActivity.EXTRA_HOTEL_REMOTE_ID, repository.hotelRemoteId)
             })
         }
         balanceSummaryButton.setOnClickListener {
             startActivity(Intent(this, RevenueReportActivity::class.java).apply {
+                selectedPropertyKey?.let { putExtra(RevenueReportActivity.EXTRA_INITIAL_PROPERTY_KEY, it) }
                 putExtra(
                     RevenueReportActivity.EXTRA_REPORT_KIND,
                     RevenueReportActivity.KIND_BALANCE
@@ -219,33 +229,35 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                 )
             })
         }
-        var financePropertyKey: String? = null
-        PmsFooterNavigation.installIfEnabled(
+        pmsNavigation = PmsFooterNavigation.installIfEnabled(
             activity = this,
             openRevenue = { revenueSummaryButton.performClick() },
             openOccupancy = { occupancySummaryButton.performClick() },
             openBalance = { balanceSummaryButton.performClick() },
-            openMore = { findViewById<MaterialButton>(R.id.btnMenu).performClick() },
-            openFinance = {
-                PmsFinancePage(
-                    host = this,
-                    hotelId = repository.hotelRemoteId,
-                    hotelName = { currentHotel?.hotelName.orEmpty() },
-                    selectedKey = { financePropertyKey },
-                    rememberKey = { financePropertyKey = it }
-                )
+            onPropertyChanged = { key ->
+                selectedPropertyKey = key
+                if (isDashboardReady()) {
+                    renderChartData()
+                    renderReportSummary()
+                }
             },
-            openBusinessHealth = {
+            openFinance = { section, key, onSection ->
                 PmsFinancePage(
                     host = this,
                     hotelId = repository.hotelRemoteId,
                     hotelName = { currentHotel?.hotelName.orEmpty() },
-                    selectedKey = { financePropertyKey },
-                    rememberKey = { financePropertyKey = it },
-                    initialSection = "Business health"
+                    selectedKey = key,
+                    initialSection = section,
+                    onSection = onSection
                 )
             }
         )
+        if (pmsNavigation != null) {
+            titleView.maxLines = 1
+            titleView.ellipsize = android.text.TextUtils.TruncateAt.END
+            titleView.textSize = 18f
+            titleView.setPadding(propertyDp(12), 0, propertyDp(6), 0)
+        }
         observeLocalData()
         repository.startRealtimeSync()
         foodBillingRepository.startRealtimeSync()
@@ -325,10 +337,32 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         }
     }
 
+    private fun matchesSelectedProperty(propertyRemoteId: String?): Boolean =
+        selectedPropertyKey == null || selectedPropertyKey == BookingPropertyPolicy.propertyKey(propertyRemoteId)
+
+    private fun scopedRooms(): List<RoomEntity> =
+        if (selectedPropertyKey == null) rooms else rooms.filter { matchesSelectedProperty(it.propertyRemoteId) }
+
+    private fun scopedBookings(): List<BookingEntity> =
+        if (selectedPropertyKey == null) bookings else bookings.filter { matchesSelectedProperty(it.propertyRemoteId) }
+
+    private fun refreshPmsProperties() {
+        val nav = pmsNavigation ?: return
+        if (!propertiesLoaded) return
+        val hasLegacy = rooms.any { !it.isDeleted && it.propertyRemoteId.isNullOrBlank() } ||
+            bookings.any { !it.isDeleted && it.propertyRemoteId.isNullOrBlank() } ||
+            financialLines.any { !it.isDeleted && it.propertyRemoteId.isNullOrBlank() } ||
+            scopedBalances?.containsKey(PmsFinanceScope.legacyKey) == true
+        nav.updateProperties(PmsFinanceScope.properties(repository.hotelRemoteId,
+            currentHotel?.hotelName.orEmpty(), managedProperties, hasLegacy)
+            .map { PmsPropertyChoice(it.key, it.label) })
+    }
+
     private fun renderChartData() {
         val assignmentsByBooking = roomPlanAssignments.groupBy { it.bookingRemoteId }
 
-        val roomSpansByBooking = bookings.associate { booking ->
+        val visibleBookings = scopedBookings()
+        val roomSpansByBooking = visibleBookings.associate { booking ->
             val effectivePlan = BookingRoomPlanReadResolver.resolve(
                 booking = booking,
                 assignmentEntities = assignmentsByBooking[booking.remoteId].orEmpty()
@@ -340,8 +374,8 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         }
 
         chartView.setData(
-            r = rooms,
-            b = bookings,
+            r = scopedRooms(),
+            b = visibleBookings,
             roomSpansByBookingRemoteId = roomSpansByBooking
         )
     }
@@ -349,6 +383,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
     private fun observeLocalData() {
         repository.observeHotel().observe(this) { hotel ->
             currentHotel = hotel
+            refreshPmsProperties()
             updateSyncIndicator()
         }
 
@@ -356,6 +391,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
             roomsLoaded = true
             rooms.clear()
             rooms.addAll(updatedRooms)
+            refreshPmsProperties()
             scheduleDashboardRender()
             updateSyncIndicator()
             showEmptyRoomPromptIfReady()
@@ -364,6 +400,8 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         repository.observeManagedProperties().observe(this) { updatedProperties ->
             managedProperties.clear()
             managedProperties.addAll(updatedProperties)
+            propertiesLoaded = true
+            refreshPmsProperties()
             updateSyncIndicator()
         }
 
@@ -376,6 +414,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         repository.observeFinancialLines().observe(this) { updatedLines ->
             financialLines.clear()
             financialLines.addAll(updatedLines)
+            refreshPmsProperties()
             refreshOpenBookingDialogFolioData()
         }
 
@@ -452,6 +491,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
             bookingsLoaded = true
             bookings.clear()
             bookings.addAll(updatedBookings)
+            refreshPmsProperties()
             scheduleDashboardRender()
             updateSyncIndicator()
             showEmptyRoomPromptIfReady()
@@ -473,6 +513,15 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
             outstandingBalance = balance
             scheduleDashboardRender()
             showEmptyRoomPromptIfReady()
+        }
+
+        if (pmsNavigation != null) {
+            repository.observeOutstandingBalancesByProperty().observe(this) { totals ->
+                scopedBalances = totals.groupBy { BookingPropertyPolicy.propertyKey(it.propertyRemoteId) }
+                    .mapValues { (_, values) -> values.sumOf { it.balance } }
+                refreshPmsProperties()
+                if (selectedPropertyKey != null) scheduleDashboardRender()
+            }
         }
 
         repository.observeUnsyncedBookings().observe(this) { updatedBookings ->
@@ -2829,12 +2878,13 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         if (!::revenueSummaryButton.isInitialized) return
 
         val range = RevenuePeriod.financialYearFor()
-        val occupancy = occupancyCalculator.occupancyPercent(rooms, bookings, range)
-        val balance = outstandingBalance
+        val occupancy = occupancyCalculator.occupancyPercent(scopedRooms(), scopedBookings(), range)
+        val key = selectedPropertyKey
+        val balance = if (key == null) outstandingBalance else scopedBalances?.let { it[key] ?: 0.0 }
 
         revenueSummaryButton.text = "Revenue"
         occupancySummaryButton.text = "Occupancy\n$occupancy%"
-        balanceSummaryButton.text = "Balance\n${formatMoneyShort(balance)}"
+        balanceSummaryButton.text = "Balance\n${balance?.let(::formatMoneyShort) ?: "—"}"
     }
 
     private fun formatMoneyShort(amount: Double): String {

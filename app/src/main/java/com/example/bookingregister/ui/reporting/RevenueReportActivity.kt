@@ -60,6 +60,7 @@ class RevenueReportActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_REPORT_KIND = "report_kind"
+        const val EXTRA_INITIAL_PROPERTY_KEY = "initial_property_key"
         const val EXTRA_HOTEL_REMOTE_ID = "hotel_remote_id"
         const val KIND_REVENUE = "revenue"
         const val KIND_OCCUPANCY = "occupancy"
@@ -116,6 +117,12 @@ class RevenueReportActivity : AppCompatActivity() {
         }
 
         hotelRemoteId = requestedHotelRemoteId
+        if (packageName == "com.bookingregister.app.staging") {
+            selectedPropertyKey = intent.getStringExtra(EXTRA_INITIAL_PROPERTY_KEY)?.let {
+                if (it == com.example.bookingregister.booking.domain.BookingPropertyPolicy.propertyKey(null))
+                    LEGACY_PROPERTY_KEY else it
+            } ?: ALL_PROPERTIES_KEY
+        }
         settlementRepository = BookingRepository(
             context = applicationContext,
             scope = lifecycleScope,

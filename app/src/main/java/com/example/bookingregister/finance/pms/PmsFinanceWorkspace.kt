@@ -81,7 +81,6 @@ internal class PmsFinanceWorkspace(
     private val writable: Boolean,
     initialSection: String,
     private val onSection: (String) -> Unit,
-    private val chooseProperty: () -> Unit,
     private val verifyWrite: suspend () -> Unit,
     private val sessionValid: () -> Boolean,
     private val retry: () -> Unit,
@@ -95,7 +94,6 @@ internal class PmsFinanceWorkspace(
     private val red = Color.parseColor("#D36459")
     private val catalog by lazy { PmsFinanceCatalog(host.applicationContext) }
     private val views = col()
-    private val nav = row()
     private val referenceHeader = row().apply {
         setPadding(dp(16), dp(8), dp(16), dp(7))
         setBackgroundColor(Color.WHITE)
@@ -251,8 +249,6 @@ internal class PmsFinanceWorkspace(
         addView(innerHeader, LinearLayout.LayoutParams(-1, -2))
         addView(contentFrame, LinearLayout.LayoutParams(-1,0,1f))
         addView(innerFooter, LinearLayout.LayoutParams(-1, -2))
-        addView(nav, LinearLayout.LayoutParams(-1,-2))
-        renderNav()
         render()
     }
     override fun onAttachedToWindow() {
@@ -340,35 +336,26 @@ internal class PmsFinanceWorkspace(
         section=name;statementVendor=null;selectedEmployee=null;attendanceEmployee=null;peopleMode="Employees";duesOnly=false
         taxMode=false;taxJob?.cancel();bridgeMode=false;auditMode=false;bridgeJob?.cancel()
         if(name=="Purchase"){purchaseMode="Orders";orderFilterOpen=false}
-        onSection(name);renderNav();scroll.scrollTo(0,0)
+        onSection(name);scroll.scrollTo(0,0)
         if(name in listOf("Catalog","Expenses","Purchase"))loadCatalogDefaults()
         if(name in listOf("Expenses","Vendors","Manpower","Fixed costs","Business health")&&people==null)loadPeople() else render()
     }
-    private fun renderNav() {
-        nav.removeAllViews()
-        nav.setPadding(dp(4), dp(4), dp(4), dp(4))
-        nav.setBackgroundColor(FinanceUi.surface)
-        val sections = listOf("Expenses", "Purchase", "Vendors", "Manpower", "Business health")
-        val symbols = listOf("▤", "♧", "▣", "♙", "▥")
-        sections.forEachIndexed { index, name ->
-            val title = if (name == "Business health") "Reports" else name
-            val selected = (section == name && !duesOnly) || (name == "Expenses" && section in listOf("Catalog", "Fixed costs"))
-            val color = if (selected) FinanceUi.green else FinanceUi.ink
-            nav.addView(LinearLayout(host).apply {
-                orientation = VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(1), dp(3), dp(1), dp(3))
-                background = GradientDrawable().apply {
-                    setColor(if (selected) FinanceUi.mint else Color.TRANSPARENT)
-                    cornerRadius = dp(12).toFloat()
-                }
-                addView(financeTabLabel(symbols[index], 22f, color, bold = true))
-                addView(financeTabLabel(title, 11f, color, bold = selected).apply { maxLines = 1 })
-                contentDescription = title
-                isFocusable = true
-                setOnClickListener { if (section != name || duesOnly) navigate(name) }
-            }, LinearLayout.LayoutParams(0, dp(54), 1f))
+    internal fun openHostedSection(name: String) {
+        if (writeJob?.isActive == true) {
+            Toast.makeText(host, "Wait for the current save to finish.", Toast.LENGTH_SHORT).show()
+            return
         }
+        if (section != name || duesOnly || taxMode || selectedEmployee != null || statementVendor != null ||
+            orderFilterOpen || purchaseMode == "Stock" || bridgeMode) navigate(name)
+        else onSection(name)
+    }
+
+    internal fun beforeHostLeave(action: () -> Unit) {
+        if (writeJob?.isActive == true) {
+            Toast.makeText(host, "Wait for the current save to finish.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        afterStockDraftSaved(action)
     }
 
     private fun financeTabLabel(value: String, size: Float, color: Int, bold: Boolean) =
@@ -425,8 +412,7 @@ internal class PmsFinanceWorkspace(
             loadTaxEvidence()
         }
         option(106, "Refresh accounts", retry)
-        option(107, "Select finance property · $propertyLabel", chooseProperty)
-        option(108, "Back to Booking") { host.onBackPressedDispatcher.onBackPressed() }
+        option(107, "Manpower") { navigate("Manpower") }
         option(109, "Departmental profitability review") {
             navigate("Business health")
             bridgeMode = true
@@ -521,8 +507,6 @@ internal class PmsFinanceWorkspace(
             (section == "Purchase" && (purchaseMode == "Stock" || orderFilterOpen)) ||
             section == "Fixed costs" || (section == "Expenses" && duesOnly))
         detailBack.isEnabled = detail || valid && (section == "Business health" || section == mastersDestination)
-        nav.visibility = if (detail && section != "Vendors" && !duesOnly) View.GONE else View.VISIBLE
-        renderNav()
         views.removeAllViews()
         scroll.visibility = View.VISIBLE
         reportContent.removeAllViews()
@@ -557,7 +541,7 @@ internal class PmsFinanceWorkspace(
                 isSingleLine = true
                 gravity = Gravity.START
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (section == "Expenses" && !duesOnly) {
+            if (!duesOnly && !catalogFromSettings) {
                 referenceHeader.addView(financeTabLabel("⋮", 25f, ink, bold = true).apply {
                     contentDescription = "Finance settings"
                     setOnClickListener(::financeMenu)
@@ -1547,18 +1531,6 @@ internal class PmsFinanceWorkspace(
         }
     }
 
-    private fun reportRows(property:String,data:PmsLedgerSnapshot,p:PmsPeopleSnapshot,today:LocalDate):List<RecordedBill>{
-        fun row(id:String,date:LocalDate,period:YearMonth,amount:Long,source:String,department:String,type:String):RecordedBill {
-            val classification=catalog.expense.findType(type)
-            return RecordedBill("$property:$id",date,period,amount,source,department,type,classification?.second?.name,classification?.first?.name,property)
-        }
-        return data.bills.filter{!it.date.isAfter(today)}.map{
-            row("bill:${it.id}",it.date,YearMonth.from(it.date),it.amount,
-                if(it.notes.startsWith("Purchase Order · "))"PO" else "MANUAL",it.department,it.typeCode)
-        }+p.charges.filter{it.expenseAmount>0L&&!it.date.isAfter(today)}.map{
-            row("charge:${it.id}",it.date,it.period,it.expenseAmount,if(it.kind in listOf("SALARY","EXIT_BENEFIT"))"PAYROLL" else "FIXED",it.department,it.typeCode)
-        }
-    }
     private fun loadConsolidated(){
         val loader=consolidated?:return
         consolidatedJob?.cancel()
@@ -1591,16 +1563,16 @@ internal class PmsFinanceWorkspace(
                 return
             }
             source=combined.first
-            rows=combined.second.flatMap{(key,pair)->reportRows(key,pair.first,pair.second,today)}
+            rows=combined.second.flatMap{(key,pair)->recordedFinanceReportRows(catalog,key,pair.first,pair.second,today)}
             innerHeader.addView(FinanceUi.action(host,"Refresh consolidated report"){loadConsolidated()},
                 LinearLayout.LayoutParams(-1,-2).apply { marginStart=dp(14); marginEnd=dp(14); topMargin=dp(5) })
         }else{
             source=reportSource
-            rows=reportRows(property,data,p,today)
+            rows=recordedFinanceReportRows(catalog,property,data,p,today)
         }
         val ledger=RecordedLedger(rows,today,source.propertyNames)
         val report=ReportingScreen(host,ReportingScreen.Snapshot(emptyList(),emptyList(),source.propertyNames,
-            recorded=ledger,pms=source,initialProperty=if(allReports)null else property))
+            recorded=ledger,pms=source,initialProperty=if(allReports)null else property, fixedPropertyScope = true))
         financeReportScreen = report
         scroll.visibility = View.GONE
         reportContent.visibility = View.VISIBLE

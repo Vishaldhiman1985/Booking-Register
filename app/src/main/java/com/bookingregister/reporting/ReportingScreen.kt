@@ -18,7 +18,7 @@ import java.util.Locale
 
 /** Approved reporting design. Immutable inputs only; never calls a finance write or sync. */
 class ReportingScreen(private val activity:Activity,private val snapshot:Snapshot){
-    data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.",val recorded:RecordedLedger?=null,val pms:PmsReportSource?=null,val initialProperty:String?=null)
+    data class Snapshot(val days:List<Day>,val expenses:List<Expense>,val propertyNames:Map<String,String>,val sample:Boolean=false, val sourceVerified:Boolean=false, val unavailableReason:String="Reporting data is not verified yet. No financial figures are available.",val recorded:RecordedLedger?=null,val pms:PmsReportSource?=null,val initialProperty:String?=null,val fixedPropertyScope:Boolean=false)
     private val engine=ReportEngine(snapshot.days.toList(),snapshot.expenses.toList())
     private val control=CostControl(snapshot.days.toList(),snapshot.expenses.toList())
     private val forest=FinanceUi.green;private val green=FinanceUi.green;private val red=FinanceUi.red
@@ -189,7 +189,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
                 renderRecorded(body){render();scroll.post{scroll.scrollTo(0,0)}};return
             }
             if(snapshot.sample)add(body,card(pale).apply{addView(label("SAMPLE DATA — NOT YOUR HOTEL RECORDS",12f,true,forest));addView(label("Try all reports with fictional figures. Nothing is saved.",12f,false,muted))})
-            select(body,"Property",(if(snapshot.propertyNames.size==1)snapshot.propertyNames.toList() else listOf(null to "All properties")+snapshot.propertyNames.toList()),property){property=it;selectedMonth=null;typeId=null;recordedCategory=null;render()}
+            if(!snapshot.fixedPropertyScope)select(body,"Property",(if(snapshot.propertyNames.size==1)snapshot.propertyNames.toList() else listOf(null to "All properties")+snapshot.propertyNames.toList()),property){property=it;selectedMonth=null;typeId=null;recordedCategory=null;render()}
             val ids=property?.let{setOf(it)}?:snapshot.propertyNames.keys
             val days=snapshot.days.filter{it.property in ids && !it.date.isAfter(LocalDate.now())}
             if(days.isEmpty()){add(body,label("No verified reporting data."));return}
@@ -387,7 +387,7 @@ class ReportingScreen(private val activity:Activity,private val snapshot:Snapsho
         val ledger=snapshot.recorded
         if(ledger==null||!ledger.hasRows){add(body,label("No recorded bills available.",15f,true,muted));return}
         val propertyOptions=ledger.propertyNames + snapshot.pms?.propertyNames.orEmpty()
-        if(propertyOptions.isNotEmpty())select(body,"Property",listOf(null to "All properties")+propertyOptions.toList(),property){
+        if(!snapshot.fixedPropertyScope&&propertyOptions.isNotEmpty())select(body,"Property",listOf(null to "All properties")+propertyOptions.toList(),property){
             property=it;typeId=null;recordedCategory=null;refresh()
         }
         val current=YearMonth.from(ledger.asOf)

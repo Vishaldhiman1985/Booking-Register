@@ -3,6 +3,7 @@ package com.example.bookingregister.ui.navigation
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -11,28 +12,34 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.children
-import androidx.core.view.WindowCompat
 import com.example.bookingregister.R
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.navigation.NavigationBarView
 
-/**
- * Native PMS navigation. Existing booking content stays mounted
- * and its original repository, observers, listeners and calculations remain untouched.
- */
+internal data class PmsPropertyChoice(val key: String, val label: String)
+
+/** Page contract: navigate within the same mounted workspace and finish pending drafts before leaving. */
+internal interface PmsHostedPage {
+    fun openSection(section: String)
+    fun beforeLeave(action: () -> Unit)
+}
+
+/** One staging-only application shell. The original booking chart remains mounted. */
 internal class PmsFooterNavigation(
     private val activity: AppCompatActivity,
     private val root: LinearLayout,
     private val content: FrameLayout,
+    private val ribbon: LinearLayout,
+    private val menuButton: MaterialButton,
     private val openRevenue: () -> Unit,
     private val openOccupancy: () -> Unit,
     private val openBalance: () -> Unit,
-    private val openMore: () -> Unit,
-    private val openFinance: () -> View,
-    private val openBusinessHealth: () -> View
+    private val onPropertyChanged: (String?) -> Unit,
+    private val openFinance: (String, String?, (String) -> Unit) -> View
 ) {
     companion object {
         private const val STAGING_PACKAGE = "com.bookingregister.app.staging"
@@ -43,17 +50,19 @@ internal class PmsFooterNavigation(
             openRevenue: () -> Unit,
             openOccupancy: () -> Unit,
             openBalance: () -> Unit,
-            openMore: () -> Unit,
-            openFinance: () -> View,
-            openBusinessHealth: () -> View
-        ) {
-            if (!isEnabled(activity.packageName)) return
-            PmsFooterNavigation(
+            onPropertyChanged: (String?) -> Unit,
+            openFinance: (String, String?, (String) -> Unit) -> View
+        ): PmsFooterNavigation? {
+            if (!isEnabled(activity.packageName)) return null
+            val menu = activity.findViewById<MaterialButton>(R.id.btnMenu)
+            return PmsFooterNavigation(
                 activity,
                 activity.findViewById(R.id.pmsNavigationRoot),
                 activity.findViewById(R.id.pmsContentFrame),
-                openRevenue, openOccupancy, openBalance, openMore, openFinance, openBusinessHealth
-            ).install()
+                menu.parent as LinearLayout,
+                menu,
+                openRevenue, openOccupancy, openBalance, onPropertyChanged, openFinance
+            ).also { it.install() }
         }
     }
 
@@ -61,17 +70,31 @@ internal class PmsFooterNavigation(
     private val muted = Color.parseColor("#596574")
     private val surface = Color.parseColor("#F7F8FA")
     private var installed = false
+    private var choices: List<PmsPropertyChoice> = emptyList()
+    internal var selectedPropertyKey: String? = null
+        private set
+    private var currentSection: String? = null
     private val bookingChildren = content.children.toList()
-    private val bookingHeader = root.children.takeWhile { it !== content }.toList()
-    private var bookingHeaderVisibility: List<Int>? = null
-    private var bookingBarAppearance: Pair<Boolean, Boolean>? = null
     private val originalAccessibility = bookingChildren.associateWith { it.importantForAccessibility }
     private val overlay = FrameLayout(activity).apply {
         setBackgroundColor(surface)
         visibility = View.GONE
         isClickable = true
-        // Draw above the existing content/loading overlay without removing or resizing it.
         elevation = dp(2).toFloat()
+    }
+    internal val propertySelector = MaterialButton(activity).apply {
+        isAllCaps = false
+        textSize = 12f
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        minWidth = dp(0)
+        minimumWidth = 0
+        maxWidth = dp(155)
+        setPadding(dp(10), 0, dp(10), 0)
+        cornerRadius = dp(6)
+        backgroundTintList = ColorStateList.valueOf(Color.WHITE)
+        setTextColor(Color.parseColor("#BA3841"))
+        setOnClickListener { showPropertyPicker() }
     }
     internal val footer = BottomNavigationView(activity).apply {
         val tint = ColorStateList(
@@ -88,36 +111,136 @@ internal class PmsFooterNavigation(
         inflateMenu(R.menu.pms_footer)
     }
     private val back = object : OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() {
-            footer.selectedItemId = R.id.pms_nav_bookings
-        }
+        override fun handleOnBackPressed() = requestTab(R.id.pms_nav_bookings)
     }
 
     fun install() {
         check(!installed)
         installed = true
+        // Keep the existing Menu action, but make room for the shared property picker.
+        menuButton.text = ""
+        menuButton.contentDescription = "Menu"
+        menuButton.setIconResource(R.drawable.ic_pms_more_24)
+        menuButton.iconTint = ColorStateList.valueOf(Color.parseColor("#BA3841"))
+        menuButton.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+        menuButton.iconPadding = 0
+        menuButton.setPadding(0, 0, 0, 0)
+        menuButton.minWidth = 0
+        menuButton.minimumWidth = 0
+        menuButton.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(6) }
+        ribbon.addView(propertySelector, LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(8) })
+        refreshPropertyLabel()
         content.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         root.addView(footer, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         activity.onBackPressedDispatcher.addCallback(activity, back)
         footer.setOnItemSelectedListener { item ->
-            when (item.itemId) {
-                R.id.pms_nav_bookings -> { showBookings(); true }
-                R.id.pms_nav_finance -> { showPage(openFinance()); true }
-                R.id.pms_nav_reports -> { showPage(reportsPage()); true }
-                // More launches the existing menu. Do not replace or change the current tab.
-                R.id.pms_nav_more -> { openMore(); false }
-                else -> false
-            }
+            requestTab(item.itemId)
+            // Navigation may wait for a pending stock draft. Check only the committed destination.
+            false
         }
         showBookings()
     }
 
+    fun updateProperties(properties: List<PmsPropertyChoice>) {
+        choices = properties.distinctBy { it.key }
+        refreshPropertyLabel()
+    }
+
+    private fun refreshPropertyLabel() {
+        val label = if (selectedPropertyKey == null) "All Properties"
+            else choices.firstOrNull { it.key == selectedPropertyKey }?.label ?: "Property unavailable"
+        propertySelector.text = "$label ▾"
+        propertySelector.contentDescription = "Select property: $label"
+    }
+
+    internal fun showPropertyPicker() {
+        val options = listOf("All Properties") + choices.map { it.label }
+        val propertyKeys = listOf<String?>(null) + choices.map { it.key }
+        AlertDialog.Builder(activity).setTitle("Select property")
+            .setSingleChoiceItems(options.toTypedArray(), propertyKeys.indexOf(selectedPropertyKey)) { dialog, index ->
+                dialog.dismiss()
+                selectProperty(propertyKeys[index])
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    internal fun selectProperty(key: String?) {
+        if (key == selectedPropertyKey || (key != null && choices.none { it.key == key })) return
+        leaveCurrent {
+            applyProperty(key)
+            currentSection?.let { mountFinance(it) }
+        }
+    }
+
+    private fun applyProperty(key: String?) {
+        selectedPropertyKey = key
+        refreshPropertyLabel()
+        onPropertyChanged(key)
+    }
+
+    private fun hostedPage() = overlay.getChildAt(0) as? PmsHostedPage
+
+    private fun leaveCurrent(action: () -> Unit) {
+        val page = hostedPage()
+        if (page != null) page.beforeLeave(action) else action()
+    }
+
+    private fun markTab(id: Int) {
+        footer.menu.findItem(id)?.isChecked = true
+    }
+
+    private fun tabFor(section: String) = when (section) {
+        "Purchase" -> R.id.pms_nav_purchase
+        "Vendors" -> R.id.pms_nav_vendors
+        "Business health" -> R.id.pms_nav_reports
+        else -> R.id.pms_nav_expenses // Manpower, dues, contracts and catalog are Expense details.
+    }
+
+    private fun requestTab(id: Int) {
+        when (id) {
+            R.id.pms_nav_bookings -> leaveCurrent(::showBookings)
+            R.id.pms_nav_expenses -> requestFinance("Expenses")
+            R.id.pms_nav_purchase -> requestFinance("Purchase")
+            R.id.pms_nav_vendors -> requestFinance("Vendors")
+            R.id.pms_nav_reports -> leaveCurrent {
+                currentSection = null
+                showPage(reportsPage())
+                markTab(id)
+            }
+        }
+    }
+
+    private fun requestFinance(section: String) {
+        val page = hostedPage()
+        // Reuse the authorized workspace across operational tabs. With a single
+        // available property we can select it visibly rather than show a redundant prompt.
+        if (selectedPropertyKey == null && choices.size == 1 && section != "Business health") {
+            leaveCurrent {
+                applyProperty(choices.single().key)
+                mountFinance(section)
+            }
+        } else if (page != null) {
+            page.openSection(section)
+        } else {
+            mountFinance(section)
+        }
+    }
+
+    private fun mountFinance(section: String) {
+        currentSection = section
+        markTab(tabFor(section))
+        showPage(openFinance(section, selectedPropertyKey) { next ->
+            currentSection = next
+            markTab(tabFor(next))
+        })
+    }
+
     private fun showBookings() {
+        currentSection = null
         overlay.visibility = View.GONE
-        footer.visibility = View.VISIBLE
-        showFinanceChrome(false)
         overlay.removeAllViews()
         bookingChildren.forEach { it.importantForAccessibility = originalAccessibility.getValue(it) }
+        markTab(R.id.pms_nav_bookings)
         back.isEnabled = false
     }
 
@@ -126,31 +249,8 @@ internal class PmsFooterNavigation(
         overlay.removeAllViews()
         overlay.addView(page, FrameLayout.LayoutParams(-1, -1))
         overlay.visibility = View.VISIBLE
-        val finance=page is com.example.bookingregister.finance.pms.PmsFinancePage
-        footer.visibility = if(finance) View.GONE else View.VISIBLE
-        showFinanceChrome(finance)
+        // The application ribbon and five shared tabs remain visible for every workspace.
         back.isEnabled = true
-    }
-
-    private fun showFinanceChrome(finance: Boolean) {
-        val insets = WindowCompat.getInsetsController(activity.window, root)
-        if (finance) {
-            if (bookingHeaderVisibility == null) bookingHeaderVisibility = bookingHeader.map { it.visibility }
-            bookingHeader.forEach { it.visibility = View.GONE }
-            if (bookingBarAppearance == null) {
-                bookingBarAppearance = insets.isAppearanceLightStatusBars to insets.isAppearanceLightNavigationBars
-            }
-            insets.isAppearanceLightStatusBars = true
-            insets.isAppearanceLightNavigationBars = true
-        } else {
-            bookingHeaderVisibility?.forEachIndexed { index, visibility -> bookingHeader[index].visibility = visibility }
-            bookingHeaderVisibility = null
-            bookingBarAppearance?.let { (status, navigation) ->
-                insets.isAppearanceLightStatusBars = status
-                insets.isAppearanceLightNavigationBars = navigation
-            }
-            bookingBarAppearance = null
-        }
     }
 
     private fun reportsPage(): View = ScrollView(activity).apply {
@@ -165,7 +265,7 @@ internal class PmsFooterNavigation(
                 setTypeface(null, Typeface.BOLD)
                 setPadding(0, 0, 0, dp(18))
             })
-            addView(reportButton("Business health", "#ECF7F0", "#1F2A22") { showPage(openBusinessHealth()) })
+            addView(reportButton("Business health", "#ECF7F0", "#1F2A22") { requestFinance("Business health") })
             addView(reportButton("Revenue", "#ECF7F0", "#1F2A22", openRevenue))
             addView(reportButton("Occupancy", "#FFF6DF", "#2E2A17", openOccupancy))
             addView(reportButton("Balance", "#FFF0EF", "#371F1F", openBalance))

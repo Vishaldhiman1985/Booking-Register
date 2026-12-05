@@ -2,7 +2,7 @@ name: PMS development - staging verification
 
 on:
   push:
-    branches: [PMS-Versio-Development]
+    branches: [PMS-Versio-Development, codex/finance-native-parity]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/PMS-Versio-Development'
+    if: github.ref == 'refs/heads/PMS-Versio-Development' || github.ref == 'refs/heads/codex/finance-native-parity'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -49,7 +49,7 @@ jobs:
           path: app/build/test-results/
           if-no-files-found: ignore
   finance-rules:
-    if: github.ref == 'refs/heads/PMS-Versio-Development'
+    if: github.ref == 'refs/heads/PMS-Versio-Development' || github.ref == 'refs/heads/codex/finance-native-parity'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

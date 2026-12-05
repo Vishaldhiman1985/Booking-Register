@@ -4,6 +4,8 @@ import androidx.lifecycle.LiveData
 import androidx.room.*
 import com.example.bookingregister.data.entities.BookingEntity
 
+data class PropertyOutstandingBalance(val propertyRemoteId: String?, val balance: Double)
+
 @Dao
 interface BookingDao {
 
@@ -169,6 +171,17 @@ interface BookingDao {
         AND balance > 0
     """)
     fun observeOutstandingBalance(hotelRemoteId: String): LiveData<Double>
+
+    /** Same recorded balance as the existing aggregate; grouped only for the staging property selector. */
+    @Query("""
+        SELECT propertyRemoteId, SUM(balance) AS balance FROM bookings
+        WHERE hotelRemoteId = :hotelRemoteId
+        AND isDeleted = 0
+        AND bookingStatus != 'CANCELLED'
+        AND balance > 0
+        GROUP BY propertyRemoteId
+    """)
+    fun observeOutstandingBalancesByProperty(hotelRemoteId: String): LiveData<List<PropertyOutstandingBalance>>
 
     @Query("SELECT COUNT(*) FROM bookings WHERE hotelRemoteId = :hotelRemoteId")
     suspend fun countAllBookings(hotelRemoteId: String): Int

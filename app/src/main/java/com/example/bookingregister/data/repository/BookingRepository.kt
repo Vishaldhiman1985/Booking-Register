@@ -226,6 +226,8 @@ class BookingRepository(
     fun observeOutstandingBalance(): LiveData<Double> =
         bookingDao.observeOutstandingBalance(hotelRemoteId)
 
+    fun observeOutstandingBalancesByProperty() = bookingDao.observeOutstandingBalancesByProperty(hotelRemoteId)
+
     fun observeUnsyncedBookings(): LiveData<List<BookingEntity>> =
         bookingDao.observeUnsyncedBookings(hotelRemoteId)
 
