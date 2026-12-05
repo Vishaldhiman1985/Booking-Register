@@ -24,7 +24,6 @@ internal class PmsVendorDirectory(
     private val onOpen: (String?) -> Unit,
     private val onAdd: () -> Unit,
     private val onEdit: (String) -> Unit,
-    private val onArchive: (String) -> Unit,
     private val onRecurringContracts: () -> Unit,
     private val onPay: (String) -> Unit,
     private val onRecordAdvance: (String) -> Unit,
@@ -167,10 +166,6 @@ internal class PmsVendorDirectory(
         parent.addView(space(8))
         if (writable && account.registered && !account.archived) {
             parent.addView(button("+ Record vendor advance") { onRecordAdvance(account.id) })
-            parent.addView(space(8))
-        }
-        if (writable && account.registered) {
-            parent.addView(button(if (account.archived) "Restore vendor" else "Archive vendor") { onArchive(account.id) })
             parent.addView(space(8))
         }
         parent.addView(row().apply {

@@ -3,16 +3,9 @@ package com.example.bookingregister.finance.pms
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
-import android.widget.EditText
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
@@ -20,31 +13,20 @@ import androidx.room.withTransaction
 import com.bookingregister.reporting.PmsReportSource
 import com.bookingregister.reporting.PmsPeriodFacts
 import com.example.bookingregister.finance.dev.PmsSnapshot
-import com.example.bookingregister.finance.dev.FinanceUi
 import com.example.bookingregister.data.AppDatabase
 import com.example.bookingregister.data.entities.FoodBillStatus
 import com.example.bookingregister.account.domain.BackendAccessManager
 import com.example.bookingregister.reporting.property.PropertyReportRawData
 import com.example.bookingregister.reporting.property.PropertyReportingDataSource
-import com.example.bookingregister.revenue.domain.RevenuePeriod
 import com.google.android.material.button.MaterialButton
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import java.text.NumberFormat
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
-import java.util.UUID
 import java.time.LocalDate
-import java.time.Instant
-import java.time.ZoneId
-import com.example.bookingregister.common.domain.DateRange
 
 /** Native page mounted inside the existing Booking Register footer host.
  * Nothing is loaded until the user opens Finance, and closing the tab removes its listeners. */
@@ -66,6 +48,7 @@ internal class PmsFinancePage(
         orientation = LinearLayout.VERTICAL
     }
     private var loadJob: Job? = null
+    private var propertyPicker: AlertDialog? = null
     private var activeProperty: PmsFinanceProperty? = null
     private var choices: List<PmsFinanceProperty> = emptyList()
     private var raw: PropertyReportRawData? = null
@@ -101,6 +84,8 @@ internal class PmsFinancePage(
     private fun stopContent() {
         generation++
         loadJob?.cancel()
+        propertyPicker?.dismiss()
+        propertyPicker = null
         body.removeAllViews()
         raw = null
         reportingSource = null
@@ -170,60 +155,40 @@ internal class PmsFinancePage(
     }
 
     private fun render() {
-        body.removeAllViews()
-        val heading = LinearLayout(host).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(3), dp(12), dp(3))
-            addView(FinanceUi.action(host, "‹ Booking") { host.onBackPressedDispatcher.onBackPressed() }.apply {
-                textSize = 12f
-            })
-        }
-        val selection = Spinner(host).apply {
-            adapter = ArrayAdapter(host, android.R.layout.simple_spinner_dropdown_item, choices.map { it.label })
-            setSelection(choices.indexOfFirst { it.key == selectedKey() }.takeIf { it >= 0 } ?: 0)
-            minimumHeight = dp(44)
-            contentDescription = "Select finance property"
-        }
-        heading.addView(selection, LinearLayout.LayoutParams(0,-2,1f))
-        heading.addView(FinanceUi.action(host, "↻", click = ::load).apply {
-            contentDescription = "Refresh Finance"
-            minimumWidth = dp(48)
-        })
-        body.addView(heading)
-        val detail = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(detail, LinearLayout.LayoutParams(-1,0,1f))
-        selection.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val property = choices.getOrNull(position) ?: return
-                if (activeProperty == property) return
-                if (!sessionValid()) { load(); return }
-                rememberKey(property.key)
-                showProperty(detail, property, heading)
-            }
-        }
-        val initial = choices[selection.selectedItemPosition.coerceIn(0, choices.lastIndex)]
-        if (activeProperty != initial) {
-            rememberKey(initial.key)
-            showProperty(detail, initial, heading)
-        }
+        val initial = choices.firstOrNull { it.key == selectedKey() } ?: choices.first()
+        showProperty(initial)
     }
 
-    private fun showProperty(detail: LinearLayout, property: PmsFinanceProperty, heading: View) {
+    private fun chooseProperty() {
+        if (!sessionValid()) { load(); return }
+        val properties = choices
+        val selected = properties.indexOf(activeProperty)
+        propertyPicker?.dismiss()
+        propertyPicker = AlertDialog.Builder(host)
+            .setTitle("Select finance property")
+            .setSingleChoiceItems(properties.map { it.label }.toTypedArray(), selected) { picker, position ->
+                picker.dismiss()
+                val property = properties[position]
+                if (!sessionValid()) load() else if (activeProperty != property) showProperty(property)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showProperty(property: PmsFinanceProperty) {
         activeProperty = property
-        heading.visibility = View.VISIBLE
-        detail.removeAllViews()
+        rememberKey(property.key)
+        body.removeAllViews()
         val writable = property.remoteId != null || choices.none { it.remoteId != null }
         val user = uid ?: return
-        detail.addView(PmsFinanceWorkspace(
+        body.addView(PmsFinanceWorkspace(
             host = host,
             propertyLabel = property.label,
             store = PmsFinanceStore(hotelId, property.key, user),
             writable = writable,
             initialSection = section,
             onSection = { section = it },
-            onDetail = { heading.visibility = if (it) View.GONE else View.VISIBLE },
+            chooseProperty = ::chooseProperty,
             verifyWrite = {
                 check(sessionValid() && activeProperty == property)
                 check(serverPropertyKeys() == choices.mapNotNull { it.remoteId }.toSet()) {
@@ -266,16 +231,6 @@ internal class PmsFinancePage(
         ), LinearLayout.LayoutParams(-1,-1))
     }
 
-    private fun card() = LinearLayout(host).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        background = GradientDrawable().apply {
-            setColor(Color.WHITE)
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), Color.parseColor("#E3E6EA"))
-        }
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
-    }
     private fun label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(host).apply {
         text = value
         textSize = size

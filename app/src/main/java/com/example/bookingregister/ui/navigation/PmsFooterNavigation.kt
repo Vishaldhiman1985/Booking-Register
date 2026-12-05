@@ -13,6 +13,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.children
+import androidx.core.view.WindowCompat
 import com.example.bookingregister.R
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
@@ -61,8 +62,9 @@ internal class PmsFooterNavigation(
     private val surface = Color.parseColor("#F7F8FA")
     private var installed = false
     private val bookingChildren = content.children.toList()
-    private val header = root.getChildAt(0)
-    private val headerHeight = header.layoutParams.height
+    private val bookingHeader = root.children.takeWhile { it !== content }.toList()
+    private var bookingHeaderVisibility: List<Int>? = null
+    private var bookingBarAppearance: Pair<Boolean, Boolean>? = null
     private val originalAccessibility = bookingChildren.associateWith { it.importantForAccessibility }
     private val overlay = FrameLayout(activity).apply {
         setBackgroundColor(surface)
@@ -113,7 +115,7 @@ internal class PmsFooterNavigation(
     private fun showBookings() {
         overlay.visibility = View.GONE
         footer.visibility = View.VISIBLE
-        if(header!==content)header.layoutParams=header.layoutParams.apply{height=headerHeight}
+        showFinanceChrome(false)
         overlay.removeAllViews()
         bookingChildren.forEach { it.importantForAccessibility = originalAccessibility.getValue(it) }
         back.isEnabled = false
@@ -126,8 +128,29 @@ internal class PmsFooterNavigation(
         overlay.visibility = View.VISIBLE
         val finance=page is com.example.bookingregister.finance.pms.PmsFinancePage
         footer.visibility = if(finance) View.GONE else View.VISIBLE
-        if(header!==content)header.layoutParams=header.layoutParams.apply{height=if(finance)dp(44) else headerHeight}
+        showFinanceChrome(finance)
         back.isEnabled = true
+    }
+
+    private fun showFinanceChrome(finance: Boolean) {
+        val insets = WindowCompat.getInsetsController(activity.window, root)
+        if (finance) {
+            if (bookingHeaderVisibility == null) bookingHeaderVisibility = bookingHeader.map { it.visibility }
+            bookingHeader.forEach { it.visibility = View.GONE }
+            if (bookingBarAppearance == null) {
+                bookingBarAppearance = insets.isAppearanceLightStatusBars to insets.isAppearanceLightNavigationBars
+            }
+            insets.isAppearanceLightStatusBars = true
+            insets.isAppearanceLightNavigationBars = true
+        } else {
+            bookingHeaderVisibility?.forEachIndexed { index, visibility -> bookingHeader[index].visibility = visibility }
+            bookingHeaderVisibility = null
+            bookingBarAppearance?.let { (status, navigation) ->
+                insets.isAppearanceLightStatusBars = status
+                insets.isAppearanceLightNavigationBars = navigation
+            }
+            bookingBarAppearance = null
+        }
     }
 
     private fun reportsPage(): View = ScrollView(activity).apply {

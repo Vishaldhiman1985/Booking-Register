@@ -17,6 +17,7 @@ import android.text.Editable
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -34,6 +35,9 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.bookingregister.finance.dev.FinanceDemoAccountingRulePolicy
 import com.example.bookingregister.finance.dev.FinanceDemoAccountingRuleProposal
@@ -77,7 +81,7 @@ internal class PmsFinanceWorkspace(
     private val writable: Boolean,
     initialSection: String,
     private val onSection: (String) -> Unit,
-    private val onDetail: (Boolean) -> Unit,
+    private val chooseProperty: () -> Unit,
     private val verifyWrite: suspend () -> Unit,
     private val sessionValid: () -> Boolean,
     private val retry: () -> Unit,
@@ -97,7 +101,10 @@ internal class PmsFinanceWorkspace(
         setBackgroundColor(Color.WHITE)
         visibility = View.GONE
     }
+    private val innerHeader = LinearLayout(host).apply { orientation = VERTICAL }
+    private val innerFooter = LinearLayout(host).apply { orientation = VERTICAL }
     private val scroll = ScrollView(host).apply { isFillViewport=true }
+    private val reportContent = LinearLayout(host).apply { orientation = VERTICAL; visibility = View.GONE }
     private val contentFrame=FrameLayout(host)
     private val addExpense = TextView(host).apply {
         text = "+"
@@ -166,6 +173,8 @@ internal class PmsFinanceWorkspace(
     private var snapshot: PmsLedgerSnapshot? = null
     private var listeners: List<ListenerRegistration> = emptyList()
     private var dialog: AlertDialog? = null
+    private var expenseEntryDialog: AlertDialog? = null
+    private var expenseEditor: PmsExpenseEditor? = null
     private val payeePaymentDialog = PmsPayeePaymentDialog(
         host, valid = { writable && isAttachedToWindow && sessionValid() }, verifyWrite = verifyWrite
     )
@@ -233,12 +242,15 @@ internal class PmsFinanceWorkspace(
         setBackgroundColor(Color.WHITE)
         scroll.addView(views, FrameLayout.LayoutParams(-1,-2))
         contentFrame.addView(scroll,FrameLayout.LayoutParams(-1,-1))
+        contentFrame.addView(reportContent, FrameLayout.LayoutParams(-1, -1))
         contentFrame.addView(addExpense, FrameLayout.LayoutParams(dp(58), dp(58), Gravity.BOTTOM or Gravity.END).apply {
             marginEnd = dp(18)
             bottomMargin = dp(18)
         })
         addView(referenceHeader, LinearLayout.LayoutParams(-1, -2))
+        addView(innerHeader, LinearLayout.LayoutParams(-1, -2))
         addView(contentFrame, LinearLayout.LayoutParams(-1,0,1f))
+        addView(innerFooter, LinearLayout.LayoutParams(-1, -2))
         addView(nav, LinearLayout.LayoutParams(-1,-2))
         renderNav()
         render()
@@ -267,9 +279,11 @@ internal class PmsFinanceWorkspace(
             syncError = error || !sessionValid()
             if (syncError) {
                 dialog?.dismiss()
+                expenseEntryDialog?.dismiss()
                 itemDialog?.dismiss()
                 payeePaymentDialog.dismiss()
             }
+            snapshot?.let { expenseEditor?.refreshSuppliers(it) }
             if (section != "Catalog" && (syncError || !(section=="Purchase" && purchaseMode=="Stock" && stockPreview!=null))) render()
         }
         loadCatalogDefaults()
@@ -306,6 +320,7 @@ internal class PmsFinanceWorkspace(
         peopleJob?.cancel();taxJob?.cancel();bridgeJob?.cancel();catalogJob?.cancel();consolidatedJob?.cancel()
         people=null
         dialog?.dismiss();itemDialog?.dismiss();itemDialog=null
+        expenseEntryDialog?.dismiss()
         dialog = null
         financeReportScreen = null
         snapshot = null
@@ -410,6 +425,14 @@ internal class PmsFinanceWorkspace(
             loadTaxEvidence()
         }
         option(106, "Refresh accounts", retry)
+        option(107, "Select finance property · $propertyLabel", chooseProperty)
+        option(108, "Back to Booking") { host.onBackPressedDispatcher.onBackPressed() }
+        option(109, "Departmental profitability review") {
+            navigate("Business health")
+            bridgeMode = true
+            auditMode = false
+            loadProfitBridge()
+        }
         popup.setOnMenuItemClickListener { item ->
             if (!sessionValid()) false else actions[item.itemId]?.let { it(); true } ?: false
         }
@@ -499,10 +522,17 @@ internal class PmsFinanceWorkspace(
             section == "Fixed costs" || (section == "Expenses" && duesOnly))
         detailBack.isEnabled = detail || valid && (section == "Business health" || section == mastersDestination)
         nav.visibility = if (detail && section != "Vendors" && !duesOnly) View.GONE else View.VISIBLE
-        onDetail(detail)
         renderNav()
         views.removeAllViews()
+        scroll.visibility = View.VISIBLE
+        reportContent.removeAllViews()
+        reportContent.visibility = View.GONE
         referenceHeader.removeAllViews()
+        innerHeader.removeAllViews()
+        innerFooter.removeAllViews()
+        setBackgroundColor(Color.WHITE)
+        innerHeader.setPadding(0, 0, 0, 0)
+        innerFooter.setPadding(0, 0, 0, 0)
         val referenceTitle = when {
             duesOnly -> "Payments & Dues"
             section == "Vendors" -> "Vendors"
@@ -536,7 +566,11 @@ internal class PmsFinanceWorkspace(
         }
         val horizontalPadding = dp(when (referenceTitle) {
             "Purchasing" -> 17
-            null -> 8
+            null -> when {
+                section == "Manpower" && selectedEmployee != null -> 16
+                section == "Purchase" && purchaseMode == "Stock" -> 12
+                else -> 8
+            }
             else -> 14
         })
         views.setPadding(horizontalPadding, dp(if (showReferenceHeader) 4 else 6), horizontalPadding,
@@ -713,6 +747,29 @@ internal class PmsFinanceWorkspace(
         render()
     }
     private fun rule(parent:LinearLayout){parent.addView(View(host).apply{setBackgroundColor(0xFFE2E8EB.toInt())},LinearLayout.LayoutParams(-1,dp(1)))}
+
+    private fun gap(parent: LinearLayout, height: Int) =
+        parent.addView(View(host), LinearLayout.LayoutParams(1, dp(height)))
+
+    private fun staffLink(title: String, color: Int = teal, click: () -> Unit) =
+        FinanceUi.label(host, title, 13f, true, color).apply {
+            minimumHeight = dp(36)
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            setOnClickListener { click() }
+        }
+
+    private fun staffForm() = LinearLayout(host).apply {
+        orientation = VERTICAL
+        setPadding(dp(20), dp(8), dp(20), dp(10))
+    }
+
+    private fun staffField(form: LinearLayout, caption: String, control: View) {
+        form.addView(FinanceUi.label(host, caption, 12f, true, muted))
+        gap(form, 4)
+        form.addView(control, LinearLayout.LayoutParams(-1, -2))
+        gap(form, 10)
+    }
     private fun displayStaffDepartment(name:String)=when(name.trim().lowercase(Locale.ROOT)){
         "administration"->"Management"
         "marketing","marketing & sales","sales & marketing"->"Marketing and Sales"
@@ -742,68 +799,115 @@ internal class PmsFinanceWorkspace(
         val first=YearMonth.from(e.joined)
         val last=minOf(YearMonth.now(),e.exit?.let{YearMonth.from(it)}?:YearMonth.now())
         val term=e.term(peopleMonth)
-        views.addView(row().apply{
-            setPadding(dp(6),dp(6),dp(7),dp(6))
-            addView(label("‹",28f,color=ink).apply{gravity=Gravity.CENTER;setOnClickListener{selectedEmployee=null;scroll.scrollTo(0,0);render()}},LinearLayout.LayoutParams(dp(35),dp(43)))
-            addView(label("Salary",20f,true),LinearLayout.LayoutParams(0,-2,1f))
-            if(writable)addView(label("Edit Staff",13f,true,teal).apply{setPadding(dp(8),dp(10),dp(8),dp(10));setOnClickListener{employeeForm(e)}})
+        innerHeader.addView(row().apply {
+            setPadding(dp(14), dp(10), dp(15), dp(9))
+            addView(financeTabLabel("‹", 28f, ink, false).apply {
+                contentDescription = "Back"
+                setOnClickListener { selectedEmployee = null; scroll.scrollTo(0, 0); render() }
+            }, LinearLayout.LayoutParams(dp(35), dp(43)))
+            addView(FinanceUi.label(host, "Salary", 20f, true), LinearLayout.LayoutParams(0, -2, 1f))
+            if (writable) addView(FinanceUi.label(host, "Edit Staff", 13f, true, teal).apply {
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                setOnClickListener { editStaff(e) }
+            })
         })
         views.addView(row().apply{
-            addView(col().apply {
-                addView(label(e.name, 18f, true))
-                addView(label(e.role.ifBlank { displayStaffDepartment(e.department) }, 13f, color = muted).apply {
+            addView(LinearLayout(host).apply {
+                orientation = VERTICAL
+                addView(FinanceUi.label(host, e.name, 18f, true))
+                addView(FinanceUi.label(host, e.role.ifBlank { displayStaffDepartment(e.department) }, 13f, color = muted).apply {
                     if (writable) setOnClickListener { editStaff(e, designationOnly = true) }
                 })
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(col().apply{gravity=Gravity.END;addView(label(term?.let{money(it.monthly)+"/Month"}?:"—",15f,true));addView(label(displayStaffDepartment(e.department),12f,true,staffPalette(e.department).first))})
+            addView(LinearLayout(host).apply {
+                orientation = VERTICAL
+                gravity = Gravity.END
+                addView(FinanceUi.label(host, term?.let { money(it.monthly) + "/Month" } ?: "—", 15f, true))
+                addView(FinanceUi.label(host, displayStaffDepartment(e.department), 12f, true, staffPalette(e.department).first))
+            })
         })
+        views.addView(View(host), LinearLayout.LayoutParams(1, dp(11)))
         views.addView(row().apply{
             addView(label("‹",24f,true,if(peopleMonth>first)ink else 0xFFC3C5C8.toInt()).apply{gravity=Gravity.CENTER;setOnClickListener{if(peopleMonth>first){peopleMonth=peopleMonth.minusMonths(1);render()}}},LinearLayout.LayoutParams(dp(46),dp(43)))
             addView(label(peopleMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy",Locale.ENGLISH))+"  ⌄",17f,true).apply{gravity=Gravity.CENTER;setOnClickListener{selectStaffMonth(first,last)}},LinearLayout.LayoutParams(0,dp(43),1f))
             addView(label("›",24f,true,if(peopleMonth<last)ink else 0xFFC3C5C8.toInt()).apply{gravity=Gravity.CENTER;setOnClickListener{if(peopleMonth<last){peopleMonth=peopleMonth.plusMonths(1);render()}}},LinearLayout.LayoutParams(dp(46),dp(43)))
         })
         rule(views)
+        views.addView(View(host), LinearLayout.LayoutParams(1, dp(6)))
         views.addView(HorizontalScrollView(host).apply{
             isHorizontalScrollBarEnabled=false
             addView(row().apply{
                 listOf("Attendance","Advance","Bonus","Earned Leaves","Salary Slip").forEachIndexed{i,name->
-                    addView(col().apply{
+                    addView(LinearLayout(host).apply{
+                        orientation=VERTICAL
                         gravity=Gravity.CENTER
-                        addView(label(name,13f,employeeTab==i,if(employeeTab==i)teal else muted).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(10),dp(8),dp(12))})
+                        addView(FinanceUi.label(host,name,13f,employeeTab==i,if(employeeTab==i)teal else muted).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(10),dp(8),dp(12))})
                         addView(View(host).apply{setBackgroundColor(if(employeeTab==i)teal else Color.TRANSPARENT)},LinearLayout.LayoutParams(-1,dp(3)))
                         setOnClickListener{employeeTab=i;render()}
                     },LinearLayout.LayoutParams(dp(if(i==3)120 else 105),-2))
                 }
             })
-            post{scrollTo(dp(employeeTab*105),0)}
+            post { scrollTo(dp(if (employeeTab > 3) employeeTab * 105 + 15 else employeeTab * 105), 0) }
         })
+        views.addView(View(host), LinearLayout.LayoutParams(1, dp(17)))
         val issued=p.charges.firstOrNull{it.sourceId==e.id&&it.period==peopleMonth&&it.kind=="SALARY"}
         when(employeeTab){
             0->attendanceCalendar(views,e,p)
             1->{
-                views.addView(row().apply{addView(label("Advances · $peopleMonth",16f,true),LinearLayout.LayoutParams(0,-2,1f));if(writable)addView(button("+ Add",false){advanceForm(e)})})
+                views.addView(row().apply {
+                    addView(FinanceUi.label(host, "Advances · $peopleMonth", 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
+                    if (writable) addView(staffLink("+ Add") { advanceForm(e) })
+                })
+                gap(views, 10)
                 rule(views)
                 val current=p.advances.filter{it.sourceId==e.id&&YearMonth.from(it.date)==peopleMonth}.sortedByDescending{it.date}
-                if(current.isEmpty())views.addView(label("No advance recorded for this month.",13f,color=muted))
+                if (current.isEmpty()) views.addView(FinanceUi.label(host, "No advance recorded for this month.", 13f, color = muted).apply {
+                    setPadding(0, dp(15), 0, dp(15))
+                })
                 current.forEach{a->
                     simpleLine(views,a.date.toString()+(if(a.reversedOn!=null)" · Reversed" else ""),money(a.amount))
-                    if(writable&&a.reversedOn==null&&a.amount==a.available)views.addView(button("Correct entry",false){peopleReversal(e.id,null,a.id)})
+                    if(writable&&a.reversedOn==null&&a.amount==a.available)views.addView(staffLink("Correct entry") {peopleReversal(e.id,null,a.id)})
                 }
-                rule(views);simpleLine(views,"Total advance in month",money(current.filter{it.reversedOn==null}.sumOf{it.amount}))
+                rule(views);gap(views,11);simpleLine(views,"Total advance in month",money(current.filter{it.reversedOn==null}.sumOf{it.amount}))
                 val carry=p.advances.filter{it.sourceId==e.id&&it.reversedOn==null&&YearMonth.from(it.date)<peopleMonth}.sumOf{it.available}
                 if(carry>0)simpleLine(views,"Earlier advance carried forward",money(carry))
-                views.addView(label("Eligible advances reduce salary when issued. No second cash payment is created.",12f,color=muted))
+                gap(views, 12)
+                views.addView(FinanceUi.label(host,"Eligible advances reduce salary when issued. No second cash payment is created.",12f,color=muted))
+                views.addView(staffLink("View / correct advance entries  ›") { personStatement(p, e.id, e.name) })
             }
             2->{
-                views.addView(row().apply{addView(label("Bonus · $peopleMonth",16f,true),LinearLayout.LayoutParams(0,-2,1f));if(writable&&issued==null)addView(button("+ Add",false){bonusForm(e)})})
+                views.addView(row().apply {
+                    addView(FinanceUi.label(host, "Bonus · $peopleMonth", 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
+                    if (writable && issued == null) addView(staffLink("+ Add") { bonusForm(e) })
+                })
+                gap(views,11)
                 rule(views)
                 val bonuses=p.bonuses.filter{it.sourceId==e.id&&it.period==peopleMonth}
-                if(bonuses.isEmpty())views.addView(label("No bonus for this month.",13f,color=muted))
-                bonuses.forEach{b->simpleLine(views,b.title+" · "+b.date+(if(b.active)"" else " · Cancelled"),money(b.amount),teal);if(writable&&b.active&&issued==null)views.addView(button("Cancel bonus",false){voidBonusForm(b)})}
+                if (bonuses.isEmpty()) views.addView(FinanceUi.label(host, "No bonus for this month.", 13f, color = muted).apply {
+                    setPadding(0, dp(15), 0, dp(15))
+                })
+                bonuses.forEach { bonus ->
+                    views.addView(row().apply {
+                        setPadding(0, dp(10), 0, dp(10))
+                        addView(FinanceUi.label(host, "${bonus.title} · ${bonus.date}" + if (bonus.active) "" else " · Cancelled", 13f),
+                            LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(FinanceUi.label(host, "+" + money(bonus.amount), 14f, true, teal))
+                        if (writable && bonus.active && issued == null) {
+                            isFocusable = true
+                            contentDescription = "Cancel bonus ${bonus.title}"
+                            setOnClickListener { voidBonusForm(bonus) }
+                        }
+                    })
+                }
                 rule(views);simpleLine(views,"Total bonus",money(bonuses.filter{it.active}.sumOf{it.amount}),teal)
+                if (issued != null) views.addView(FinanceUi.label(host,
+                    "Issued salary cannot be changed; any correction requires an approved adjustment.", 12f, color = muted))
             }
             3->{
-                views.addView(label("Earned Leaves",16f,true));views.addView(label("Calculated automatically from the Attendance calendar.",12f,color=muted));rule(views)
+                views.addView(FinanceUi.label(host, "Earned Leaves", 16f, true))
+                gap(views,4)
+                views.addView(FinanceUi.label(host,"Calculated automatically from the Attendance calendar. No manual entries.",12f,color=muted))
+                gap(views,12);rule(views)
                 val months=p.leaveMonths(e).filter{YearMonth.parse(it.period)<=peopleMonth}
                 var current=first
                 while(current<=peopleMonth){
@@ -812,12 +916,12 @@ internal class PmsFinanceWorkspace(
                     current=current.plusMonths(1)
                 }
                 val bank=FinanceLeaveBankPolicy.balance(months)
-                rule(views);simpleLine(views,"Company leave bank",bank.unused.toString(),teal)
+                rule(views);gap(views,9);simpleLine(views,"Company leave bank",bank.unused.toString(),teal)
                 simpleLine(views,"Unresolved days",bank.unresolvedExtra.toString(),red)
                 views.addView(label("Only completed attendance months count. Statutory leave is separate.",12f,color=muted))
             }
             else->{
-                views.addView(label("Salary Slip · $peopleMonth",16f,true));rule(views)
+                views.addView(FinanceUi.label(host,"Salary Slip · $peopleMonth",16f,true));gap(views,10);rule(views)
                 val bonus=p.bonuses.filter{it.sourceId==e.id&&it.period==peopleMonth&&it.active}.sumOf{it.amount}
                 val draft=p.salaryDrafts.firstOrNull{it.sourceId==e.id&&it.period==peopleMonth}
                 val closed=minOf(peopleMonth.atEndOfMonth(),e.exit?:peopleMonth.atEndOfMonth())<=LocalDate.now()
@@ -833,10 +937,11 @@ internal class PmsFinanceWorkspace(
                 simpleLine(views,"Advance",advance?.let{if(it>0)"−"+money(it) else money(0)}?:"—",if((advance?:0)>0)red else ink)
                 if(adjustment!=null)simpleLine(views,if(issued!=null&&adjustment!=bonus)"Prior approved adjustment" else "Bonus",if(adjustment>0)"+"+money(adjustment) else money(adjustment),if(adjustment>0)teal else if(adjustment<0)red else ink)
                 if(cash>0)simpleLine(views,"Salary already paid","−"+money(cash),red)
-                rule(views)
+                rule(views);gap(views,10)
                 val due=issued?.due?:gross?.let{it-(advance?:0L)}
                 simpleLine(views,"Grand Total",due?.let(::money)?:"—",teal)
-                if(writable)views.addView(button("Pay Now"){
+                gap(views,16)
+                if(writable)views.addView(FinanceUi.action(host,"Pay Now",true){
                     when{
                         issued!=null&&issued.due<=0->Toast.makeText(host,"Salary already settled",Toast.LENGTH_SHORT).show()
                         issued!=null->peoplePayment(issued,false)
@@ -844,43 +949,88 @@ internal class PmsFinanceWorkspace(
                         term!=null->salaryForm(e,term,issue=draft!=null)
                     }
                 })
+                gap(views,12)
                 views.addView(label(when{
                     issued!=null->"Issued · Due ${issued.dueDate} · Settled ${money(issued.paid)}"
                     closed->"Preview only · Review and issue salary before recording payment"
                     else->"Running month · Salary cannot be issued before month-end"
                 },12f,color=muted))
-                if(writable&&issued==null&&term!=null)views.addView(button(if(draft==null)"Prepare salary draft" else "Review salary draft",false){salaryForm(e,term)})
-                views.addView(button("Employee ledger  ›",false){personStatement(p,e.id,e.name)})
-                if(writable&&e.exitReview==null)views.addView(button("Final settlement  ›",false){exitReviewForm(e,p)})
-                if(writable&&e.exit==null)views.addView(button("Record last working day",false){exitForm(e)})
+                if(writable&&issued==null&&term!=null)views.addView(staffLink(if(draft==null)"Prepare salary draft" else "Review salary draft"){salaryForm(e,term)})
+                views.addView(staffLink("Employee ledger  ›"){personStatement(p,e.id,e.name)})
+                if (issued != null) views.addView(staffLink("View dated salary payments  ›", muted) {
+                    personStatement(p, e.id, e.name, peopleMonth.atDay(1), peopleMonth.atEndOfMonth())
+                })
+                if(writable&&e.exitReview==null)views.addView(staffLink("Final settlement  ›",muted){exitReviewForm(e,p)})
+                if(writable&&e.exit==null)views.addView(staffLink("Record last working day",muted){exitForm(e)})
                 e.exitReview?.let{views.addView(label("Approved exit benefit · ${money(it.companyAmount)}",13f,true))}
             }
         }
     }
     private fun renderContracts(p:PmsPeopleSnapshot){
-        views.addView(button("‹ $backFromContracts", false) {
-            if (section == mastersDestination) returnToFinanceSettings() else navigate(backFromContracts)
+        val green = 0xFF0D6F56.toInt()
+        val pale = 0xFFEDF5F1.toInt()
+        val edge = 0xFFE0E7ED.toInt()
+        setBackgroundColor(0xFFF7F9FC.toInt())
+        views.setPadding(dp(15), dp(16), dp(15), dp(28))
+        fun contractAction(title: String, primary: Boolean = false, click: () -> Unit) =
+            FinanceUi.action(host, title, primary, click).apply {
+                val fill = if (primary) green else pale
+                minHeight = dp(45)
+                setPadding(dp(11), dp(9), dp(11), dp(9))
+                setTextColor(if (primary) Color.WHITE else green)
+                background = FinanceUi.shape(host, fill, fill, 12)
+            }
+        fun contractCard() = LinearLayout(host).apply {
+            orientation = VERTICAL
+            background = FinanceUi.shape(host, Color.WHITE, edge, 16)
+            setPadding(dp(17), dp(15), dp(17), dp(15))
+        }
+        innerHeader.addView(row().apply {
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+            setBackgroundColor(Color.WHITE)
+            addView(contractAction("‹") {
+                if (section == mastersDestination) returnToFinanceSettings() else navigate(backFromContracts)
+            }.apply { contentDescription = "Back" }, LinearLayout.LayoutParams(dp(46), dp(44)))
+            addView(LinearLayout(host).apply {
+                orientation = VERTICAL
+                addView(FinanceUi.label(host, "Recurring Contracts", 20f, true))
+                addView(FinanceUi.label(host, "Manage regular vendor commitments", 12f, color = muted))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         })
-        views.addView(label("Recurring Contracts",21f,true))
-        views.addView(label("Manage regular vendor commitments",13f,color=muted))
-        if(writable)views.addView(button("+ Add Contract"){contractForm(null)})
+        if (writable) views.addView(contractAction("+ Add Contract", true) { contractForm(null) })
+        gap(views, 19)
         val active = p.contracts.filter { it.lastMonth == null }
         val previous=p.contracts.filterNot{it in active}
-        views.addView(row().apply{addView(label("Existing Contracts",18f,true),LinearLayout.LayoutParams(0,-2,1f));addView(label("${active.size} active",12f,true,muted))})
+        views.addView(row().apply {
+            addView(FinanceUi.label(host, "Existing Contracts", 18f, true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(FinanceUi.label(host, "${active.size} active", 12f, true, muted))
+        })
+        gap(views, 10)
         fun show(c:PmsContract){
             val t=c.terms.lastOrNull()
-            views.addView(card().apply{
-                addView(row().apply{addView(label(catalog.expense.findType(c.typeCode)?.second?.name?:c.typeCode,16f,true),LinearLayout.LayoutParams(0,-2,1f));addView(label(if(c in active)"ACTIVE" else "ENDED",11f,true,if(c in active)teal else muted))})
-                addView(label(c.name+" · "+c.department,13f,color=muted))
-                if(t!=null){addView(label(money(t.amount)+" / month",17f,true));addView(label("Due on day ${t.day} of each month",12f,color=muted))}
+            views.addView(contractCard().apply {
+                addView(row().apply {
+                    addView(FinanceUi.label(host, catalog.expense.findType(c.typeCode)?.second?.name ?: c.typeCode, 16f, true),
+                        LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(FinanceUi.label(host, if (c in active) "ACTIVE" else "ENDED", 10f, true, if (c in active) green else muted))
+                })
+                gap(this, 5)
+                addView(FinanceUi.label(host, "${c.name} · ${c.department}", 12f, color = muted))
+                if (t != null) {
+                    gap(this, 7)
+                    addView(FinanceUi.label(host, money(t.amount) + " / month", 16f, true))
+                    gap(this, 3)
+                    addView(FinanceUi.label(host, "Due on day ${t.day} of each month", 12f, color = muted))
+                }
                 if(c.lastMonth!=null)addView(label("Ends after ${c.lastMonth}",12f,color=muted))
-                if (writable && c.vendorId == null) addView(button("Verify original vendor", false) {
-                    linkContractVendor(c)
-                })
-                if(writable&&c.lastMonth==null)addView(row().apply{
-                    addView(button("Edit Contract"){contractForm(c)},LinearLayout.LayoutParams(0,-2,1f));addView(button("Stop",false){contractEnd(c)},LinearLayout.LayoutParams(0,-2,.7f))
-                })
-                addView(button("Expense statement",false){personStatement(p,c.id,c.name)})
+                if (writable && c.lastMonth == null) {
+                    gap(this, 10)
+                    addView(row().apply {
+                        addView(contractAction("Edit Contract", true) { contractForm(c) }, LinearLayout.LayoutParams(0, dp(44), 1f))
+                        addView(View(host), LinearLayout.LayoutParams(dp(8), 1))
+                        addView(contractAction("Stop") { contractEnd(c) }, LinearLayout.LayoutParams(0, dp(44), .7f))
+                    })
+                }
                 fun monthlyBills(){
                     val detail=col()
                     detail.addView(monthSelector(peopleMonth){peopleMonth=it;dialog?.dismiss();monthlyBills()})
@@ -894,13 +1044,21 @@ internal class PmsFinanceWorkspace(
                     }
                     dialog=AlertDialog.Builder(host).setTitle(c.name+" · "+peopleMonth).setView(ScrollView(host).apply{addView(detail)}).setPositiveButton("Close",null).create().also{it.show()}
                 }
-                addView(button("Monthly bills  ›",false){monthlyBills()})
+                addView(row().apply {
+                    addView(staffLink("Expense statement", green) { personStatement(p,c.id,c.name) }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(staffLink("Monthly bills  ›", green, ::monthlyBills))
+                })
+                if (writable && c.vendorId == null) addView(staffLink("Verify original vendor", green) { linkContractVendor(c) })
             })
+            gap(views, 9)
         }
-        if(active.isEmpty())views.addView(label("No active contracts. Tap Add Contract to create one.",13f,color=muted))
+        if (active.isEmpty()) views.addView(contractCard().apply {
+            addView(FinanceUi.label(host, "No active contracts. Tap Add Contract to create one.", 13f, color = muted))
+        })
         active.sortedBy{it.name.lowercase()}.forEach(::show)
         if(previous.isNotEmpty()){
-            views.addView(button(if(showPreviousContracts)"Hide Previous Contracts" else "View ${previous.size} Previous Contracts",false){showPreviousContracts=!showPreviousContracts;render()})
+            gap(views, 7)
+            views.addView(contractAction(if(showPreviousContracts)"Hide Previous Contracts" else "View ${previous.size} Previous Contracts"){showPreviousContracts=!showPreviousContracts;render()})
             if(showPreviousContracts)previous.forEach(::show)
         }
     }
@@ -1013,7 +1171,7 @@ internal class PmsFinanceWorkspace(
         val term = employee.terms.lastOrNull() ?: return
         val paid = people?.charges.orEmpty().filter { it.sourceId == employee.id && it.kind == "SALARY" }.maxOfOrNull { it.period }
         val effective = if (paid == null) term.effective else maxOf(YearMonth.now(), paid.plusMonths(1), term.effective)
-        val form = col()
+        val form = staffForm()
         val name = edit("Employee name", employee.name, 120)
         val designation = edit("Chef, Manager, Helper …", employee.role, 80)
         val departments = (FinanceGlobalCatalogDefaults.departments + employee.department).distinct()
@@ -1022,10 +1180,7 @@ internal class PmsFinanceWorkspace(
         val salary = edit("Monthly salary ₹", java.math.BigDecimal.valueOf(term.monthly, 2).toPlainString(), 18, true)
         val from = edit("YYYY-MM", effective.toString(), 7)
         val reason = edit("Reason for correction (required)", "", 240)
-        fun field(caption: String, view: View) {
-            form.addView(FinanceUi.label(host, caption, 12f, true))
-            form.addView(view)
-        }
+        fun field(caption: String, view: View) = staffField(form, caption, view)
         if (!designationOnly) field("EMPLOYEE NAME", name)
         field("DESIGNATION", designation)
         if (!designationOnly) {
@@ -1035,7 +1190,7 @@ internal class PmsFinanceWorkspace(
             field("MONTHLY SALARY · ₹", salary)
             field("NEW SALARY EFFECTIVE FROM · YYYY-MM", from)
         }
-        field("CHANGE REASON", reason)
+        field(if (designationOnly) "CHANGE REASON" else "WHY ARE YOU EDITING?", reason)
         if (!designationOnly) form.addView(label("Joining-date changes are checked against issued salary and confirmed leave. Issued payslips keep their recorded terms.", 12f, color = muted))
         val title = if (designationOnly) "Designation · ${employee.name}" else "Edit Staff · ${employee.name}"
         saveDialog(title, form, positiveLabel = if (designationOnly) "Save" else "Save Changes") {
@@ -1051,9 +1206,9 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun employeeForm(e:PmsPerson?) {
-        val form=col()
+        val form=staffForm()
         val name=edit("Employee name",e?.name.orEmpty(),120)
-        val role=edit("Designation",e?.role.orEmpty(),80)
+        val role=edit("Designation, e.g. Chef",e?.role.orEmpty(),80)
         val dept=spinner(FinanceGlobalCatalogDefaults.departments)
         val joined=dateField(LocalDate.now())
         val effective=edit("Effective month (YYYY-MM)",YearMonth.now().plusMonths(1).toString(),7)
@@ -1061,9 +1216,19 @@ internal class PmsFinanceWorkspace(
         val salary=edit("Monthly salary (₹)",last?.let{java.math.BigDecimal.valueOf(it.monthly,2).toPlainString()}.orEmpty(),18,true)
         val rest=edit("Monthly company leave credits",last?.rest?.toString()?:"4",2,true)
         val day=edit("Salary payment day next month (1–28)",last?.payDay?.toString()?:"7",2,true)
-        if(e==null)listOf(name,role,dept,joined).forEach{form.addView(it)}else form.addView(effective)
-        listOf(salary,rest,day).forEach{form.addView(it)}
-        saveDialog(if(e==null)"Add employee" else "Revise salary terms",form){
+        if (e == null) {
+            staffField(form, "STAFF NAME", name)
+            staffField(form, "DESIGNATION", role)
+            staffField(form, "DEPARTMENT", dept)
+            staffField(form, "PROPERTY", FinanceUi.label(host, propertyLabel, 15f).apply { minHeight = dp(38) })
+        }
+        staffField(form, "MONTHLY AGREED SALARY", salary)
+        if (e == null) staffField(form, "START DATE", joined) else staffField(form, "NEW SALARY EFFECTIVE FROM · YYYY-MM", effective)
+        staffField(form, "MONTHLY DISCRETIONARY COMPANY LEAVE CREDITS", rest)
+        staffField(form, "SALARY PAYMENT DAY", day)
+        form.addView(FinanceUi.label(host,
+            "Statutory weekly rest and earned leave are managed separately. Use Exit Review at departure.", 12f, color = muted))
+        saveDialog(if(e==null)"New Employee" else "Revise salary terms",form){
             val terms=mapOf("monthly" to PmsFinanceLedger.parseMoney(salary.text.toString()),"rest" to rest.text.toString().toInt(),"payDay" to day.text.toString().toInt())
             if(e==null)peopleAction("ADD_EMPLOYEE",terms+mapOf("name" to name.text.toString(),"role" to role.text.toString(),"department" to dept.selectedItem.toString(),"joined" to joined.text.toString()))
             else peopleAction("EMPLOYEE_TERMS",terms+mapOf("employeeId" to e.id,"revision" to e.revision,"effective" to effective.text.toString()))
@@ -1074,9 +1239,10 @@ internal class PmsFinanceWorkspace(
         saveDialog("Last working day",f){peopleAction("EMPLOYEE_EXIT",mapOf("employeeId" to e.id,"revision" to e.revision,"exit" to date.text.toString()))}
     }
     private fun exitReviewForm(e:PmsPerson,p:PmsPeopleSnapshot){
-        val f=col();val last=dateField(e.exit?:LocalDate.now());val notice=CheckBox(host).apply{text="Contractual notice completed"}
-        val reason=edit("Exit and notice decision reason","",240)
-        val preview=label("",14f,true)
+        val f = staffForm()
+        val last = dateField(e.exit ?: LocalDate.now())
+        val notice = spinner(listOf("Notice completed", "Notice not completed")).apply { setSelection(1) }
+        val reason=edit("Mandatory exit / notice approval reference","",240)
         fun estimate():FinanceLeaveBankPolicy.ExitEstimate{
             val leaving=LocalDate.parse(last.text.toString())
             require(leaving>=e.joined&&leaving<=LocalDate.now()&&(e.exit==null||e.exit==leaving)){"Check last working day"}
@@ -1085,31 +1251,50 @@ internal class PmsFinanceWorkspace(
             var m=YearMonth.from(e.joined);val missing=mutableListOf<YearMonth>()
             while(m<=YearMonth.from(leaving)){if(months.none{it.period==m.toString()})missing.add(m);m=m.plusMonths(1)}
             require(missing.isEmpty()){"Complete attendance: ${missing.joinToString()}"}
-            return FinanceLeaveBankPolicy.exitPreview(FinanceLeaveBankPolicy.balance(months),notice.isChecked,e.term(YearMonth.from(leaving))!!.monthly,leaving)
+            return FinanceLeaveBankPolicy.exitPreview(FinanceLeaveBankPolicy.balance(months),notice.selectedItemPosition==0,e.term(YearMonth.from(leaving))!!.monthly,leaving)
         }
-        fun update(){preview.text=runCatching{val x=estimate();"${x.companyBenefitDays} company benefit days · ${money(x.companyBenefitPaise)} · Unresolved days ${x.unresolvedExtraDays}"}.getOrElse{it.message?:"Review attendance"}}
-        f.addView(label("Discretionary company benefit only. Statutory leave and entitlements are separate.",13f));listOf(last,notice,reason,preview).forEach{f.addView(it)}
-        last.addTextChangedListener(object:TextWatcher{
-            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
-            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int)=update()
-            override fun afterTextChanged(s:Editable?)=Unit
+        staffField(f,"LAST WORKING DAY",last)
+        staffField(f,"MANDATORY NOTICE STATUS",notice)
+        staffField(f,"REASON / APPROVAL",reason)
+        f.addView(FinanceUi.label(host,
+            "Only discretionary company benefit can lapse under an approved notice policy. Statutory earned leave, final wages and other legal dues require separate review.",
+            12f, color = FinanceUi.red))
+        gap(f, 9)
+        f.addView(FinanceUi.action(host, "Preview final settlement") {
+            val message = runCatching {
+                val review = estimate()
+                "Notice completed: ${if (notice.selectedItemPosition == 0) "Yes" else "No"}\n" +
+                    "Discretionary benefit days: ${review.companyBenefitDays}\n" +
+                    "Benefit preview: ${money(review.companyBenefitPaise)}\n" +
+                    "Unresolved days: ${review.unresolvedExtraDays}"
+            }.getOrElse { it.message ?: "Review attendance" }
+            AlertDialog.Builder(host).setTitle("Final Settlement Preview · ${e.name}")
+                .setMessage(message).setPositiveButton("Close", null).show()
         })
-        notice.setOnCheckedChangeListener{_,_->update()};update()
-        saveDialog("Approve final settlement · ${e.name}",f){
+        saveDialog("Exit Review · ${e.name}",f,positiveLabel="Approve Exit & Company Benefit"){
             val x=estimate()
-            peopleAction("REVIEW_EXIT",mapOf("employeeId" to e.id,"revision" to e.revision,"exit" to last.text.toString(),"noticeCompleted" to notice.isChecked,"reason" to reason.text.toString(),"expectedDays" to x.companyBenefitDays,"expectedAmount" to x.companyBenefitPaise))
+            peopleAction("REVIEW_EXIT",mapOf("employeeId" to e.id,"revision" to e.revision,"exit" to last.text.toString(),"noticeCompleted" to (notice.selectedItemPosition==0),"reason" to reason.text.toString(),"expectedDays" to x.companyBenefitDays,"expectedAmount" to x.companyBenefitPaise))
         }
     }
     private fun advanceForm(e:PmsPerson){
-        val f=col();val amount=edit("Advance paid (₹)","",18,true);val date=dateField(LocalDate.now());val method=spinner(PmsFinanceLedger.methods);val ref=edit("Reference","",120)
-        listOf(amount,date,method,ref).forEach{f.addView(it)}
-        saveDialog("Record salary advance",f){peopleAction("ADVANCE",mapOf("employeeId" to e.id,"amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"date" to date.text.toString(),"method" to method.selectedItem.toString(),"reference" to ref.text.toString()))}
+        val f=staffForm();val amount=edit("Amount ₹","",18,true);val date=dateField(LocalDate.now());val method=spinner(PmsFinanceLedger.methods);val ref=edit("Bank/UTR reference (recommended)","",120)
+        staffField(f,"ADVANCE AMOUNT",amount)
+        staffField(f,"ACTUAL PAYMENT DATE",date)
+        staffField(f,"METHOD",method)
+        staffField(f,"REFERENCE",ref)
+        f.addView(FinanceUi.label(host,"Advance belongs to its actual payment month and automatically reduces that month's issued salary.",12f,color=muted))
+        saveDialog("Salary advance · ${e.name}",f,positiveLabel="Record"){
+            peopleAction("ADVANCE",mapOf("employeeId" to e.id,"amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"date" to date.text.toString(),"method" to method.selectedItem.toString(),"reference" to ref.text.toString()))
+        }
     }
     private fun bonusForm(e:PmsPerson){
-        val f=col();val date=dateField(LocalDate.now());val title=edit("Bonus description","",120)
+        val f=staffForm();val date=dateField(minOf(LocalDate.now(),peopleMonth.atEndOfMonth()));val title=edit("Bonus description","Performance Bonus",120)
         val amount=edit("Bonus amount (₹)","",18,true);val reason=edit("Manager approval / reason","",240)
-        listOf(date,title,amount,reason).forEach{f.addView(it)}
-        saveDialog("Add bonus · ${e.name}",f){peopleAction("ADD_BONUS",mapOf("employeeId" to e.id,"date" to date.text.toString(),"title" to title.text.toString(),"amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"reason" to reason.text.toString()))}
+        staffField(f,"BONUS TYPE",title)
+        staffField(f,"DATE IN THIS MONTH",date)
+        staffField(f,"AMOUNT",amount)
+        staffField(f,"MANAGER REASON",reason)
+        saveDialog("Add Bonus · ${e.name}",f){peopleAction("ADD_BONUS",mapOf("employeeId" to e.id,"date" to date.text.toString(),"title" to title.text.toString(),"amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"reason" to reason.text.toString()))}
     }
     private fun voidBonusForm(b:PmsBonus){
         val f=col();val reason=edit("Detailed cancellation reason","",240);f.addView(reason)
@@ -1390,10 +1575,10 @@ internal class PmsFinanceWorkspace(
     }
     private fun renderBusiness(data:PmsLedgerSnapshot,p:PmsPeopleSnapshot){
         if(bridgeMode){if(auditMode)renderAuditReview(data,p) else renderProfitBridge(data,p);return}
-        if(consolidated!=null)views.addView(button(if(allReports)"‹ Back to $propertyLabel" else "All properties",false){
+        if(consolidated!=null)innerHeader.addView(FinanceUi.action(host,if(allReports)"‹ Back to $propertyLabel" else "All properties"){
             allReports=!allReports
             if(allReports)loadConsolidated() else {consolidatedJob?.cancel();render()}
-        })
+        },LinearLayout.LayoutParams(-1,-2).apply { marginStart=dp(14); marginEnd=dp(14) })
         val today=LocalDate.now()
         val property=reportSource.propertyNames.keys.single()
         val source:PmsReportSource
@@ -1407,8 +1592,8 @@ internal class PmsFinanceWorkspace(
             }
             source=combined.first
             rows=combined.second.flatMap{(key,pair)->reportRows(key,pair.first,pair.second,today)}
-            views.addView(label("Active named properties · read-only snapshot · excludes legacy/unassigned records",12f,color=muted))
-            views.addView(button("Refresh consolidated report",false){loadConsolidated()})
+            innerHeader.addView(FinanceUi.action(host,"Refresh consolidated report"){loadConsolidated()},
+                LinearLayout.LayoutParams(-1,-2).apply { marginStart=dp(14); marginEnd=dp(14); topMargin=dp(5) })
         }else{
             source=reportSource
             rows=reportRows(property,data,p,today)
@@ -1417,13 +1602,10 @@ internal class PmsFinanceWorkspace(
         val report=ReportingScreen(host,ReportingScreen.Snapshot(emptyList(),emptyList(),source.propertyNames,
             recorded=ledger,pms=source,initialProperty=if(allReports)null else property))
         financeReportScreen = report
-        val reportHost=LinearLayout(host).apply { orientation=VERTICAL }
-        views.addView(reportHost,LinearLayout.LayoutParams(-1,-2))
-        report.renderInto(reportHost)
-        if(!allReports){
-            views.addView(button("Departmental profitability review",false){bridgeMode=true;auditMode=false;loadProfitBridge()})
-            views.addView(button("Audit integrity review",false){bridgeMode=true;auditMode=true;loadProfitBridge()})
-        }
+        scroll.visibility = View.GONE
+        reportContent.visibility = View.VISIBLE
+        reportContent.setPadding(dp(14), dp(4), dp(14), dp(12))
+        report.renderInto(reportContent)
     }
 
     private fun loadProfitBridge(){
@@ -2156,7 +2338,6 @@ internal class PmsFinanceWorkspace(
             },
             onAdd = { vendorForm(null) },
             onEdit = { id -> data.vendors.firstOrNull { it.id == id }?.let(::vendorForm) },
-            onArchive = { id -> data.vendors.firstOrNull { it.id == id }?.let(::archiveVendor) },
             onRecurringContracts = { navigate("Fixed costs") },
             onPay = { id -> data.vendors.firstOrNull { it.id == id }?.let { vendorPaymentForm(id, it.name) } },
             onRecordAdvance = { id -> data.vendors.firstOrNull { it.id == id }?.let(::vendorAdvanceForm) },
@@ -2247,10 +2428,13 @@ internal class PmsFinanceWorkspace(
         val phone = edit("Phone (optional)", existing?.phone.orEmpty(), 40).apply { inputType = InputType.TYPE_CLASS_PHONE }
         val reason = edit("Reason for updating vendor", "", 240)
         val selected = existing?.typeCodes.orEmpty().toMutableSet()
-        form.addView(label("VENDOR NAME", 12f, true)); form.addView(name)
-        form.addView(label("CONTACT NUMBER", 12f, true)); form.addView(phone)
-        form.addView(label("SERVICES / EXPENSE CLASSIFICATIONS", 13f, true).apply { setPadding(0, dp(12), 0, 0) })
-        form.addView(label("Select multiple categories, then tick the expense types this vendor normally provides.", 12f))
+        val formInk = 0xFF1E2C40.toInt()
+        form.addView(FinanceUi.label(host, "VENDOR NAME", 12f, true, formInk)); form.addView(name)
+        form.addView(FinanceUi.label(host, "CONTACT NUMBER", 12f, true, formInk)); form.addView(phone)
+        gap(form, 12)
+        form.addView(FinanceUi.label(host, "SERVICES / EXPENSE CLASSIFICATIONS", 13f, true, formInk))
+        form.addView(FinanceUi.label(host, "Select multiple categories, then tick the expense types this vendor normally provides.", 12f, color = formInk))
+        gap(form, 8)
         catalog.types.groupBy({ it.first }, { it.second }).forEach { (category, types) ->
             val selectedHere = types.any { it.code in selected }
             val toggle = CheckBox(host).apply { text = category.name; isChecked = selectedHere; textSize = 13f }
@@ -2277,11 +2461,19 @@ internal class PmsFinanceWorkspace(
             form.addView(fields)
         }
         if (existing != null) {
-            form.addView(label("CHANGE REASON", 12f, true).apply { setPadding(0, dp(8), 0, 0) })
+            gap(form, 8)
+            form.addView(FinanceUi.label(host, "CHANGE REASON", 12f, true, formInk))
             form.addView(reason)
         }
+        gap(form, 8)
+        form.addView(FinanceUi.label(host,
+            "Catalog-linked groups are added automatically for item-based expense types.", 11f, color = formInk))
         val id = existing?.id ?: UUID.randomUUID().toString()
-        saveDialog(if (existing == null) "New Vendor" else "Edit Vendor", form) {
+        val archiveAction = existing?.let { vendor ->
+            val caption = if (vendor.archived) "Restore" else "Archive"
+            caption to { archiveVendor(vendor) }
+        }
+        saveDialog(if (existing == null) "New Vendor" else "Edit Vendor", form, neutralAction = archiveAction) {
             val vendorName = name.text.toString().trim()
             val vendorPhone = phone.text.toString().trim()
             val types = selected.toSet()
@@ -2319,11 +2511,11 @@ internal class PmsFinanceWorkspace(
 
     private fun expenseForm(data: PmsLedgerSnapshot, existing: PmsBill? = null) {
         val editor = PmsExpenseEditor(host, catalog, data, existing,
-            onPropertyCategories = { dialog?.dismiss(); expenseVisibility() },
-            onVendorCategories = { vendor -> dialog?.dismiss(); vendorForm(vendor) })
+            onPropertyCategories = ::expenseVisibility,
+            onVendorCategories = ::vendorForm)
         val operationId = UUID.randomUUID().toString()
         val billId = existing?.id ?: operationId
-        saveDialog(if (existing == null) "Add Expense" else "Edit Expense", editor.form,
+        val entryDialog = saveDialog(if (existing == null) "Add Expense" else "Edit Expense", editor.form,
             positiveLabel = if (existing == null) "Save Expense" else "Save Changes") {
             val (record, reason) = editor.bill(billId)
             val operation: suspend () -> Unit = if (existing == null) {
@@ -2342,6 +2534,14 @@ internal class PmsFinanceWorkspace(
                 }
             }
             operation
+        } ?: return
+        expenseEntryDialog = entryDialog
+        expenseEditor = editor
+        entryDialog.setOnDismissListener {
+            if (expenseEntryDialog === entryDialog) {
+                expenseEntryDialog = null
+                expenseEditor = null
+            }
         }
     }
 
@@ -2459,29 +2659,64 @@ internal class PmsFinanceWorkspace(
             views.addView(button("Cancelled orders · ${orders.count{it.status=="CANCELLED"}}",false){orderFilter="Cancelled";orderFilterOpen=true;render()})
             return
         }
-        views.addView(button("‹ Orders",false){orderFilterOpen=false;render()})
-        views.addView(label(orderFilter,20f,true))
+        val (title, subtitle, emptyMessage) = when (orderFilter) {
+            "Drafts" -> Triple("Draft Orders", "Continue a saved order", "No saved drafts.")
+            "Pending delivery" -> Triple("Pending Delivery", "Orders awaiting delivery", "No orders are awaiting delivery.")
+            "Short delivery" -> Triple("Short Delivery", "Orders with missing items", "No orders currently have missing items.")
+            "Pending invoice" -> Triple("Pending Invoice", "Goods received · Awaiting bill", "No orders are waiting for invoices.")
+            "Delivered" -> Triple("Delivered", "Completed orders and bills", "No delivered orders yet.")
+            else -> Triple("Cancelled Orders", "Order history", "No cancelled orders.")
+        }
+        innerHeader.setPadding(dp(14), dp(8), dp(14), 0)
+        innerHeader.addView(row().apply {
+            addView(financeTabLabel("‹", 28f, ink, true).apply {
+                contentDescription = "Back"
+                setOnClickListener { orderFilterOpen = false; scroll.scrollTo(0,0); render() }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(LinearLayout(host).apply {
+                orientation = VERTICAL
+                addView(FinanceUi.label(host, title, 21f, true))
+                addView(FinanceUi.label(host, subtitle, 12f, color = muted))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        gap(innerHeader, 8)
+        views.setPadding(dp(17), dp(5), dp(17), dp(24))
         val selected=orders.filter { it.status==statuses.firstOrNull { s->s.first==orderFilter }?.second }
-        if(selected.isEmpty())views.addView(card().apply{addView(label("No $orderFilter orders",14f,color=muted))})
+        if (selected.isEmpty()) views.addView(FinanceUi.card(host).apply {
+            addView(FinanceUi.label(host, emptyMessage, 14f, color = muted))
+        })
         selected.forEach { order ->
-            views.addView(card().apply {
-                addView(label("${order.number} · ${order.vendorName}",18f,true))
-                addView(label("${order.date.format(format)} · ${order.department}",13f,color=muted))
-                addView(label(catalog.expense.findType(order.typeCode)?.second?.name ?: order.typeCode,14f))
-                addView(label("${order.lines.size} items · ${order.lines.count{it.outstanding>0}} outstanding",
-                    13f,true,if(order.status=="SHORT_DELIVERY")amber else teal))
-                order.invoiceAmount?.let{addView(label(money(it),18f,true))}
-                val actions=row()
-                actions.addView(button("View / share",false){orderDetails(order)},LinearLayout.LayoutParams(0,-2,1f))
-                if(writable){
-                    when(order.status){
-                        "PENDING_DELIVERY","SHORT_DELIVERY" -> actions.addView(button("Receive"){receiveForm(order)},LinearLayout.LayoutParams(0,-2,1f))
-                        "PENDING_INVOICE" -> actions.addView(button("Add invoice"){invoiceForm(order)},LinearLayout.LayoutParams(0,-2,1f))
-                        "DRAFT" -> actions.addView(button("Continue draft") { orderForm(data, order) }, LinearLayout.LayoutParams(0,-2,1f))
+            val (status, color, tint) = when (order.status) {
+                "DRAFT" -> Triple("Continue draft", muted, FinanceUi.surface)
+                "PENDING_DELIVERY" -> Triple("Receive delivery", FinanceUi.blue, 0xFFE8F2FF.toInt())
+                "SHORT_DELIVERY" -> Triple("${order.lines.count { it.outstanding > 0 }} missing items", FinanceUi.red, 0xFFFFEDED.toInt())
+                "PENDING_INVOICE" -> Triple("Goods received · Record invoice", FinanceUi.amber, 0xFFFFF6DF.toInt())
+                "DELIVERED" -> Triple(order.invoiceAmount?.let(::money) ?: "Delivered", teal, FinanceUi.mint)
+                else -> Triple("Cancelled", muted, FinanceUi.surface)
+            }
+            views.addView(FinanceUi.card(host).apply {
+                addView(row().apply {
+                    addView(FinanceUi.label(host, order.number, 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(FinanceUi.label(host, "›", 24f, true, teal))
+                })
+                addView(FinanceUi.label(host, order.vendorName, 15f, true))
+                addView(FinanceUi.label(host, "${order.date.format(format)} · ${order.lines.size} items", 12f, color = muted))
+                gap(this, 8)
+                addView(FinanceUi.label(host, status, 12f, true, color).apply {
+                    background = FinanceUi.shape(host, tint, tint, 8)
+                    setPadding(dp(8), dp(5), dp(8), dp(5))
+                }, LinearLayout.LayoutParams(-2, -2))
+                isFocusable = true
+                setOnClickListener {
+                    when {
+                        writable && order.status == "DRAFT" -> orderForm(data, order)
+                        writable && order.status in listOf("PENDING_DELIVERY", "SHORT_DELIVERY") -> receiveForm(order)
+                        writable && order.status == "PENDING_INVOICE" -> invoiceForm(order)
+                        else -> orderDetails(order)
                     }
                 }
-                addView(actions)
-            })
+                addView(staffLink("View / share") { orderDetails(order) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
     }
 
@@ -2605,15 +2840,20 @@ internal class PmsFinanceWorkspace(
             }
         }
     }
-    private fun fullItemFlow(title:String,header:LinearLayout,itemsFor:()->List<HotelPurchaseItem>,
+    private fun fullItemFlow(header:LinearLayout,itemsFor:()->List<HotelPurchaseItem>,
                              groupsFor:()->List<HotelPurchaseCategory>,reviewLabel:String,confirmLabel:String,
                              reviewContext:()->String,initialLines: List<PmsPurchaseLine> = emptyList(),
+                             supplier: Spinner? = null,
+                             vendorName: String = "",
+                             backToStock: (() -> Unit)? = null,
+                             orderNumber: String? = null,
                              prepareDraft: ((List<Map<String, Any?>>) -> (suspend () -> Unit))? = null,
                              prepare:(List<Map<String,Any?>>)->(suspend ()->Unit)){
         if(!writable||!sessionValid())return
         itemDialog?.dismiss()
-        val d=Dialog(host)
+        val d=Dialog(host, android.R.style.Theme_Material_Light_NoActionBar)
         itemDialog=d
+        val purchaseOrder = prepareDraft != null
         val quantities=linkedMapOf<String,Double>();val units=linkedMapOf<String,String>();val departments=linkedMapOf<String,String>()
         initialLines.forEach { line ->
             quantities[line.itemId] = line.quantity / 1_000_000.0
@@ -2621,74 +2861,176 @@ internal class PmsFinanceWorkspace(
             departments[line.itemId] = line.department
         }
         var group:String?=null;var query=""
-        val outer=col().apply{setBackgroundColor(Color.WHITE);setPadding(dp(10),dp(12),dp(10),dp(6))}
+        val outer=LinearLayout(host).apply { orientation=VERTICAL; setBackgroundColor(Color.WHITE) }
+        ViewCompat.setOnApplyWindowInsetsListener(outer) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(dp(10) + bars.left, dp(8) + bars.top, dp(10) + bars.right, dp(6) + maxOf(bars.bottom, keyboard.bottom))
+            insets
+        }
         val page=LinearLayout(host).apply{orientation=VERTICAL}
-        outer.addView(row().apply{
-            addView(button("‹",false){d.dismiss()})
-            addView(label(title,19f,true),LinearLayout.LayoutParams(0,-2,1f))
-            addView(button("×",false){d.dismiss()})
-        })
-        outer.addView(header)
+        val pickerHeader = LinearLayout(host).apply {
+            orientation = VERTICAL
+            addView(row().apply {
+                addView(financeTabLabel("‹", 30f, ink, false).apply {
+                    contentDescription = if (purchaseOrder) "Back to pending orders" else "Back to stock confirmation"
+                    setOnClickListener { d.dismiss(); backToStock?.invoke() }
+                }, LinearLayout.LayoutParams(dp(38), dp(48)))
+                if (supplier != null) {
+                    addView(supplier, LinearLayout.LayoutParams(0, dp(45), 1f))
+                } else {
+                    addView(FinanceUi.label(host, vendorName, 16f, true), LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(financeTabLabel("×", 22f, ink, true).apply {
+                        contentDescription = "Close"
+                        setOnClickListener { d.dismiss() }
+                    }, LinearLayout.LayoutParams(dp(45), dp(48)))
+                }
+            })
+            addView(header)
+        }
+        outer.addView(pickerHeader)
         outer.addView(page,LinearLayout.LayoutParams(-1,0,1f))
         lateinit var picker:()->Unit
+        var returnToItems: (() -> Unit)? = null
         fun review(){
-            page.removeAllViews();header.visibility=View.GONE
-            val backToItems=button("‹ Back to items",false){}
-            page.addView(backToItems)
-            page.addView(label(reviewLabel,20f,true))
-            page.addView(card().apply{addView(label(propertyLabel,13f,true,teal));addView(label(reviewContext(),17f,true))})
-            val list=col();page.addView(ScrollView(host).apply{addView(list)},LinearLayout.LayoutParams(-1,0,1f))
             val chosen=FinanceSharedItemSelectionPolicy.selectedLines(itemsFor(),quantities,units)
-            val owners=mutableListOf<RowFields>()
-            val total=label("Total Items: ${chosen.size}",16f,true)
+            if (chosen.isEmpty()) {
+                Toast.makeText(host, "Add at least one item", Toast.LENGTH_SHORT).show()
+                return
+            }
+            page.removeAllViews();pickerHeader.visibility=View.GONE
+            if (purchaseOrder) {
+                page.addView(row().apply {
+                    addView(financeTabLabel("‹", 28f, ink, true).apply {
+                        contentDescription = "Back"
+                        setOnClickListener { returnToItems?.invoke() }
+                    }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                    addView(LinearLayout(host).apply {
+                        orientation = VERTICAL
+                        addView(FinanceUi.label(host, reviewLabel, 21f, true))
+                        addView(FinanceUi.label(host, "Check items and quantities", 12f, color = muted))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                })
+                gap(page, 8)
+            } else {
+                page.addView(button("‹  Back to items", false) { returnToItems?.invoke() }, LinearLayout.LayoutParams(-1, dp(46)))
+                gap(page, 8)
+                page.addView(FinanceUi.label(host, reviewLabel, 20f, true))
+                page.addView(FinanceUi.label(host, "Already purchased · only received quantities enter stock", 12f, color = muted).apply {
+                    setPadding(dp(4), dp(3), dp(4), dp(8))
+                })
+                page.addView(FinanceUi.label(host, reviewContext(), 13f, true))
+                gap(page, 10)
+            }
+            val list = LinearLayout(host).apply {
+                orientation = VERTICAL
+                if (purchaseOrder) setPadding(dp(3), dp(5), dp(3), dp(24))
+            }
+            page.addView(ScrollView(host).apply { isFillViewport = true; addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+            if (purchaseOrder) {
+                list.addView(FinanceUi.card(host).apply {
+                    addView(FinanceUi.label(host, "Supplier", 12f, color = muted))
+                    addView(FinanceUi.label(host, reviewContext(), 17f, true))
+                    orderNumber?.let { addView(FinanceUi.label(host, it, 13f, true, teal)) }
+                })
+                gap(list, 9)
+            }
+            val entries = LinearLayout(host).apply { orientation = VERTICAL }
+            list.addView(entries)
+            data class ReviewLine(val item: HotelPurchaseItem, val quantity: EditText)
+            val owners=mutableListOf<ReviewLine>()
+            val total=FinanceUi.label(host, "Total Items: ${chosen.size}",16f,true)
+            fun counter(symbol: String, description: String, change: () -> Unit) =
+                financeTabLabel(symbol, 18f, teal, true).apply {
+                    contentDescription = description
+                    isFocusable = true
+                    background = FinanceUi.shape(host, FinanceUi.mint, FinanceUi.mint, 10)
+                    setOnClickListener { change() }
+                }
             chosen.forEach{(item,q)->
-                val wrapper=col()
+                val wrapper=LinearLayout(host).apply { orientation=VERTICAL }
                 val quantity=edit("Quantity",java.math.BigDecimal.valueOf(q).stripTrailingZeros().toPlainString(),18,true).apply{gravity=Gravity.CENTER;setSelectAllOnFocus(true)}
-                val unitOptions=FinancePurchaseUnitPolicy.options(catalog.unit(item),item.unit)
-                val unit=spinner(unitOptions).apply{setSelection(unitOptions.indexOf(item.unit).coerceAtLeast(0))}
-                val choices=listOf("Choose stock department")+stockOwners
-                val dept=spinner(choices).apply{setSelection((departments[item.id]?:PmsStockDepartment.owner(item.categoryId,item.id))?.let{choices.indexOf(it).coerceAtLeast(0)}?:0)}
-                val fields=RowFields(item,unit,dept,quantity,wrapper)
+                units[item.id] = item.unit
+                val unit = FinanceUi.label(host, "", 12f, true, teal).apply {
+                    minimumHeight = dp(28)
+                    isFocusable = true
+                    fun display(value: String) {
+                        text = "$value ▾"
+                        contentDescription = "Purchase unit: $value. Change unit"
+                    }
+                    display(item.unit)
+                    setOnClickListener { anchor ->
+                        PopupMenu(host, anchor).apply {
+                            FinancePurchaseUnitPolicy.options(catalog.unit(item), units.getValue(item.id)).forEach { value ->
+                                menu.add(value).setOnMenuItemClickListener { units[item.id] = value; display(value); true }
+                            }
+                        }.show()
+                    }
+                }
+                PmsStockDepartment.owner(item.categoryId,item.id)?.let { departments.putIfAbsent(item.id, it) }
+                val dept = FinanceUi.label(host, "", 12f, true, teal).apply {
+                    minimumHeight = dp(28)
+                    isFocusable = true
+                    fun display(value: String?) {
+                        text = (value ?: "Choose stock department") + " ▾"
+                        contentDescription = "Stock department for ${item.name}: ${value ?: "not selected"}"
+                    }
+                    display(departments[item.id])
+                    setOnClickListener { anchor ->
+                        PopupMenu(host, anchor).apply {
+                            stockOwners.forEach { owner ->
+                                menu.add(owner).setOnMenuItemClickListener { departments[item.id] = owner; display(owner); true }
+                            }
+                        }.show()
+                    }
+                }
+                val fields=ReviewLine(item,quantity)
                 owners.add(fields)
                 wrapper.addView(row().apply{
-                    addView(col().apply{addView(label(item.name,14f,true));addView(unit)},LinearLayout.LayoutParams(0,-2,1f))
+                    addView(LinearLayout(host).apply {
+                        orientation = VERTICAL
+                        addView(FinanceUi.label(host,item.name,14f,true))
+                        addView(unit)
+                        addView(dept)
+                    },LinearLayout.LayoutParams(0,-2,1f))
                     fun change(delta:Int){
                         val n=(quantity.text.toString().toBigDecimalOrNull()?:java.math.BigDecimal.ZERO).add(java.math.BigDecimal.valueOf(delta.toLong())).max(java.math.BigDecimal.ZERO)
                         quantity.setText(n.stripTrailingZeros().toPlainString())
                     }
-                    addView(button("−",false){change(-1)},LinearLayout.LayoutParams(dp(42),-2))
+                    addView(counter("−", "Decrease ${item.name} quantity") { change(-1) }, LinearLayout.LayoutParams(dp(38), dp(42)))
                     addView(quantity,LinearLayout.LayoutParams(dp(58),-2))
-                    addView(button("+",false){change(1)},LinearLayout.LayoutParams(dp(42),-2))
-                    addView(button("×",false){
-                        owners.remove(fields);list.removeView(wrapper);quantities.remove(item.id);units.remove(item.id);departments.remove(item.id)
+                    addView(counter("+", "Increase ${item.name} quantity") { change(1) }, LinearLayout.LayoutParams(dp(38), dp(42)))
+                    addView(counter("×", "Remove ${item.name}") {
+                        owners.remove(fields);entries.removeView(wrapper);quantities.remove(item.id);units.remove(item.id);departments.remove(item.id)
                         total.text="Total Items: ${owners.size}"
-                    },LinearLayout.LayoutParams(dp(42),-2))
+                    }, LinearLayout.LayoutParams(dp(38), dp(42)).apply { marginStart = dp(4) })
                 })
-                wrapper.addView(dept);rule(wrapper);list.addView(wrapper)
+                rule(wrapper)
+                entries.addView(wrapper)
             }
-            page.addView(total)
-            backToItems.setOnClickListener {
+            val actions = if (purchaseOrder) list else page
+            if (purchaseOrder) { gap(actions, 12); actions.addView(total); gap(actions, 12) }
+            returnToItems = {
                 try {
                     owners.forEach { field ->
-                        val value=PmsQuantity.parse(field.qty.text.toString(),allowZero=true)
+                        val value=PmsQuantity.parse(field.quantity.text.toString(),allowZero=true)
                         if(value==0L){quantities.remove(field.item.id);units.remove(field.item.id);departments.remove(field.item.id)}
                         else {
                             quantities[field.item.id]=value/1_000_000.0
-                            units[field.item.id]=field.unit.selectedItem.toString()
-                            departments[field.item.id]=field.dept.selectedItem.toString()
                         }
                     }
                     picker()
                 }catch(e:Exception){Toast.makeText(host,e.message?:"Check quantities",Toast.LENGTH_LONG).show()}
             }
-            fun addSaveAction(caption: String, build: (List<Map<String,Any?>>) -> (suspend () -> Unit)) {
-                page.addView(button(caption) {
+            fun addSaveAction(caption: String, primary: Boolean, build: (List<Map<String,Any?>>) -> (suspend () -> Unit)) {
+                actions.addView(FinanceUi.action(host, caption, primary) {
                     try {
                     val lines=owners.mapNotNull{field->
-                        val qty=PmsQuantity.parse(field.qty.text.toString(),allowZero=true,decimals=3)
+                        val qty=PmsQuantity.parse(field.quantity.text.toString(),allowZero=true,decimals=3)
                         if(qty==0L)null else {
-                            require(field.dept.selectedItemPosition>0){"Choose department for ${field.item.name}"}
-                            mapOf("itemId" to field.item.id,"unit" to field.unit.selectedItem.toString(),"department" to stockOwners[field.dept.selectedItemPosition-1],"quantity" to qty)
+                            val owner = departments[field.item.id]?.takeIf { it in stockOwners }
+                                ?: error("Choose department for ${field.item.name}")
+                            mapOf("itemId" to field.item.id,"unit" to units.getValue(field.item.id),"department" to owner,"quantity" to qty)
                         }
                     }
                     require(lines.isNotEmpty()){"Add at least one item"}
@@ -2700,18 +3042,43 @@ internal class PmsFinanceWorkspace(
                     }
                 })
             }
-            addSaveAction(confirmLabel, prepare)
-            prepareDraft?.let { addSaveAction("Save Draft", it) }
+            fun addMore(caption: String) = actions.addView(FinanceUi.action(host, caption) { returnToItems?.invoke() })
+            if (prepareDraft != null) {
+                addSaveAction(confirmLabel, true, prepare)
+                gap(actions, 8)
+                addSaveAction("Save Draft", false, prepareDraft)
+                gap(actions, 8)
+                addMore("+ Add More Items")
+            } else {
+                gap(actions, 10)
+                addMore("Add More Items")
+                gap(actions, 8)
+                addSaveAction(confirmLabel, true, prepare)
+            }
         }
         picker={
-            page.removeAllViews();header.visibility=View.VISIBLE
+            returnToItems = null
+            page.removeAllViews();pickerHeader.visibility=View.VISIBLE
             FinanceSharedItemPicker(host).render(page,groupsFor(),itemsFor(),quantities,units,group,query,
                 "$reviewLabel  →",{g,q->group=g;query=q},preferredUnit={catalog.purchaseUnit(it)},onReview={review()})
         }
         // Replace selections when the supplier or expense type changes.
         header.tag={quantities.clear();units.clear();departments.clear();group=null;query="";picker()}
+        d.setOnKeyListener { _, key, event ->
+            if (key == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && returnToItems != null) {
+                returnToItems?.invoke(); true
+            } else false
+        }
         d.setContentView(outer);d.show();d.window?.setLayout(-1,-1)
+        d.window?.let { window ->
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.getInsetsController(window, outer).apply {
+                isAppearanceLightStatusBars = true
+                isAppearanceLightNavigationBars = true
+            }
+        }
         d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        ViewCompat.requestApplyInsets(outer)
         d.setOnDismissListener{if(itemDialog===d)itemDialog=null}
         picker()
     }
@@ -2739,7 +3106,23 @@ internal class PmsFinanceWorkspace(
         type.setSelection(initialType.coerceAtLeast(0))
         val selectedDepartment = draft?.department ?: types.getOrNull(initialType.coerceAtLeast(0))?.let { catalog.config(it.second.code).department }
         department.setSelection(FinanceGlobalCatalogDefaults.departments.indexOf(selectedDepartment).coerceAtLeast(0))
-        header.addView(vendor);header.addView(type);header.addView(row().apply{addView(department,LinearLayout.LayoutParams(0,-2,1f));addView(date,LinearLayout.LayoutParams(0,-2,1f))})
+        val orderOptions = LinearLayout(host).apply {
+            orientation = VERTICAL
+            visibility = View.GONE
+            addView(type)
+            addView(row().apply {
+                addView(department, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(date, LinearLayout.LayoutParams(0, -2, 1f))
+            })
+        }
+        header.addView(FinanceUi.label(host, "Order details  ▾", 12f, true, teal).apply {
+            setPadding(dp(4), dp(4), dp(4), dp(8))
+            isFocusable = true
+            setOnClickListener {
+                orderOptions.visibility = if (orderOptions.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+        })
+        header.addView(orderOptions)
         val id=UUID.randomUUID().toString()
         val draftOperation = UUID.randomUUID().toString()
         val chosenType={types.getOrNull(type.selectedItemPosition)?.second?.code}
@@ -2749,10 +3132,12 @@ internal class PmsFinanceWorkspace(
                 "date" to date.text.toString(), "lines" to lines)
             return if (draft == null) payload else payload + mapOf("draftId" to draft.id, "revision" to draft.revision)
         }
-        fullItemFlow(if (draft == null) "Create new order" else "Continue draft",header,
+        fullItemFlow(header,
             {chosenType()?.let{catalog.physicalItems(it).map{item->item.copy(unit=catalog.unit(item))}}.orEmpty()},{catalog.groups},
             "Review Order","Place Order & Share",{vendors[vendor.selectedItemPosition].name},
             initialLines = draft?.lines.orEmpty(),
+            supplier = vendor,
+            orderNumber = draft?.number,
             prepareDraft = { lines ->
                 val payload = fields(lines)
                 val save: suspend () -> Unit = {
@@ -2898,15 +3283,25 @@ internal class PmsFinanceWorkspace(
 
     private fun directStockForm(bill:PmsBill){
         val form=col().apply{
-            addView(label(catalog.expense.findType(bill.typeCode)?.second?.name?:bill.typeCode,19f,true))
-            addView(label(bill.vendorName+" · "+money(bill.amount),14f,color=muted))
-            addView(label("Confirm what physically arrived. Saving the expense alone does not increase stock.",14f))
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            addView(FinanceUi.label(host,catalog.expense.findType(bill.typeCode)?.second?.name?:bill.typeCode,19f,true))
+            gap(this,5)
+            addView(FinanceUi.label(host,bill.vendorName+" · "+money(bill.amount),14f,color=muted))
+            gap(this,11)
+            addView(FinanceUi.label(host,"Confirm what physically arrived. Saving the expense alone does not increase stock.",14f,color=muted))
+            gap(this,15)
         }
         fun choice(title:String,description:String,action:()->Unit){
-            form.addView(card().apply{
-                addView(label(title,16f,true,teal));addView(label(description,12f,color=muted))
+            form.addView(LinearLayout(host).apply{
+                orientation=VERTICAL
+                background=FinanceUi.shape(host, radius=14)
+                setPadding(dp(14),dp(15),dp(14),dp(14))
+                addView(FinanceUi.label(host,title,16f,true));gap(this,5)
+                addView(FinanceUi.label(host,description,12f,color=muted))
+                isFocusable=true
                 setOnClickListener{dialog?.dismiss();action()}
             })
+            gap(form,9)
         }
         choice("1  Enter Items Now","Record each item and received quantity. Creates one direct stock receipt."){directStockEntry(bill)}
         choice("2  Complete Later","Keep this expense in the Stock Pending list until quantities are confirmed."){
@@ -2972,13 +3367,22 @@ internal class PmsFinanceWorkspace(
     }
 
     private fun directStockEntry(bill:PmsBill){
-        val header=col();val date=dateField(bill.date)
-        header.addView(label(bill.vendorName,16f,true))
-        header.addView(label("Received date",12f,color=muted));header.addView(date)
+        var receivedOn = bill.date
+        val header=LinearLayout(host).apply { orientation = VERTICAL }
+        header.addView(financeTabLabel("Received date: $receivedOn  ▾", 14f, ink, true).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(dp(10), 0, dp(10), 0)
+            background = FinanceUi.shape(host, 0xFFF7F7FB.toInt(), 0xFFF7F7FB.toInt(), 7)
+            setOnClickListener {
+                pickDate(receivedOn) { date -> receivedOn = date; text = "Received date: $date  ▾" }
+            }
+        }, LinearLayout.LayoutParams(-1, dp(44)))
+        gap(header, 7)
         val id=UUID.randomUUID().toString()
         val items=catalog.physicalItems(bill.typeCode,bill.stockGroups).map{it.copy(active=true,unit=catalog.unit(it))}
-        fullItemFlow("Enter quantities",header,{items},{catalog.allGroups.map{it.first}},"Review Received Items","Confirm Received Stock",{bill.vendorName+" · "+money(bill.amount)}){lines->
-            val fields=mapOf("billId" to bill.id,"date" to date.text.toString(),"lines" to lines)
+        fullItemFlow(header,{items},{catalog.allGroups.map{it.first}},"Review Received Items","Confirm Received Stock",
+            { "Received: $receivedOn" }, vendorName = bill.vendorName, backToStock = { directStockForm(bill) }) { lines ->
+            val fields=mapOf("billId" to bill.id,"date" to receivedOn.toString(),"lines" to lines)
             val task:suspend ()->Unit={store.purchase("DIRECT_STOCK",id,fields)}
             task
         }
@@ -3011,8 +3415,12 @@ internal class PmsFinanceWorkspace(
         }
     }
     private fun renderStock(){
-        val selectors=card()
-        selectors.addView(row().apply {
+        innerHeader.setPadding(dp(12), dp(8), dp(12), 0)
+        innerFooter.setPadding(dp(17), 0, dp(17), dp(8))
+        stockStatus = null
+        val p = stockPreview
+        val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
+        innerHeader.addView(row().apply {
             addView(financeTabLabel("‹", 30f, ink, true).apply {
                 contentDescription = "Back to inventory"
                 setOnClickListener { leaveMonthlyStock() }
@@ -3022,46 +3430,82 @@ internal class PmsFinanceWorkspace(
                 addView(FinanceUi.label(host, "Monthly Stock", 22f, true))
                 addView(FinanceUi.label(host, "Count stock by department", 12f, color = muted))
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(financeTabLabel("⋮", 25f, ink, true).apply {
+                contentDescription = "Stock Ledger actions"
+                setOnClickListener { anchor ->
+                    PopupMenu(host, anchor).apply {
+                        if (writable && p?.canAmendOpening == true) menu.add("Opening stock").setOnMenuItemClickListener {
+                            afterStockDraftSaved { amendOpening(p) }; true
+                        }
+                        if (p?.closed == true) menu.add("Closing stock").setOnMenuItemClickListener {
+                            showApprovedStock(p); true
+                        }
+                        if (writable && p?.canAmendClosing == true) menu.add("Correct approved closing").setOnMenuItemClickListener {
+                            amendClosing(p); true
+                        }
+                        if (p?.closed == true) menu.add(if (showStockCost) "Physical quantities" else "Stock cost evidence").setOnMenuItemClickListener {
+                            showStockCost = !showStockCost
+                            if (showStockCost) loadStock() else render()
+                            true
+                        }
+                        menu.add("Refresh").setOnMenuItemClickListener { refreshMonthlyStock(); true }
+                    }.show()
+                }
+            }, LinearLayout.LayoutParams(dp(43), dp(53)))
         })
-        val dates=row()
-        dates.addView(button("‹", false) { changeStockMonth(stockMonth.minusMonths(1)) })
-        dates.addView(label(stockMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy",Locale.ENGLISH)),16f,true).apply{gravity=Gravity.CENTER},
-            LinearLayout.LayoutParams(0,-2,1f))
-        dates.addView(button("›", false) { changeStockMonth(stockMonth.plusMonths(1)) })
-        selectors.addView(dates)
-        selectors.addView(button("Refresh", false, ::refreshMonthlyStock))
-        views.addView(selectors)
-        val p=stockPreview
+        innerHeader.addView(row().apply {
+            setPadding(0, dp(12), 0, dp(9))
+            addView(financeTabLabel("‹", 24f, teal, true).apply {
+                contentDescription = "Previous month"
+                setOnClickListener { changeStockMonth(stockMonth.minusMonths(1)) }
+            }, LinearLayout.LayoutParams(dp(45), dp(46)))
+            addView(financeTabLabel(stockMonth.format(monthFormat), 16f, ink, true).apply {
+                setOnClickListener {
+                    pickDate(stockMonth.atDay(1)) { changeStockMonth(YearMonth.from(it)) }
+                }
+            }, LinearLayout.LayoutParams(0, dp(46), 1f))
+            addView(financeTabLabel("›", 24f, teal, true).apply {
+                contentDescription = "Next month"
+                setOnClickListener { changeStockMonth(stockMonth.plusMonths(1)) }
+            }, LinearLayout.LayoutParams(dp(45), dp(46)))
+        })
         if(p==null){
             views.addView(card().apply {addView(label(if(stockLoading)"Loading stock…" else stockError ?: "Load monthly stock",14f,color=muted))
                 if(!stockLoading)addView(button("Load"){loadStock()})})
             return
         }
-        val controls=card()
-        stockStatus=label(when {
+        stockStatus=FinanceUi.label(host, when {
             p.closed -> p.approvedByName.takeIf { it.isNotBlank() }?.let { "APPROVED · $it" } ?: "APPROVED"
             stockRevision!=null&&stockRevision!=p.revision->"Stock changed · Refresh before saving"
             stockDraftDirty -> "Draft counts waiting to save"
             p.openingReady -> stockDraftStatus()
             !p.initialSet->"Set initial opening stock"
             else->"Close ${p.expected} first"
-        },14f,true,if(p.closed||p.openingReady)teal else amber)
+        }, 12f, true, if (p.closed) teal else muted).apply { setPadding(dp(6), dp(5), dp(6), dp(10)) }
         stockStatus?.setOnClickListener { if (stockDraftDirty) saveStockDraft() }
-        controls.addView(stockStatus)
-        if(p.pending>0)controls.addView(label("${p.pending} expenses need stock quantities before closing",13f,true,amber))
-        if(writable&&!p.initialSet){
-            controls.addView(button("Set opening stock",false){initialForm(p)})
+        innerHeader.addView(stockStatus)
+        if (p.pending > 0) innerHeader.addView(FinanceUi.label(host,
+            "${p.pending} expenses need stock quantities. Complete Stock Pending in Expenses before final approval.",
+            12f, true, FinanceUi.amber))
+        when {
+            writable && !p.initialSet -> {
+                innerHeader.addView(FinanceUi.label(host,
+                    "First month? Enter actual stock on the first day of ${stockMonth.format(monthFormat)}.", 12f, color = muted))
+                innerHeader.addView(FinanceUi.action(host, "Set opening stock", true) { initialForm(p) })
+            }
+            p.closed -> innerHeader.addView(FinanceUi.action(host, "View approved count ›") { showApprovedStock(p) })
+            p.expected.isNotBlank() && p.expected != stockMonth.toString() -> {
+                val required = YearMonth.parse(p.expected)
+                innerHeader.addView(FinanceUi.action(host, "Close ${required.format(monthFormat)} first ›") { changeStockMonth(required) })
+            }
+            p.canCount && writable -> innerHeader.addView(FinanceUi.action(host, "Review & close · ${stockMonth.format(monthFormat)}", true) {
+                if (p.pending > 0) Toast.makeText(host, "Complete stock pending expenses first", Toast.LENGTH_LONG).show()
+                else afterStockDraftSaved { closeStockMonth() }
+            })
+            p.openingReady -> innerHeader.addView(FinanceUi.label(host,
+                "Closing opens on ${stockMonth.atEndOfMonth().format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))}.",
+                12f, color = muted))
         }
-        if(writable&&p.canAmendOpening)controls.addView(button("Edit opening stock",false){afterStockDraftSaved { amendOpening(p) }})
-        if(writable&&p.canAmendClosing)controls.addView(button("Correct approved closing",false){amendClosing(p)})
-        if(!p.closed&&!p.canCount&&p.openingReady)controls.addView(label("Count on the last calendar day",13f,color=muted))
-        if(p.expected.isNotBlank()&&p.expected!=stockMonth.toString()&&!p.closed)
-            controls.addView(button("Open ${p.expected}",false){changeStockMonth(YearMonth.parse(p.expected))})
-        if(p.closed)controls.addView(button(if(showStockCost)"Physical quantities" else "Stock cost evidence",false){
-            showStockCost=!showStockCost
-            if(showStockCost)loadStock() else render()
-        })
-        views.addView(controls)
         if(p.closed&&showStockCost){renderStockCost();return}
         val stockItems = catalog.items.associateBy { it.id }
         fun itemOwner(line: PmsStockRow) = p.ownerOverrides[line.itemId]?.takeIf { it in stockOwners }
@@ -3074,8 +3518,8 @@ internal class PmsFinanceWorkspace(
         val search = edit("Search stock item", stockSearch, 100).apply {
             background = FinanceUi.shape(host, FinanceUi.surface, FinanceUi.referenceEdge, 10)
         }
-        views.addView(filter, LinearLayout.LayoutParams(-1, dp(48)))
-        views.addView(search, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(11) })
+        innerHeader.addView(filter, LinearLayout.LayoutParams(-1, dp(48)))
+        innerHeader.addView(search, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(11) })
         val list = LinearLayout(host).apply { orientation = VERTICAL }
         val changeOwner: ((PmsStockRow) -> Unit)? = if (writable && !p.closed) { line ->
             afterStockDraftSaved { changeStockOwner(line, itemOwner(line)) }
@@ -3090,7 +3534,7 @@ internal class PmsFinanceWorkspace(
             stockStatus?.text = "Saving draft counts…"
             saveStockDraft()
         }
-        views.addView(table.header())
+        innerHeader.addView(table.header())
         views.addView(list)
         fun drawRows() = table.render(list, stockDept, stockSearch)
         filter.onItemSelectedListener = listener {
@@ -3109,14 +3553,19 @@ internal class PmsFinanceWorkspace(
             override fun afterTextChanged(s: Editable?) = Unit
         })
         drawRows()
-        if(writable&&p.canCount&&!p.closed)views.addView(card().apply{
-            addView(label("Type in Close. Blank = not counted; 0 = none left. Drafts auto-save. Tap item name to change department.", 11f, color = muted))
-            if (stockDraftDirty) addView(button("Retry saving counts", false, ::saveStockDraft))
-            addView(button("Review & close · ${stockMonth.format(DateTimeFormatter.ofPattern("MMM yyyy",Locale.ENGLISH))}") {
-                if(p.pending>0){Toast.makeText(host,"Complete stock pending expenses first",Toast.LENGTH_LONG).show()}
-                else afterStockDraftSaved { closeStockMonth() }
-            })
-        })
+        if (!p.closed && writable) innerFooter.addView(FinanceUi.label(host,
+            "Type in Close. Blank = not counted; 0 = none left. Drafts auto-save. Tap item name to change department.",
+            11f, color = muted).apply { setPadding(0, dp(12), 0, dp(4)) })
+    }
+
+    private fun showApprovedStock(preview: PmsStockPreview) {
+        val content = col().apply { setPadding(dp(16), dp(8), dp(16), dp(16)) }
+        if (preview.approvedByName.isNotBlank()) content.addView(label("Approved by ${preview.approvedByName}", 14f, true))
+        preview.rows.forEach { line ->
+            simpleLine(content, line.name, line.closing?.let { "${PmsQuantity.format(it)} ${line.unit}" } ?: "—")
+        }
+        dialog = AlertDialog.Builder(host).setTitle("Approved closing stock · ${preview.month}")
+            .setView(ScrollView(host).apply { addView(content) }).setNegativeButton("Close", null).show()
     }
     private fun renderStockCost(){
         val cost=stockCost
@@ -3410,6 +3859,7 @@ internal class PmsFinanceWorkspace(
                 val visibility=store.purchase("VISIBILITY_LIST",null,emptyMap())
                 if(!isAttachedToWindow||!sessionValid())return@launch
                 catalog.loadDefaults(raw);catalog.loadVisibility(visibility);catalogDefaultsReady=true;catalogDefaultsError=null
+                expenseEditor?.refreshCategories()
             }catch(e:Exception){if(e is CancellationException)throw e;catalogDefaultsError=e.message?.take(120)?: "Catalog preferences unavailable"}
             if(isAttachedToWindow&&section=="Catalog")render()
         }
@@ -3618,13 +4068,17 @@ internal class PmsFinanceWorkspace(
         update()
     }
 
-    private fun saveDialog(title:String,form:LinearLayout,positiveLabel:String="Save",negativeLabel:String="Cancel",prepare:()->(suspend ()->Unit)) {
-        if(!writable || !sessionValid() || snapshot==null) return
-        val scroll=ScrollView(host).apply { addView(form,FrameLayout.LayoutParams(-1,-2)); isFillViewport=true }
-        val d=AlertDialog.Builder(host).setTitle(title).setView(scroll).setNegativeButton(negativeLabel,null).setPositiveButton(positiveLabel,null).create()
+    private fun saveDialog(title:String,form:LinearLayout,positiveLabel:String="Save",negativeLabel:String="Cancel",
+                           neutralAction: Pair<String, () -> Unit>? = null, prepare:()->(suspend ()->Unit)): AlertDialog? {
+        if(!writable || !sessionValid() || snapshot==null) return null
+        val scroll=ScrollView(host).apply { addView(form,FrameLayout.LayoutParams(-1,-2)); clipToPadding=false }
+        val builder=AlertDialog.Builder(host).setTitle(title).setView(scroll).setNegativeButton(negativeLabel,null).setPositiveButton(positiveLabel,null)
+        neutralAction?.let { (caption, action) -> builder.setNeutralButton(caption) { _, _ -> action() } }
+        val d = builder.create()
         dialog=d
         var operation:(suspend ()->Unit)?=null
         d.setOnShowListener {
+            d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             val save=d.getButton(AlertDialog.BUTTON_POSITIVE)
             save.setOnClickListener {
                 if(writeJob?.isActive==true || !sessionValid()) return@setOnClickListener
@@ -3637,6 +4091,7 @@ internal class PmsFinanceWorkspace(
                 }
                 freeze(form)
                 save.isEnabled=false; d.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled=false; d.setCancelable(false)
+                d.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = false
                 writeJob=host.lifecycleScope.launch {
                     try { verifyWrite(); task(); d.dismiss() }
                     catch(e:Exception) {
@@ -3644,12 +4099,14 @@ internal class PmsFinanceWorkspace(
                         if(d.isShowing) {
                             Toast.makeText(host,(e.message ?: "Not confirmed. Retry or refresh.").take(160),Toast.LENGTH_LONG).show()
                             save.isEnabled=true; d.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled=true; d.setCancelable(true)
+                            d.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = true
                         }
                     }
                 }
             }
         }
         d.show()
+        return d
     }
     private fun chooseRange(start:LocalDate,end:LocalDate,onRange:(LocalDate,LocalDate)->Unit) {
         pickDate(start) { from -> pickDate(end.coerceAtLeast(from)) { to ->

@@ -22,7 +22,7 @@ import java.time.LocalDate
 internal class PmsExpenseEditor(
     private val activity: AppCompatActivity,
     private val catalog: PmsFinanceCatalog,
-    private val ledger: PmsLedgerSnapshot,
+    ledger: PmsLedgerSnapshot,
     private val existing: PmsBill?,
     onPropertyCategories: () -> Unit,
     onVendorCategories: (PmsVendor) -> Unit
@@ -32,16 +32,31 @@ internal class PmsExpenseEditor(
         ledger.vendors.firstOrNull { it.id == bill.vendorId }
             ?: PmsVendor(bill.vendorId, bill.vendorName, archived = true)
     }
-    private val vendors = (ledger.vendors.filter { !it.archived && it.typeCodes.isNotEmpty() } +
-        listOfNotNull(priorVendor)).distinctBy { it.id }
-    private val choices = listOf("Select supplier", "Random Purchase") + vendors.map { it.name }
-    private val vendor = spinner(choices).apply {
+    private fun supplierOptions(ledger: PmsLedgerSnapshot) =
+        (ledger.vendors.filter { !it.archived && it.typeCodes.isNotEmpty() } +
+            listOfNotNull(ledger.vendors.firstOrNull { it.id == priorVendor?.id } ?: priorVendor)).distinctBy { it.id }
+
+    private var vendors = supplierOptions(ledger)
+    private fun supplierLabels() = listOf("Select supplier", "Random Purchase") + vendors.map { it.name }
+    private val vendor = spinner(supplierLabels()).apply {
         val selected = vendors.indexOfFirst { it.id == existing?.vendorId }
         setSelection(when {
             existing?.vendorId == RANDOM_PURCHASE -> 1
             selected >= 0 -> selected + 2
             else -> 0
         })
+    }
+
+    fun refreshSuppliers(ledger: PmsLedgerSnapshot) {
+        val replacement = supplierOptions(ledger)
+        if (vendors == replacement) return
+        val selected = selectedVendor()?.id
+        val random = vendor.selectedItemPosition == 1
+        vendors = replacement
+        vendor.adapter = adapter(supplierLabels())
+        val index = vendors.indexOfFirst { it.id == selected }
+        vendor.setSelection(when { random -> 1; index >= 0 -> index + 2; else -> 0 })
+        refreshCategories()
     }
     private val category = spinner(listOf("Select expense category"))
     private val type = spinner(listOf("Select expense type"))
@@ -151,13 +166,14 @@ internal class PmsExpenseEditor(
         return (options + listOfNotNull(prior)).distinctBy { it.second.code }
     }
 
-    private fun refreshCategories() {
+    fun refreshCategories() {
         val old = categories.getOrNull(category.selectedItemPosition - 1)?.code ?: existing?.categoryCode
+        val preferred = selectedType()?.second?.code ?: existing?.typeCode
         categories = allowed().map { it.first }.distinctBy { it.code }
         category.adapter = adapter(listOf("Select expense category") + categories.map { it.name })
         category.setSelection(categories.indexOfFirst { it.code == old } + 1)
         category.isEnabled = categories.isNotEmpty()
-        refreshTypes(existing?.typeCode)
+        refreshTypes(preferred)
     }
 
     private fun refreshTypes(preferred: String?) {

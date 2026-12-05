@@ -8,17 +8,18 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Native PMS palette used by the restored Finance report views. */
+/** Shared colors and controls from the original Finance screens. */
 internal object FinanceUi {
     val ink=Color.parseColor("#122337")
     val muted=Color.parseColor("#64707E")
     val green=Color.parseColor("#006E3C")
     val mint=Color.parseColor("#E8F7EC")
     val surface=Color.rgb(247, 250, 248)
-    val referenceEdge=Color.rgb(222, 231, 228)
-    val edge=Color.parseColor("#E2E8EB")
-    val blue=Color.parseColor("#628FC7")
-    val red=Color.parseColor("#D36459")
+    val edge=Color.rgb(222, 231, 228)
+    val referenceEdge=edge
+    val blue=Color.rgb(24, 92, 168)
+    val amber=Color.rgb(148, 93, 0)
+    val red=Color.rgb(191, 38, 48)
     fun shape(context:Context,fill:Int=Color.WHITE,stroke:Int=edge,radius:Int=15)=GradientDrawable().apply{
         setColor(fill)
         val density=context.resources.displayMetrics.density
