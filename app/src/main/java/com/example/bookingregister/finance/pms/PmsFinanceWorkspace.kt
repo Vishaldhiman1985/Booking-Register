@@ -3081,6 +3081,7 @@ internal class PmsFinanceWorkspace(
         ViewCompat.requestApplyInsets(outer)
         d.setOnDismissListener{if(itemDialog===d)itemDialog=null}
         picker()
+        if (orderNumber != null) review()
     }
     private fun orderForm(data:PmsLedgerSnapshot, draft: PmsPurchaseOrder? = null){
         val vendors=data.vendors.filter{v->!v.archived&&catalog.allowed(v).any{catalog.config(it.second.code).groupIds.isNotEmpty()}}
@@ -3185,18 +3186,36 @@ internal class PmsFinanceWorkspace(
         }
     }
     private inner class InvoiceFields(private val required:Boolean=false){
-        val root=col()
-        private val amount=edit(if(required)"Invoice amount (₹)" else "Invoice amount (optional)","",18,true)
+        val root=LinearLayout(host).apply { orientation=VERTICAL }
+        private val received=CheckBox(host).apply { text="Vendor invoice received"; isChecked=required }
+        private val amount=edit("Enter actual invoice amount","",18,true).apply {
+            textSize = 19f
+            background = FinanceUi.shape(host, FinanceUi.surface, radius = 16)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
         private val gst=spinner(listOf("GST bill received?","Yes","No"))
         private val date=dateField(LocalDate.now())
         private val note=edit("Invoice reference (optional)","",240)
         private val verified=CheckBox(host).apply{text="I checked the amount against the vendor invoice"}
         init{
-            root.addView(label(if(required)"Supplier invoice" else "Invoice · if received",16f,true))
-            root.addView(amount);root.addView(gst);root.addView(date);root.addView(note);root.addView(verified)
+            if (!required) root.addView(received)
+            val fields = LinearLayout(host).apply {
+                orientation = VERTICAL
+                addView(FinanceUi.label(host, "Actual vendor invoice amount (₹)", 14f, true))
+                addView(amount, LinearLayout.LayoutParams(-1, dp(52)))
+                addView(gst)
+                addView(date)
+                addView(note)
+                addView(verified)
+                visibility = if (required) View.VISIBLE else View.GONE
+            }
+            root.addView(fields)
+            if (!required) root.addView(FinanceUi.label(host,
+                "No invoice? Leave unchecked. Goods receipts and their dates are saved regardless.", 11f, color = muted))
+            received.setOnCheckedChangeListener { _, enabled -> fields.visibility = if (enabled) View.VISIBLE else View.GONE }
         }
         fun value():Map<String,Any>?{
-            if(!required&&amount.text.isBlank())return null
+            if(!received.isChecked)return null
             require(gst.selectedItemPosition>0){"Select GST bill status"}
             if(required)require(verified.isChecked){"Confirm the invoice amount was checked"}
             return mapOf("amount" to PmsFinanceLedger.parseMoney(amount.text.toString()),"gst" to (gst.selectedItemPosition==1),
@@ -3204,33 +3223,29 @@ internal class PmsFinanceWorkspace(
         }
     }
     private fun receiveForm(order:PmsPurchaseOrder){
-        val form=col()
+        val form=col().apply { setPadding(dp(16), dp(12), dp(16), dp(20)) }
         val date=dateField(LocalDate.now())
-        form.addView(label("Received date",12f,color=muted));form.addView(date)
-        form.addView(label("Check actual quantity; enter 0 for missing items.",13f,color=muted))
+        form.addView(FinanceUi.label(host, "${order.vendorName}   ·   ${order.number}", 13f, color = muted))
+        form.addView(FinanceUi.label(host, order.date.format(format), 12f, color = muted))
+        gap(form, 14)
         val first=order.status=="PENDING_DELIVERY"
-        val entries=order.lines.filter{it.outstanding>0}.map{ line ->
-            val card=card();card.addView(label(line.name,15f,true))
-            card.addView(label("Outstanding ${PmsQuantity.format(line.outstanding)} ${line.unit} · ${line.department}",13f,color=muted))
-            val quantity=edit("Received now",PmsQuantity.format(line.outstanding),18,true)
-            card.addView(quantity)
-            val unavailable=CheckBox(host).apply{ text="Remaining not available";visibility=if(first)View.GONE else View.VISIBLE }
-            if(!first)card.addView(unavailable)
-            form.addView(card)
-            Triple(line,quantity,unavailable)
+        fun actionText(complete: Boolean) = if (complete) "Mark Delivered & Close" else "Save Short Delivery"
+        var receiptDialog: AlertDialog? = null
+        val receiving = PmsPurchaseReceivingForm(host, order) { complete ->
+            receiptDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.text = actionText(complete)
         }
+        form.addView(receiving.view)
+        gap(form, 14)
+        form.addView(FinanceUi.label(host, "ACTUAL RECEIPT DATE", 12f, true, muted))
+        form.addView(date)
         val invoice=InvoiceFields()
         form.addView(invoice.root)
         val id=UUID.randomUUID().toString()
-        saveDialog("Receive ${order.number}",form){
-            val lines=entries.map{(line,field,unavailable)->
-                val actual=PmsQuantity.parse(field.text.toString(),true)
-                require(actual<=line.outstanding){"${line.name}: exceeds outstanding"}
-                mapOf("itemId" to line.itemId,"received" to actual,"unavailable" to (!first&&unavailable.isChecked))
-            }
+        receiptDialog = saveDialog(if (first) "Receive Goods" else "Short Delivery", form,
+            positiveLabel = actionText(receiving.complete()), negativeLabel = "Back") {
+            val lines=receiving.values()
             val inv=invoice.value()
-            val complete=entries.all{(l,q,u)->PmsQuantity.parse(q.text.toString(),true)==l.outstanding||(!first&&u.isChecked)}
-            if(complete&&inv!=null)require(inv["verified"]==true){"Confirm the invoice amount was checked"}
+            if(receiving.complete()&&inv!=null)require(inv["verified"]==true){"Confirm the invoice amount was checked"}
             val fields=mapOf("orderId" to order.id,"revision" to order.revision,"date" to date.text.toString(),"lines" to lines,"invoice" to inv)
             val op:suspend ()->Unit={
                 val result=PmsPurchaseDecode.map(store.purchase("RECEIVE",id,fields))
@@ -3239,10 +3254,19 @@ internal class PmsFinanceWorkspace(
             }
             op
         }
+        receiptDialog?.window?.setLayout(-1, -1)
     }
     private fun invoiceForm(order:PmsPurchaseOrder){
         val invoice=InvoiceFields(true);val id=UUID.randomUUID().toString()
-        saveDialog("Invoice · ${order.number}",invoice.root){
+        val form = col().apply {
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            addView(FinanceUi.label(host, order.vendorName, 16f, true))
+            gap(this, 6)
+            addView(FinanceUi.label(host, "Goods received · ${order.number}", 12f, color = muted))
+            gap(this, 14)
+            addView(invoice.root)
+        }
+        saveDialog("Invoice Received",form,positiveLabel="Record Invoice & Close"){
             val fields=mapOf("orderId" to order.id,"revision" to order.revision,"invoice" to requireNotNull(invoice.value()))
             val op:suspend ()->Unit={store.purchase("INVOICE",id,fields);orderFilter="Delivered";if(isAttachedToWindow)render()}
             op
