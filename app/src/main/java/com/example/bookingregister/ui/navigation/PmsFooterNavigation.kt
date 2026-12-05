@@ -127,7 +127,12 @@ internal class PmsFooterNavigation(
         menuButton.setPadding(0, 0, 0, 0)
         menuButton.minWidth = 0
         menuButton.minimumWidth = 0
-        menuButton.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(6) }
+        // Keep the original Menu action on the left of the permanent ribbon.
+        ribbon.removeView(menuButton)
+        ribbon.addView(menuButton, 0, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+            marginStart = dp(8)
+            marginEnd = dp(2)
+        })
         ribbon.addView(propertySelector, LinearLayout.LayoutParams(-2, dp(40)).apply { marginEnd = dp(8) })
         refreshPropertyLabel()
         content.addView(overlay, FrameLayout.LayoutParams(-1, -1))
@@ -191,9 +196,9 @@ internal class PmsFooterNavigation(
 
     private fun tabFor(section: String) = when (section) {
         "Purchase" -> R.id.pms_nav_purchase
-        "Vendors" -> R.id.pms_nav_vendors
+        "Manpower" -> R.id.pms_nav_manpower
         "Business health" -> R.id.pms_nav_reports
-        else -> R.id.pms_nav_expenses // Manpower, dues, contracts and catalog are Expense details.
+        else -> R.id.pms_nav_expenses // Vendors and other financial details belong to Expense.
     }
 
     private fun requestTab(id: Int) {
@@ -201,7 +206,7 @@ internal class PmsFooterNavigation(
             R.id.pms_nav_bookings -> leaveCurrent(::showBookings)
             R.id.pms_nav_expenses -> requestFinance("Expenses")
             R.id.pms_nav_purchase -> requestFinance("Purchase")
-            R.id.pms_nav_vendors -> requestFinance("Vendors")
+            R.id.pms_nav_manpower -> requestFinance("Manpower")
             R.id.pms_nav_reports -> leaveCurrent {
                 currentSection = null
                 showPage(reportsPage())
@@ -209,6 +214,9 @@ internal class PmsFooterNavigation(
             }
         }
     }
+
+    /** Vendors is opened from the persistent application Menu, never a second activity. */
+    fun openVendors() = requestFinance("Vendors")
 
     private fun requestFinance(section: String) {
         val page = hostedPage()

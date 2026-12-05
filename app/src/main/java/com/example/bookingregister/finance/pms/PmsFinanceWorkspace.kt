@@ -412,7 +412,6 @@ internal class PmsFinanceWorkspace(
             loadTaxEvidence()
         }
         option(106, "Refresh accounts", retry)
-        option(107, "Manpower") { navigate("Manpower") }
         option(109, "Departmental profitability review") {
             navigate("Business health")
             bridgeMode = true

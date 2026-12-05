@@ -3,6 +3,6 @@
     <item android:id="@+id/pms_nav_bookings" android:icon="@drawable/ic_calendar_24" android:title="Booking" />
     <item android:id="@+id/pms_nav_expenses" android:icon="@drawable/ic_receipt_24" android:title="Expense" />
     <item android:id="@+id/pms_nav_purchase" android:icon="@drawable/ic_pms_purchase_24" android:title="Purchase" />
-    <item android:id="@+id/pms_nav_vendors" android:icon="@drawable/ic_person_24" android:title="Vendors" />
+    <item android:id="@+id/pms_nav_manpower" android:icon="@drawable/ic_person_24" android:title="Manpower" />
     <item android:id="@+id/pms_nav_reports" android:icon="@drawable/ic_pms_reports_24" android:title="Reports" />
 </menu>

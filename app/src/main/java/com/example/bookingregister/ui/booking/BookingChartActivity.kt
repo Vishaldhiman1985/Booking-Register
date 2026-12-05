@@ -630,9 +630,12 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         showPropertyMenuDialog(
             title = "Menu",
             subtitle = "Manage your hotel",
-            actions = listOf(
+            actions = listOfNotNull(
                 PropertyMenuAction("Organization", "Hotel name and contact") { showHotelDialog() },
                 PropertyMenuAction("Properties", "Rooms, billing and settings") { showPropertiesDialog() },
+                pmsNavigation?.let { nav ->
+                    PropertyMenuAction("Vendors", "Supplier accounts and statements") { nav.openVendors() }
+                },
                 PropertyMenuAction("Manage orders", "Restaurant orders") {
                     openFoodBilling(FoodBillingActivity.MODE_ACTIVE_ORDERS)
                 },

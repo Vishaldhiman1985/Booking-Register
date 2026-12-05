@@ -85,11 +85,12 @@ class PmsFooterNavigationTest {
                 { section, key, onSection -> TestPage(activity, section, key, onSection).also { pages.add(it) } })
             host.install()
             host.updateProperties(listOf(PmsPropertyChoice("a", "Kukoo's Nest"), PmsPropertyChoice("b", "Majestic Pines")))
-            assertEquals(listOf("Booking", "Expense", "Purchase", "Vendors", "Reports"),
+            assertEquals(listOf("Booking", "Expense", "Purchase", "Manpower", "Reports"),
                 (0 until host.footer.menu.size()).map { host.footer.menu.getItem(it).title.toString() })
             assertEquals(R.id.pms_nav_bookings, host.footer.selectedItemId)
             assertNull(host.selectedPropertyKey)
             assertTrue(host.propertySelector.text.toString().contains("All Properties"))
+            assertSame(menu, ribbon.getChildAt(0))
             assertSame(host.propertySelector, ribbon.getChildAt(ribbon.childCount - 1))
 
             // With multiple properties, opening an operational page does not silently pick one.
@@ -110,10 +111,16 @@ class PmsFooterNavigationTest {
             assertEquals("Purchase", finance.section)
             assertEquals(2, pages.size)
             finance.blocked = true
-            host.footer.selectedItemId = R.id.pms_nav_vendors
+            host.footer.selectedItemId = R.id.pms_nav_manpower
             assertEquals(R.id.pms_nav_purchase, host.footer.selectedItemId)
             finance.completeSave()
-            assertEquals(R.id.pms_nav_vendors, host.footer.selectedItemId)
+            assertEquals(R.id.pms_nav_manpower, host.footer.selectedItemId)
+            assertEquals("Manpower", finance.section)
+            assertEquals(2, pages.size)
+
+            // The global Menu opens the same Vendor workspace with Expense selected.
+            host.openVendors()
+            assertEquals(R.id.pms_nav_expenses, host.footer.selectedItemId)
             assertEquals("Vendors", finance.section)
             assertEquals(2, pages.size)
 
