@@ -2,7 +2,6 @@ package com.example.bookingregister.finance.pms
 
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -16,7 +15,6 @@ internal class PmsManpowerDirectory(
     private val employees: List<PmsPerson>,
     private val writable: Boolean,
     private val onAdd: () -> Unit,
-    private val onEdit: (PmsPerson) -> Unit,
     private val onOpen: (PmsPerson) -> Unit
 ) {
     private fun dp(value:Int)=(value*activity.resources.displayMetrics.density+.5f).toInt()
@@ -45,16 +43,17 @@ internal class PmsManpowerDirectory(
         parent.removeAllViews()
         parent.addView(row().apply {
             addView(column().apply {
-                addView(text("${employees.size} staff",20f,true))
-                addView(text("Staff · Attendance · Salary",12f,false,FinanceUi.muted))
+                addView(text("Staff directory",18f,true))
+                addView(text("${employees.size} staff · Attendance · Salary",12f,false,FinanceUi.muted))
             },LinearLayout.LayoutParams(0,-2,1f))
             if (writable) addView(text("+ Staff",14f,true,FinanceUi.green).apply {
                 setPadding(dp(14),dp(12),dp(6),dp(12))
+                isFocusable = true
                 setOnClickListener { onAdd() }
             })
         })
         parent.addView(gap(11))
-        if(employees.isEmpty())parent.addView(text("No staff yet. Tap + Staff to add your first employee.",14f))
+        if(employees.isEmpty())parent.addView(text(if (writable) "No staff yet. Tap + Staff to add your first employee." else "No staff recorded.",14f))
         val groups=employees.groupBy {
             when(it.department.trim().lowercase()) {
                 "administration"->"Management"
@@ -79,17 +78,14 @@ internal class PmsManpowerDirectory(
                         addView(text(employee.name,15f,true))
                         addView(text(employee.role.ifBlank { dept },12f,false,FinanceUi.muted))
                     },LinearLayout.LayoutParams(0,-2,1f))
-                    if (writable) addView(text("Edit",12f,true,accent).apply {
-                        setPadding(dp(12),dp(11),dp(10),dp(11))
-                        setOnClickListener { onEdit(employee) }
-                    })
                     addView(text("›",22f,false,0xFF617489.toInt()))
+                    isFocusable = true
+                    contentDescription = "Open staff profile: ${employee.name}, ${employee.role.ifBlank { dept }}"
                     setOnClickListener { onOpen(employee) }
                 })
                 parent.addView(gap(6))
             }
             parent.addView(gap(8))
         }
-        parent.addView(gap(80))
     }
 }

@@ -122,6 +122,7 @@ internal class PmsFinanceWorkspace(
         override fun handleOnBackPressed() {
             when {
                 section == "Manpower" && selectedEmployee != null -> selectedEmployee = null
+                section == "Manpower" && peopleMode != PeopleMode.STAFF -> peopleMode = PeopleMode.STAFF
                 section == "Vendors" && statementVendor != null -> statementVendor = null
                 section == mastersDestination -> { returnToFinanceSettings(); return }
                 section == "Fixed costs" -> { navigate(backFromContracts); return }
@@ -165,8 +166,9 @@ internal class PmsFinanceWorkspace(
     private var salaryReviewNeeded=false
     private var peopleJob:Job?=null
     private var peopleMonth=YearMonth.now().minusMonths(1)
-    private var peopleMode="Employees"
-    private var attendanceEmployee:String?=null
+    private enum class PeopleMode { STAFF, SALARIES, ADVANCES }
+    private var peopleMode = PeopleMode.STAFF
+    private var salaryLedgerMonth = YearMonth.now().minusMonths(1)
     private var section = initialSection
     private var snapshot: PmsLedgerSnapshot? = null
     private var listeners: List<ListenerRegistration> = emptyList()
@@ -333,7 +335,7 @@ internal class PmsFinanceWorkspace(
         mastersDestination = name.takeIf { fromMasters }
         if (name == "Fixed costs") backFromContracts = section
         consolidatedJob?.cancel();allReports=false;consolidatedData=null;consolidatedError=null
-        section=name;statementVendor=null;selectedEmployee=null;attendanceEmployee=null;peopleMode="Employees";duesOnly=false
+        section=name;statementVendor=null;selectedEmployee=null;peopleMode=PeopleMode.STAFF;duesOnly=false
         taxMode=false;taxJob?.cancel();bridgeMode=false;auditMode=false;bridgeJob?.cancel()
         if(name=="Purchase"){purchaseMode="Orders";orderFilterOpen=false}
         onSection(name);scroll.scrollTo(0,0)
@@ -346,7 +348,8 @@ internal class PmsFinanceWorkspace(
             return
         }
         if (section != name || duesOnly || taxMode || selectedEmployee != null || statementVendor != null ||
-            orderFilterOpen || purchaseMode == "Stock" || bridgeMode) navigate(name)
+            orderFilterOpen || purchaseMode == "Stock" || bridgeMode ||
+            (section == "Manpower" && peopleMode != PeopleMode.STAFF)) navigate(name)
         else onSection(name)
     }
 
@@ -411,7 +414,7 @@ internal class PmsFinanceWorkspace(
             taxSelected = null
             loadTaxEvidence()
         }
-        option(106, "Refresh accounts", retry)
+        option(106, "Refresh accounts", if (section == "Manpower") ::loadPeople else retry)
         option(109, "Departmental profitability review") {
             navigate("Business health")
             bridgeMode = true
@@ -501,7 +504,8 @@ internal class PmsFinanceWorkspace(
     private fun render() {
         val valid = sessionValid()
         financeReportScreen = null
-        val detail = valid && ((section == "Manpower" && selectedEmployee != null) ||
+        val manpowerAccounts = section == "Manpower" && selectedEmployee == null && peopleMode != PeopleMode.STAFF
+        val detail = valid && ((section == "Manpower" && (selectedEmployee != null || manpowerAccounts)) ||
             (section == "Vendors" && statementVendor != null) ||
             (section == "Purchase" && (purchaseMode == "Stock" || orderFilterOpen)) ||
             section == "Fixed costs" || (section == "Expenses" && duesOnly))
@@ -521,6 +525,7 @@ internal class PmsFinanceWorkspace(
             section == "Vendors" -> "Vendors"
             section == "Expenses" && !taxMode -> "Expenses"
             !detail && section == "Purchase" -> "Purchasing"
+            manpowerAccounts -> if (peopleMode == PeopleMode.SALARIES) "Salary payments" else "Staff advances"
             !detail && section == "Manpower" -> "Manpower"
             section == "Business health" -> "Reports"
             section == "Catalog" && section == mastersDestination -> "Global Catalog"
@@ -530,10 +535,16 @@ internal class PmsFinanceWorkspace(
         referenceHeader.visibility = if (showReferenceHeader) View.VISIBLE else View.GONE
         if (showReferenceHeader) {
             val catalogFromSettings = section == "Catalog" && section == mastersDestination
-            if (duesOnly || catalogFromSettings) referenceHeader.addView(financeTabLabel("‹", 26f, ink, bold = true).apply {
+            if (duesOnly || catalogFromSettings || manpowerAccounts) referenceHeader.addView(financeTabLabel("‹", 26f, ink, bold = true).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 contentDescription = "Back"
-                setOnClickListener { if (catalogFromSettings) returnToFinanceSettings() else { duesOnly = false; render() } }
+                setOnClickListener {
+                    when {
+                        catalogFromSettings -> returnToFinanceSettings()
+                        manpowerAccounts -> openManpowerAccounts(PeopleMode.STAFF)
+                        else -> { duesOnly = false; render() }
+                    }
+                }
             }, LinearLayout.LayoutParams(dp(38), dp(42)))
             val title = checkNotNull(referenceTitle)
             referenceHeader.addView(financeTabLabel(title, 21f, ink, bold = true).apply {
@@ -603,113 +614,51 @@ internal class PmsFinanceWorkspace(
         addView(button("›",false){change(value.plusMonths(1).coerceAtMost(YearMonth.now()))})
     }
 
-    private fun renderPeople(p:PmsPeopleSnapshot) {
-        val staff=section=="Manpower"
-        if(!staff){renderContracts(p);return}
-        if(staff&&selectedEmployee!=null&&peopleMode=="Employees"){
-            val employee=p.employees.firstOrNull{it.id==selectedEmployee}
-            if(employee!=null){renderEmployee(p,employee);return}
-            selectedEmployee=null
-        }
-        if(staff&&peopleMode=="Employees"&&selectedEmployee==null){
-            val directory = LinearLayout(host).apply { orientation = VERTICAL }
-            views.addView(directory)
-            PmsManpowerDirectory(host, p.employees, writable, onAdd = { employeeForm(null) },
-                onEdit = { editStaff(it) }, onOpen = { openEmployeeProfile(it) }).render(directory)
-            views.addView(row().apply{
-                listOf("Salary ledger","Advances").forEach{mode->addView(button(mode,false){peopleMode=mode;render()},LinearLayout.LayoutParams(0,-2,1f))}
-            })
-            return
-        }
-        views.addView(card().apply {
-            if(staff)addView(button("‹ Staff directory",false){peopleMode="Employees";selectedEmployee=null;attendanceEmployee=null;render()})
-            addView(label(if(staff)"Manpower & salary" else "Fixed recurring expenses",19f,true))
-            addView(monthSelector(peopleMonth){peopleMonth=it;render()})
-            addView(button("Refresh accounts",false){loadPeople()})
-            if(staff){
-                val tabs=row()
-                listOf("Employees","Salary ledger","Advances").forEach { t->tabs.addView(button(t,peopleMode==t){peopleMode=t;render()},LinearLayout.LayoutParams(0,-2,1f)) }
-                addView(tabs)
-                if(writable&&peopleMode=="Employees")addView(button("+ Add employee"){employeeForm(null)})
-            }else if(writable)addView(button("+ Add recurring expense"){contractForm(null)})
-        })
-        if(staff&&peopleMode=="Advances"){
-            for(a in p.advances.sortedByDescending{it.date})views.addView(card().apply {
-                addView(label(a.name+" · "+money(a.amount),16f,true));addView(label("${a.date} · ${a.method} · Unallocated ${money(a.available)}",13f))
-            })
-            if(p.advances.isEmpty())views.addView(label("No advances recorded",14f,color=muted))
-            return
-        }
-        if(staff&&peopleMode=="Employees"){
-            for(e in p.employees.filter{it.id==selectedEmployee}.sortedBy{it.name.lowercase()})views.addView(card().apply {
-                val term=e.term(peopleMonth)
-                addView(label(e.name,18f,true));addView(label("${e.role} · ${e.department} · Joined ${e.joined}",13f))
-                if(e.exit!=null)addView(label("Last working day ${e.exit}",13f))
-                if(e.exitReview!=null)addView(label("Approved company exit benefit · ${e.exitReview.companyDays} days · ${money(e.exitReview.companyAmount)}",13f,true))
-                
-                if(term!=null)addView(label("Monthly salary ${money(term.monthly)} · Pay day ${term.payDay} · Credits ${term.rest}",14f))
-                if(writable){
-                    addView(button("Staff actions  ⋮",false){
-                        val actions=mutableListOf<Pair<String,()->Unit>>()
-                        if(e.exitReview==null)actions.add("Review final settlement" to {exitReviewForm(e,p)})
-                        if(e.exit==null){actions.add("Revise salary terms" to {employeeForm(e)});actions.add("Record last working day" to {exitForm(e)})}
-                        actions.add("Record salary advance" to {advanceForm(e)});actions.add("Add bonus" to {bonusForm(e)})
-                        AlertDialog.Builder(host).setTitle(e.name).setItems(actions.map{it.first}.toTypedArray()){_,i->actions[i].second()}.show()
-                    })
-                    if(term!=null&&p.charges.none{it.sourceId==e.id&&it.period==peopleMonth&&it.kind=="SALARY"}){
-                        val draft=p.salaryDrafts.firstOrNull{it.sourceId==e.id&&it.period==peopleMonth}
-                        if(draft!=null)addView(label("Unissued salary draft · ${money(draft.gross)}",13f,true))
-                        addView(button(if(draft==null)"Prepare salary draft" else "Review / revise salary draft"){salaryForm(e,term)})
-                        if(draft!=null)addView(button("Issue saved salary bill",false){salaryForm(e,term,true)})
-                    }
-                }
-                val issued=p.charges.filter{it.sourceId==e.id}
-                p.bonuses.filter{it.sourceId==e.id&&it.period==peopleMonth}.forEach{b->
-                    addView(label("${b.date} · ${b.title} · ${money(b.amount)}"+if(b.active)"" else " · Cancelled",13f))
-                    if(writable&&b.active&&issued.none{it.period==b.period})addView(button("Cancel bonus",false){voidBonusForm(b)})
-                }
-                val due=issued.sumOf{it.due}
-                addView(label("Outstanding salary ${money(due)}",14f,true))
-                val bank=FinanceLeaveBankPolicy.balance(p.leaveMonths(e))
-                addView(label("Company leave bank · unused ${bank.unused} · unresolved ${bank.unresolvedExtra} days",13f))
-                addView(label("Only complete attendance months count; statutory leave is separate.",12f,color=muted))
-                addView(button(if(attendanceEmployee==e.id)"Hide attendance" else "Attendance",false){
-                    attendanceEmployee=if(attendanceEmployee==e.id)null else e.id;render()
+    private fun openManpowerAccounts(mode: PeopleMode) {
+        selectedEmployee = null
+        peopleMode = mode
+        scroll.scrollTo(0, 0)
+        render()
+    }
+
+    private fun renderPeople(p: PmsPeopleSnapshot) {
+        if (section != "Manpower") { renderContracts(p); return }
+        val employee = p.employees.firstOrNull { it.id == selectedEmployee }
+        if (employee != null) { renderEmployee(p, employee); return }
+        selectedEmployee = null
+        val accounts = PmsManpowerAccounts(host)
+        when (peopleMode) {
+            PeopleMode.STAFF -> {
+                views.addView(accounts.overview(p, salaryLedgerMonth,
+                    onSalaries = { openManpowerAccounts(PeopleMode.SALARIES) },
+                    onAdvances = { openManpowerAccounts(PeopleMode.ADVANCES) }))
+                val directory = LinearLayout(host).apply { orientation = VERTICAL }
+                views.addView(directory)
+                PmsManpowerDirectory(host, p.employees, writable,
+                    onAdd = { employeeForm(null) }, onOpen = { openEmployeeProfile(it) }).render(directory)
+            }
+            PeopleMode.SALARIES -> accounts.salaryPayments(views, p, salaryLedgerMonth, writable,
+                changeMonth = { salaryLedgerMonth = it; render() },
+                pay = ::peoplePayment,
+                open = { charge ->
+                    val staff = p.employees.firstOrNull { it.id == charge.sourceId }
+                    if (staff != null && charge.kind == "SALARY" && employeeMonthAvailable(staff, charge.period)) {
+                        openEmployeeProfile(staff, 4, charge.period)
+                    } else personStatement(p, charge.sourceId, charge.name)
                 })
-                if(attendanceEmployee==e.id)attendanceCalendar(this,e,p)
-                addView(button("Employee statement",false){personStatement(p,e.id,e.name)})
-            })
-        }
-        if(!staff){
-            for(c in p.contracts.sortedBy{it.name.lowercase()})views.addView(card().apply{
-                val t=c.term(peopleMonth)
-                addView(label(c.name,17f,true));addView(label(catalog.expense.findType(c.typeCode)?.second?.name ?: c.typeCode,13f))
-                if(t!=null)addView(label("${money(t.amount)} / month · Due day ${t.day} · ${t.mode}",14f))
-                if(c.lastMonth!=null)addView(label("Ends after ${c.lastMonth}",13f))
-                if(writable){if(c.lastMonth==null){
-                    addView(button("Revise future terms",false){contractForm(c)})
-                    addView(button("End recurring expense",false){contractEnd(c)})
-                }
-                    if(t!=null&&p.charges.none{it.sourceId==c.id&&it.period==peopleMonth})addView(button("Issue monthly expense"){fixedIssue(c,t)})}
-                addView(button("Expense statement",false){personStatement(p,c.id,c.name)})
-            })
-        }
-        if(!staff||peopleMode=="Salary ledger"){
-            val charges=p.charges.filter { (if(staff)it.kind in listOf("SALARY","EXIT_BENEFIT") else it.kind in listOf("FIXED","LEASE_TAX"))&&it.period==peopleMonth }
-            views.addView(card().apply {
-                addView(label("Issued ${money(charges.sumOf{it.gross})}",18f,true))
-                addView(label("Outstanding ${money(charges.sumOf{it.due+it.governmentDue})}",15f,true,red))
-            })
-            for(c in charges.sortedBy{it.name.lowercase()}) views.addView(card().apply {
-                addView(label(c.name+(if(c.isTax)" · ${c.taxMode}" else "")+" · "+money(c.gross),17f,true))
-                addView(label("Payee due ${money(c.due)} · Settled ${money(c.paid)}",14f))
-                if(c.allocated>0)addView(label("Advance applied ${money(c.allocated)}",13f))
-                if(c.government>0)addView(label("RCM due ${money(c.governmentDue)}",14f,true))
-                if(writable&&c.due>0)addView(button(if(c.isTax)"Record landlord GST payment" else "Record payment"){peoplePayment(c,false)})
-                if(writable&&c.governmentDue>0)addView(button("Record RCM payment",false){peoplePayment(c,true)})
-            })
+            PeopleMode.ADVANCES -> accounts.advances(views, p) { advance ->
+                val staff = p.employees.firstOrNull { it.id == advance.sourceId }
+                val period = YearMonth.from(advance.date)
+                if (staff != null && employeeMonthAvailable(staff, period)) {
+                    openEmployeeProfile(staff, 1, period)
+                } else personStatement(p, advance.sourceId, advance.name)
+            }
         }
     }
+
+    private fun employeeMonthAvailable(employee: PmsPerson, period: YearMonth): Boolean =
+        period >= YearMonth.from(employee.joined) && period <= minOf(YearMonth.now(),
+            employee.exit?.let { YearMonth.from(it) } ?: YearMonth.now())
 
     private fun simpleLine(parent:LinearLayout,left:String,right:String,color:Int=ink){
         parent.addView(row().apply{
@@ -719,12 +668,11 @@ internal class PmsFinanceWorkspace(
         })
     }
 
-    private fun openEmployeeProfile(employee: PmsPerson, tab: Int = 0) {
+    private fun openEmployeeProfile(employee: PmsPerson, tab: Int = 0, period: YearMonth = YearMonth.now()) {
         if (section != "Manpower") navigate("Manpower")
         selectedEmployee = employee.id
-        peopleMode = "Employees"
         employeeTab = tab
-        peopleMonth = YearMonth.now().coerceAtLeast(YearMonth.from(employee.joined))
+        peopleMonth = period.coerceAtLeast(YearMonth.from(employee.joined))
         employee.exit?.let { peopleMonth = minOf(peopleMonth, YearMonth.from(it)) }
         scroll.scrollTo(0, 0)
         render()
@@ -788,7 +736,7 @@ internal class PmsFinanceWorkspace(
                 contentDescription = "Back"
                 setOnClickListener { selectedEmployee = null; scroll.scrollTo(0, 0); render() }
             }, LinearLayout.LayoutParams(dp(35), dp(43)))
-            addView(FinanceUi.label(host, "Salary", 20f, true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(FinanceUi.label(host, "Staff profile", 20f, true), LinearLayout.LayoutParams(0, -2, 1f))
             if (writable) addView(FinanceUi.label(host, "Edit Staff", 13f, true, teal).apply {
                 setPadding(dp(8), dp(10), dp(8), dp(10))
                 setOnClickListener { editStaff(e) }
