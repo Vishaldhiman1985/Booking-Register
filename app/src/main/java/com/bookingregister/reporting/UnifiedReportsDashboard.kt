@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -14,7 +13,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.AdapterView
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -25,12 +23,13 @@ import com.example.bookingregister.finance.dev.FinanceUi
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.max
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 
 internal class FinanceReportSelection(var grain: Grain = Grain.MONTH, var anchor: LocalDate? = null,
                                       var property: String? = null, var scrollY: Int = 0)
@@ -57,7 +56,7 @@ internal object FinanceReportFormat {
             n >= 1000 -> 1000.0 to "K"
             else -> 1.0 to ""
         }
-        val rounded = BigDecimal.valueOf(n / factor).setScale(if (suffix.isEmpty()) 2 else 1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+        val rounded = BigDecimal.valueOf(n / factor).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
         return (if (value < 0) "−" else "") + "₹" + rounded + suffix
     }
 }
@@ -170,15 +169,25 @@ internal class UnifiedReportsDashboard(
         val body=col().apply { setPadding(0,dp(4),0,dp(12)) }
         val scroll=ScrollView(activity).apply { isFillViewport=true; addView(body); clipToPadding=false }
         container.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        val labels=result.points.map { dateLabel(it.date,grain) }
+        val labels=result.points.map { point ->
+            point.date.format(DateTimeFormatter.ofPattern(when(grain) {
+                Grain.YEAR -> "MMM"
+                Grain.WEEK -> "EEE"
+                else -> "d"
+            }, Locale.ENGLISH))
+        }
+        val dates=result.points.map { point ->
+            point.date.format(DateTimeFormatter.ofPattern(if(grain==Grain.YEAR)"MMM yyyy" else "d MMM yyyy",Locale.ENGLISH))
+        }
         val total=result.totals
         fun health(title:String,summary:FinanceHealth,select:(FinanceReportTotals)->FinanceHealth) {
             val values=result.points.map { select(it.totals) }
             add(body,card().apply {
                 addView(text(title,17f,true))
                 addView(row().apply {
-                    val tiles=listOf(Triple(profitLabel,summary.difference,if((summary.difference?:0)<0)expenseColor else revenueColor),
-                        Triple("Revenue",summary.revenue,revenueColor), Triple("Expenses",summary.expense,expenseColor))
+                    val tiles=listOf(Triple("Revenue",summary.revenue,revenueColor),
+                        Triple("Expense",summary.expense,expenseColor),
+                        Triple(profitLabel,summary.difference,if((summary.difference?:0)<0)expenseColor else revenueColor))
                     tiles.forEach { (label,amount,color) ->
                         addView(col().apply {
                             addView(text(label,11f,true,muted).apply { gravity=Gravity.CENTER })
@@ -189,8 +198,8 @@ internal class UnifiedReportsDashboard(
                         },LinearLayout.LayoutParams(0,-2,1f))
                     }
                 })
-                plot(this,labels,listOf(FinancePlotSeries("Revenue",revenueColor,values.map { moneyValue(it.revenue) }),
-                    FinancePlotSeries("Expenses",expenseColor,values.map { moneyValue(it.expense) }),
+                plot(this,labels,dates,listOf(FinancePlotSeries("Revenue",revenueColor,values.map { moneyValue(it.revenue) }),
+                    FinancePlotSeries("Expense",expenseColor,values.map { moneyValue(it.expense) }),
                     FinancePlotSeries(profitLabel,differenceColor,values.map { moneyValue(it.difference) })))
             })
         }
@@ -201,19 +210,19 @@ internal class UnifiedReportsDashboard(
         add(body,card().apply {
             addView(text("Expenses made to earn ₹100 in room revenue",16f,true))
             addView(text(FinanceReportFormat.rupees(total.roomOperations.per100),25f,true,expenseColor))
-            plot(this,labels,listOf(FinancePlotSeries("Room expense per ₹100",expenseColor,result.points.map { ratioValue(it.totals.roomOperations.per100) })))
+            plot(this,labels,dates,listOf(FinancePlotSeries("Room expense per ₹100",expenseColor,result.points.map { ratioValue(it.totals.roomOperations.per100) })))
             addView(text("Direct room operations only · Excludes kitchen, services, lease and shared costs.",11f,false,muted))
         })
         add(body,text("Kitchen Expenses",19f,true),5)
         add(body,card().apply {
             addView(text("Overall Kitchen Expenses",16f,true))
             addView(text(FinanceReportFormat.money(total.kitchen.expense),25f,true,expenseColor))
-            plot(this,labels,listOf(FinancePlotSeries("Kitchen expenses",expenseColor,result.points.map { moneyValue(it.totals.kitchen.expense) })))
+            plot(this,labels,dates,listOf(FinancePlotSeries("Kitchen expenses",expenseColor,result.points.map { moneyValue(it.totals.kitchen.expense) })))
         })
         add(body,card().apply {
             addView(text("Expenses made to earn ₹100 in the Kitchen",16f,true))
             addView(text(FinanceReportFormat.rupees(total.kitchen.per100),25f,true,expenseColor))
-            plot(this,labels,listOf(FinancePlotSeries("Kitchen expense per ₹100",expenseColor,result.points.map { ratioValue(it.totals.kitchen.per100) })))
+            plot(this,labels,dates,listOf(FinancePlotSeries("Kitchen expense per ₹100",expenseColor,result.points.map { ratioValue(it.totals.kitchen.per100) })))
         },0)
         if(model.recordedBasis) add(body,text("Posted bill dates · Zero means no recorded bills during a covered period. Not a statement of stock consumption or accrued costs.",11f,false,muted),0)
         val restore=selection.scrollY
@@ -221,13 +230,9 @@ internal class UnifiedReportsDashboard(
         scroll.setOnScrollChangeListener { _,_,y,_,_ -> selection.scrollY=y }
     }
 
-    private fun plot(parent: LinearLayout, labels: List<String>, series: List<FinancePlotSeries>) {
-        val chart=FinanceLabelledPlot(activity,labels,series)
-        val holder=HorizontalScrollView(activity).apply {
-            isFillViewport=true; isHorizontalScrollBarEnabled=true
-            addView(chart,android.widget.FrameLayout.LayoutParams(dp(max(290,70*labels.size+60)),dp(206)))
-        }
-        parent.addView(holder,LinearLayout.LayoutParams(-1,dp(218)))
+    private fun plot(parent: LinearLayout, labels: List<String>, dates: List<String>, series: List<FinancePlotSeries>) {
+        val chart=FinanceLabelledPlot(activity,labels,series,dates)
+        parent.addView(chart,LinearLayout.LayoutParams(-1,dp(218)))
         if(series.size>1)parent.addView(row().apply {
             series.forEach { s ->
                 addView(text("● ${s.label}",11f,true,s.color).apply { gravity=Gravity.CENTER },
@@ -237,92 +242,142 @@ internal class UnifiedReportsDashboard(
     }
 }
 
-/** Same line/point presentation as Booking Register, with positive/negative scale, all
- * point labels and scrollable dates. Labels are shifted vertically to avoid collisions. */
+/** A shared, zero-inclusive monetary axis. Round steps keep comparisons intuitive;
+ * negative profit/loss uses the same scale as revenue and expense. */
+internal data class FinanceAxisScale(val low: Double, val high: Double, val ticks: List<Double>) {
+    companion object {
+        fun forValues(values: List<Double>): FinanceAxisScale {
+            val finite=values.filter { it.isFinite() }
+            val min=minOf(0.0,finite.minOrNull() ?: 0.0)
+            val max=maxOf(0.0,finite.maxOrNull() ?: 0.0)
+            if(min==0.0 && max==0.0) return FinanceAxisScale(0.0,1.0,listOf(0.0,.25,.5,.75,1.0))
+            val desired=((max-min)/4.0).coerceAtLeast(.01)
+            val magnitude=10.0.pow(floor(log10(desired)))
+            val step=listOf(1.0,2.0,2.5,5.0,10.0).first { it*magnitude>=desired }*magnitude
+            val first=floor(min/step).toInt()
+            val last=ceil(max/step).toInt()
+            val ticks=(first..last).map { it*step }
+            return FinanceAxisScale(ticks.first(),ticks.last(),ticks)
+        }
+    }
+}
+
+/** Show as many dates as fit, retaining the first and last and the regular
+ * five-day rhythm of the Booking Register monthly revenue chart. */
+internal fun financeXAxisIndices(count: Int, width: Float, minimumSpacing: Float): List<Int> {
+    if(count<=0) return emptyList()
+    if(count==1) return listOf(0)
+    val spacing=width/(count-1)
+    val step=maxOf(if(count>12)5 else 1,ceil(minimumSpacing/spacing.coerceAtLeast(.01f)).toInt())
+    val indices=(0 until count step step).toMutableList()
+    if(indices.last()!=count-1) {
+        if(indices.size>1 && (count-1-indices.last())*spacing<minimumSpacing) indices.removeAt(indices.lastIndex)
+        indices.add(count-1)
+    }
+    return indices
+}
+
+/** Booking Register-style trend charts: numeric axis labels, unobstructed lines,
+ * sparse date ticks, and exact amounts on demand. Missing periods split paths. */
 internal class FinanceLabelledPlot(private val activity:Activity, private val labels:List<String>,
-                                   private val series:List<FinancePlotSeries>):View(activity) {
+                                   private val series:List<FinancePlotSeries>,
+                                   private val dates:List<String> = labels):View(activity) {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     private fun sp(n:Float)=n*resources.displayMetrics.scaledDensity
+    private val scale=FinanceAxisScale.forValues(series.flatMap { it.values }.mapNotNull { it?.rupees })
+    private val axisLabels=scale.ticks.map { FinanceReportFormat.compact(it) }
     private var picked=0
     init {
         isClickable=true; isFocusable=true
         contentDescription=labels.indices.joinToString("; "){i ->
-            labels[i]+": "+series.joinToString(", "){s -> s.label+" "+(s.values[i]?.exact ?: "unavailable")}
+            dates[i]+": "+series.joinToString(", "){s -> s.label+" "+(s.values[i]?.exact ?: "unavailable")}
         }
     }
-    private fun x(i:Int)=if(labels.size<=1)width/2f else dp(47)+(width-dp(94))*(i.toFloat()/(labels.size-1))
+    private fun plotLeft():Float {
+        paint.textSize=sp(10f);paint.typeface=Typeface.DEFAULT
+        return (axisLabels.maxOfOrNull { paint.measureText(it) } ?: 0f)+dp(9)
+    }
+    private fun plotRight():Float {
+        paint.textSize=sp(10f);paint.typeface=Typeface.DEFAULT
+        return width-(labels.maxOfOrNull { paint.measureText(it)/2 } ?: 0f)-dp(4)
+    }
+    private fun x(i:Int,left:Float,right:Float)=if(labels.size<=1)(left+right)/2f
+        else left+(right-left)*i.toFloat()/(labels.size-1)
     override fun onDraw(canvas:Canvas) {
         super.onDraw(canvas)
         if(labels.isEmpty())return
-        val values=series.flatMap { it.values }.filterNotNull().map{it.rupees}
-        val left=dp(16).toFloat(); val right=width-dp(16).toFloat()
-        val top=dp(25).toFloat(); val bottom=height-dp(38).toFloat()
+        val left=plotLeft();val right=plotRight()
+        val top=dp(18).toFloat();val bottom=height-dp(26).toFloat()
         if(bottom<=top||right<=left)return
-        val min= minOf(0.0,values.minOrNull() ?: 0.0)
-        val max= maxOf(1.0,values.maxOrNull() ?: 1.0)
-        val padding=(max-min)*0.10
-        val low=if(min<0)min-padding else 0.0
-        val high=max+padding
-        fun y(v:Double)=bottom-((v-low)/(high-low)*(bottom-top)).toFloat()
-        paint.style=Paint.Style.FILL; paint.strokeWidth=dp(1).toFloat(); paint.color=gridColor
-        for (i in 0..3) {
-            val line=top+(bottom-top)*i/3
+        fun y(v:Double)=bottom-((v-scale.low)/(scale.high-scale.low)*(bottom-top)).toFloat()
+
+        paint.style=Paint.Style.FILL;paint.strokeWidth=dp(1).toFloat()
+        paint.textSize=sp(10f);paint.textAlign=Paint.Align.RIGHT
+        val centeredBaseline=-(paint.ascent()+paint.descent())/2f
+        scale.ticks.forEachIndexed { i,tick ->
+            val line=y(tick)
+            paint.color=if(tick==0.0)muted else gridColor
+            if(tick==0.0 && scale.low<0) paint.pathEffect=DashPathEffect(floatArrayOf(dp(4).toFloat(),dp(3).toFloat()),0f)
             canvas.drawLine(left,line,right,line,paint)
+            paint.pathEffect=null
+            paint.color=muted
+            canvas.drawText(axisLabels[i],left-dp(5),line+centeredBaseline,paint)
         }
-        paint.color=muted;paint.pathEffect=DashPathEffect(floatArrayOf(dp(4).toFloat(),dp(3).toFloat()),0f)
-        canvas.drawLine(left,y(0.0),right,y(0.0),paint);paint.pathEffect=null
-        paint.textSize=sp(10f);paint.textAlign=Paint.Align.LEFT
-        canvas.drawText("0",left,y(0.0)-dp(3),paint)
+
         series.forEach { s ->
-            paint.color=s.color;paint.strokeWidth=dp(2).toFloat();paint.strokeJoin=Paint.Join.ROUND;paint.strokeCap=Paint.Cap.ROUND
-            val path=Path();var connected=false
+            // Draw contiguous runs, never joining missing data or filling across a gap.
+            val runs=mutableListOf<MutableList<Pair<Float,Float>>>()
+            var current:MutableList<Pair<Float,Float>>?=null
             s.values.forEachIndexed { i,v ->
-                if(v==null)connected=false else {
-                    if(connected)path.lineTo(x(i),y(v.rupees))else path.moveTo(x(i),y(v.rupees))
-                    connected=true
+                if(v==null || !v.rupees.isFinite()) current=null
+                else {
+                    val run=current ?: mutableListOf<Pair<Float,Float>>().also { runs.add(it);current=it }
+                    run.add(x(i,left,right) to y(v.rupees))
                 }
             }
-            paint.style=Paint.Style.STROKE;canvas.drawPath(path,paint);paint.style=Paint.Style.FILL
-            s.values.forEachIndexed { i,v -> if(v!=null)canvas.drawCircle(x(i),y(v.rupees),dp(3).toFloat(),paint) }
-        }
-        // At each date, preserve all numerical labels even if the lines coincide.
-        paint.textSize=sp(11f);paint.textAlign=Paint.Align.CENTER;paint.typeface=Typeface.DEFAULT_BOLD
-        val lineHeight=sp(13f).coerceAtLeast(dp(14).toFloat())
-        labels.indices.forEach { i ->
-            val ordered=series.mapNotNull { s -> s.values[i]?.let{Triple(s.color,it,y(it.rupees))} }.sortedBy { it.third }
-            var baselines=mutableListOf<Float>()
-            ordered.forEach { (_,_,pointY) -> baselines.add(maxOf(pointY-dp(7), (baselines.lastOrNull()?.plus(lineHeight) ?: dp(13).toFloat()))) }
-            val endLimit=bottom+dp(12)
-            if(baselines.isNotEmpty() && baselines.last()>endLimit) {
-                val delta=baselines.last()-endLimit
-                baselines=baselines.map{it-delta}.toMutableList()
-            }
-            ordered.forEachIndexed { index,(color,v,pointY) ->
-                val label=FinanceReportFormat.compact(v.rupees)
-                val baseline=baselines[index]
-                val tx=x(i).coerceIn(paint.measureText(label)/2+dp(2),width-paint.measureText(label)/2-dp(2))
-                if(abs(baseline-(pointY-dp(7)))>dp(5)) {
-                    paint.color=color;paint.alpha=100;paint.strokeWidth=dp(1).toFloat()
-                    canvas.drawLine(x(i),pointY,tx,baseline-dp(3),paint);paint.alpha=255
+            runs.forEach { run ->
+                paint.color=s.color
+                if(run.size==1) {
+                    paint.style=Paint.Style.FILL
+                    canvas.drawCircle(run.first().first,run.first().second,dp(2).toFloat(),paint)
+                } else {
+                    val path=Path().apply {
+                        moveTo(run.first().first,run.first().second)
+                        run.drop(1).forEach { (px,py) -> lineTo(px,py) }
+                    }
+                    if(series.size==1) {
+                        val fill=Path(path).apply {
+                            lineTo(run.last().first,y(0.0))
+                            lineTo(run.first().first,y(0.0))
+                            close()
+                        }
+                        paint.style=Paint.Style.FILL;paint.alpha=18
+                        canvas.drawPath(fill,paint)
+                        paint.alpha=255
+                    }
+                    paint.style=Paint.Style.STROKE;paint.strokeWidth=dp(2).toFloat()
+                    paint.strokeJoin=Paint.Join.ROUND;paint.strokeCap=Paint.Cap.ROUND
+                    canvas.drawPath(path,paint)
+                    paint.style=Paint.Style.FILL
                 }
-                paint.color=Color.WHITE;paint.style=Paint.Style.STROKE;paint.strokeWidth=dp(3).toFloat()
-                canvas.drawText(label,tx,baseline,paint)
-                paint.style=Paint.Style.FILL;paint.color=color;canvas.drawText(label,tx,baseline,paint)
             }
-            if(ordered.isEmpty()){
-                paint.color=muted;canvas.drawText("—",x(i),(top+bottom)/2,paint)
-            }
-            paint.color=muted;paint.typeface=Typeface.DEFAULT;paint.textSize=sp(10f)
-            canvas.drawText(labels[i],x(i),height-dp(8).toFloat(),paint)
-            paint.typeface=Typeface.DEFAULT_BOLD;paint.textSize=sp(11f)
         }
-        paint.typeface=Typeface.DEFAULT
+
+        paint.color=muted;paint.textSize=sp(10f);paint.textAlign=Paint.Align.CENTER
+        val minSpacing=(labels.maxOfOrNull { paint.measureText(it) } ?: 0f)+dp(5)
+        financeXAxisIndices(labels.size,right-left,minSpacing).forEach { i ->
+            canvas.drawText(labels[i],x(i,left,right),height-dp(8).toFloat(),paint)
+        }
+        if(series.none { s -> s.values.any { it!=null && it.rupees.isFinite() } }) {
+            canvas.drawText("No recorded data",(left+right)/2,(top+bottom)/2,paint)
+        }
     }
 
     override fun onTouchEvent(event:MotionEvent):Boolean {
         if(event.action==MotionEvent.ACTION_UP&&labels.isNotEmpty()) {
-            picked=labels.indices.minByOrNull { abs(x(it)-event.x) } ?: 0
+            val left=plotLeft();val right=plotRight()
+            picked=labels.indices.minByOrNull { abs(x(it,left,right)-event.x) } ?: 0
             performClick()
         }
         return true
@@ -330,7 +385,7 @@ internal class FinanceLabelledPlot(private val activity:Activity, private val la
     override fun performClick():Boolean {
         super.performClick()
         if(labels.isEmpty())return false
-        AlertDialog.Builder(activity).setTitle(labels[picked]).setMessage(series.joinToString("\n"){s ->
+        AlertDialog.Builder(activity).setTitle(dates[picked]).setMessage(series.joinToString("\n"){s ->
             "${s.label}: ${s.values[picked]?.exact ?: "Unavailable"}"
         }).setPositiveButton("Close",null).show()
         return true

@@ -28,7 +28,7 @@ class FinanceReportsDashboardTest {
     }
     private fun all(view:View):List<View> = listOf(view)+if(view is ViewGroup)(0 until view.childCount).flatMap{all(view.getChildAt(it))}else emptyList()
 
-    @Test fun sixCardsAndTwelveLabeledCurvesUseOnePeriodWithoutOccupancyReports() {
+    @Test fun sixCardsAndTwelveCurvesUseOnePeriodWithoutOccupancyReports() {
         Robolectric.buildActivity(Host::class.java).setup().use { c ->
             val host=c.get()
             val root=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL}
@@ -42,11 +42,18 @@ class FinanceReportsDashboardTest {
                 "Expenses made to earn ₹100 in room revenue","Overall Kitchen Expenses","Expenses made to earn ₹100 in the Kitchen")
             assertTrue(titles.containsAll(expected))
             assertFalse(titles.any{it.contains("occupied room",true)||it.contains("room night",true)})
+            val firstHeading=titles.indexOf("Overall Business Health")
+            assertEquals("Revenue",titles[firstHeading+1])
+            assertEquals("Expense",titles[firstHeading+3])
+            assertTrue(titles[firstHeading+5].startsWith("Profit/Loss"))
             val charts=all(root).filterIsInstance<FinanceLabelledPlot>()
             assertEquals(6,charts.size)
             for (chart in charts.take(3)) {
+                val description=chart.contentDescription.toString()
+                assertTrue(description.indexOf("Revenue")<description.indexOf("Expense"))
+                assertTrue(description.indexOf("Expense")<description.indexOf("Profit/Loss"))
                 assertTrue(chart.contentDescription.contains("Revenue"))
-                assertTrue(chart.contentDescription.contains("Expenses"))
+                assertTrue(chart.contentDescription.contains("Expense"))
                 assertTrue(chart.contentDescription.contains("Profit/Loss"))
             }
             val annual=all(root).filterIsInstance<TextView>().first{it.text.toString()=="Annual"}
@@ -54,8 +61,8 @@ class FinanceReportsDashboardTest {
             assertEquals(Grain.YEAR,selection.grain)
             val newCharts=all(root).filterIsInstance<FinanceLabelledPlot>()
             assertEquals(6,newCharts.size)
-            assertTrue(newCharts.first().contentDescription.contains("Apr:"))
-            assertTrue(newCharts.first().contentDescription.contains("May:"))
+            assertTrue(newCharts.first().contentDescription.contains("Apr 2025:"))
+            assertTrue(newCharts.first().contentDescription.contains("May 2025:"))
             val chart=newCharts.first()
             chart.measure(View.MeasureSpec.makeMeasureSpec(950,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(260,View.MeasureSpec.EXACTLY))
             chart.layout(0,0,950,260)
