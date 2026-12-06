@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.example.bookingregister.R
@@ -84,6 +85,45 @@ class PmsManpowerAccountsTest {
             assertEquals(listOf("salary", "advances"), events)
             val empty = accounts.overview(snapshot.copy(charges = emptyList()), month, {}, {})
             assertTrue(empty.texts().any { it.text.toString() == "No bills issued · Nov 2026" })
+        }
+    }
+
+    @Test fun overviewCardsHaveVisibleMeasuredBoundsInsideTheManpowerScrollView() {
+        Robolectric.buildActivity(TestActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            fun dp(n: Int) = (n * activity.resources.displayMetrics.density + .5f).toInt()
+            val scroll = ScrollView(activity).apply { isFillViewport = true }
+            val page = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(4), dp(14), dp(12))
+            }
+            val accounts = PmsManpowerAccounts(activity)
+            val overview = accounts.overview(snapshot, month, {}, {})
+            page.addView(overview)
+            PmsManpowerDirectory(activity, snapshot.employees, true, {}, {}).render(
+                LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }.also { page.addView(it) })
+            scroll.addView(page)
+            activity.setContentView(scroll)
+            val width = dp(360)
+            val height = dp(640)
+            scroll.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+            scroll.layout(0, 0, width, height)
+
+            val titleViews = listOf("Salary payments", "Staff advances").map { title ->
+                overview.texts().single { it.text.toString() == title }
+            }
+            titleViews.forEach { title ->
+                assertTrue("Title must occupy visible space: ${title.text}", title.isShown && title.height > 0 && title.width > 0)
+                val tile = generateSequence(title as View?) { it.parent as? View }.first { it.isClickable }
+                assertTrue("Card must not collapse: ${title.text}", tile.height >= dp(112) && tile.width > 0)
+            }
+            assertTrue("Summary must have a nonzero height", overview.height >= dp(128))
+            val salaryBounds = IntArray(2)
+            val staffBounds = IntArray(2)
+            titleViews[0].getLocationOnScreen(salaryBounds)
+            page.texts().single { it.text.toString() == "Staff directory" }.getLocationOnScreen(staffBounds)
+            assertTrue("Account cards must be above directory", salaryBounds[1] < staffBounds[1])
         }
     }
 

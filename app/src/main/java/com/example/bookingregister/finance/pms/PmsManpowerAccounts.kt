@@ -69,17 +69,20 @@ internal class PmsManpowerAccounts(private val host: AppCompatActivity) {
             else "Due on issued bills · $period"
         addView(row().apply {
             gravity = Gravity.TOP
+            // In a wrap-content ScrollView, MATCH_PARENT tile heights can collapse the entire row.
+            // Let each card measure its actual content before the vertical parent computes its height.
             addView(tile("Salary payments", money(salary.due), salaryDetail,
-                Color.rgb(253, 237, 238), red, onSalaries), LinearLayout.LayoutParams(0, -1, 1f))
+                Color.rgb(253, 237, 238), red, onSalaries), LinearLayout.LayoutParams(0, -2, 1f))
             addView(View(host), LinearLayout.LayoutParams(dp(8), 1))
             addView(tile("Staff advances", money(advance.available), "Not yet adjusted · All dates",
-                Color.rgb(255, 247, 230), amber, onAdvances), LinearLayout.LayoutParams(0, -1, 1f))
-        })
+                Color.rgb(255, 247, 230), amber, onAdvances), LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2))
         addView(gap(16))
     }
 
     private fun tile(title: String, amount: String, detail: String, fill: Int, color: Int, open: () -> Unit) =
         card(fill, fill).apply {
+            minimumHeight = dp(112)
             addView(row().apply {
                 addView(text(title, 13f, true), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(text("›", 20f, true, color))
