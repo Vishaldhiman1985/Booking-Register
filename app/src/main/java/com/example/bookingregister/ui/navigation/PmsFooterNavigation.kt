@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
@@ -218,11 +217,7 @@ internal class PmsFooterNavigation(
             R.id.pms_nav_expenses -> requestFinance("Expenses")
             R.id.pms_nav_purchase -> requestFinance("Purchase")
             R.id.pms_nav_manpower -> requestFinance("Manpower")
-            R.id.pms_nav_reports -> leaveCurrent {
-                currentSection = null
-                showPage(reportsPage())
-                markTab(id)
-            }
+            R.id.pms_nav_reports -> requestFinance("Business health")
         }
     }
 
@@ -304,34 +299,19 @@ internal class PmsFooterNavigation(
         back.isEnabled = true
     }
 
-    private fun reportsPage(): View = ScrollView(activity).apply {
-        isFillViewport = true
-        addView(LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(24))
-            addView(reportButton("Business health", "#ECF7F0", "#1F2A22") { requestFinance("Business health") })
-            addView(reportButton("Revenue", "#ECF7F0", "#1F2A22", openRevenue))
-            addView(reportButton("Occupancy", "#FFF6DF", "#2E2A17", openOccupancy))
-            addView(reportButton("Balance", "#FFF0EF", "#371F1F", openBalance))
-        }, FrameLayout.LayoutParams(-1, -2))
-    }
-
-    private fun reportButton(title: String, fill: String, foreground: String, action: () -> Unit) =
-        MaterialButton(activity).apply {
-            text = title
-            textSize = 16f
-            isAllCaps = false
-            minHeight = dp(64)
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setPadding(dp(20), 0, dp(20), 0)
-            setTextColor(Color.parseColor(foreground))
-            backgroundTintList = ColorStateList.valueOf(Color.parseColor(fill))
-            cornerRadius = dp(12)
-            strokeColor = ColorStateList.valueOf(Color.parseColor("#E3E6EA"))
-            strokeWidth = dp(1)
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
-            setOnClickListener { action() }
+    /** Original Booking Register reports stay reachable without going through Finance reports. */
+    fun openBookingReports() {
+        leaveCurrent {
+            AlertDialog.Builder(activity).setTitle("Booking Register reports")
+                .setItems(arrayOf("Revenue", "Occupancy", "Balance")) { _, index ->
+                    when (index) {
+                        0 -> openRevenue()
+                        1 -> openOccupancy()
+                        2 -> openBalance()
+                    }
+                }.setNegativeButton("Close", null).show()
         }
+    }
 
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density + 0.5f).toInt()
 }

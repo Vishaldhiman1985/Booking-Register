@@ -642,6 +642,11 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                         showFinanceMenu(nav, anchor)
                     }
                 },
+                pmsNavigation?.let { nav ->
+                    PropertyMenuAction("Booking reports", "Original revenue, occupancy and balance reports") {
+                        nav.openBookingReports()
+                    }
+                },
                 PropertyMenuAction("Manage orders", "Restaurant orders") {
                     openFoodBilling(FoodBillingActivity.MODE_ACTIVE_ORDERS)
                 },

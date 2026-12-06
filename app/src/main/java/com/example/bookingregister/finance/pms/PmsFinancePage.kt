@@ -11,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
 import com.bookingregister.reporting.RecordedLedger
+import com.bookingregister.reporting.FinanceReportSelection
 import com.bookingregister.reporting.ReportingScreen
 import com.bookingregister.reporting.PmsReportSource
 import com.bookingregister.reporting.PmsPeriodFacts
@@ -52,6 +53,7 @@ internal class PmsFinancePage(
     }
     private var loadJob: Job? = null
     private var consolidatedReport: ReportingScreen? = null
+    private val reportSelection = FinanceReportSelection()
     private val reportBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (consolidatedReport?.navigateBack() == true) return
@@ -230,7 +232,10 @@ internal class PmsFinancePage(
                 check(serverPropertyKeys() == serverKeys)
                 val ledgers = targets.associate { target ->
                     val store = PmsFinanceStore(hotelId, target.key, user)
-                    target.key to (store.reportSnapshot() to PmsPeopleSnapshot.decode(store.people("LIST", null)))
+                    val data=store.reportSnapshot()
+                    val people=PmsPeopleSnapshot.decode(store.people("LIST", null))
+                    check(people.reconciles()) { "Property accounts need reconciliation" }
+                    target.key to (data to people)
                 }
                 check(serverPropertyKeys() == serverKeys)
                 if (generation != version || !sessionValid()) return@launch
@@ -250,7 +255,6 @@ internal class PmsFinancePage(
                 val ledger = RecordedLedger(rows, today, names)
                 body.removeAllViews()
                 body.setPadding(dp(14), dp(8), dp(14), dp(8))
-                body.addView(label("Business health", 21f, ink, true))
                 if (named.isNotEmpty() && targets.size != choices.size)
                     body.addView(label("Active properties only. Select Legacy / Unassigned separately for those records.", 12f, muted))
                 body.addView(button("Refresh consolidated report").apply { setOnClickListener { load() } })
@@ -258,7 +262,7 @@ internal class PmsFinancePage(
                 body.addView(reportBody, LinearLayout.LayoutParams(-1, 0, 1f))
                 consolidatedReport = ReportingScreen(host, ReportingScreen.Snapshot(
                     emptyList(), emptyList(), names, recorded = ledger, pms = scoped, fixedPropertyScope = true
-                )).also { it.renderInto(reportBody) }
+                )).useSelection(reportSelection).also { it.renderInto(reportBody) }
                 reportBack.isEnabled = true
             } catch (error: Exception) {
                 if (error is CancellationException) throw error

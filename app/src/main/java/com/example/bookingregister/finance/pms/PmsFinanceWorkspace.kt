@@ -60,6 +60,7 @@ import com.bookingregister.reporting.PmsReportSource
 import com.bookingregister.reporting.RecordedBill
 import com.bookingregister.reporting.RecordedLedger
 import com.bookingregister.reporting.ReportingSample
+import com.bookingregister.reporting.FinanceReportSelection
 import com.bookingregister.reporting.ReportingScreen
 import com.example.bookingregister.ui.navigation.PmsFinanceMenuAction
 import com.google.android.material.button.MaterialButton
@@ -185,6 +186,7 @@ internal class PmsFinanceWorkspace(
     private var statementVendor: String? = null
     private var backFromContracts = "Expenses"
     private var financeReportScreen: ReportingScreen? = null
+    private val financeReportSelection = FinanceReportSelection()
     private var vendorCsvLauncher: ActivityResultLauncher<String>? = null
     private var vendorCsvContents: String? = null
     private var periodMode = "Month"
@@ -516,7 +518,7 @@ internal class PmsFinanceWorkspace(
             (section == "Vendors" && statementVendor != null) ||
             (section == "Purchase" && (purchaseMode == "Stock" || orderFilterOpen)) ||
             section == "Fixed costs" || (section == "Expenses" && duesOnly))
-        detailBack.isEnabled = detail || valid && (section == "Business health" || section == mastersDestination)
+        detailBack.isEnabled = detail || valid && ((section == "Business health" && (bridgeMode || allReports)) || section == mastersDestination)
         views.removeAllViews()
         scroll.visibility = View.VISIBLE
         reportContent.removeAllViews()
@@ -1506,9 +1508,14 @@ internal class PmsFinanceWorkspace(
             source=reportSource
             rows=recordedFinanceReportRows(catalog,property,data,p,today)
         }
+        if ((!allReports && !p.reconciles()) || (allReports && consolidatedData?.second?.values?.any { !it.second.reconciles() } == true)) {
+            views.addView(label("Property accounts need reconciliation. Refresh accounts before viewing reports.", 14f, color=muted))
+            return
+        }
         val ledger=RecordedLedger(rows,today,source.propertyNames)
         val report=ReportingScreen(host,ReportingScreen.Snapshot(emptyList(),emptyList(),source.propertyNames,
             recorded=ledger,pms=source,initialProperty=if(allReports)null else property, fixedPropertyScope = true))
+            .useSelection(financeReportSelection)
         financeReportScreen = report
         scroll.visibility = View.GONE
         reportContent.visibility = View.VISIBLE

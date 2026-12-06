@@ -138,17 +138,25 @@ class PmsFooterNavigationTest {
             assertEquals("Vendors", pages.last().section)
             assertEquals(listOf("a", "b"), propertyChanges)
 
+            // Reports now opens Finance directly in the existing workspace.
             host.footer.selectedItemId = R.id.pms_nav_reports
+            assertEquals("Business health", pages.last().section)
+            assertEquals("b", pages.last().key)
+            assertEquals(R.id.pms_nav_reports, host.footer.selectedItemId)
             assertFalse(descendants(frame).filterIsInstance<TextView>().any { it.text.toString() == "Reports" })
-            for (label in listOf("Revenue", "Occupancy", "Balance")) {
-                descendants(frame).filterIsInstance<TextView>().first { it.text.toString() == label }.performClick()
+            // Original Booking Register report callbacks remain available from the universal Menu.
+            for (index in 0..2) {
+                host.openBookingReports()
+                val picker = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+                val list = picker.listView!!
+                val item = list.adapter.getView(index, null, list)
+                assertEquals(listOf("Revenue", "Occupancy", "Balance")[index], (item as TextView).text.toString())
+                list.performItemClick(item, index, list.adapter.getItemId(index))
+                picker.dismiss()
             }
             assertEquals(1, revenue)
             assertEquals(1, occupancy)
             assertEquals(1, balance)
-            descendants(frame).filterIsInstance<TextView>().first { it.text.toString() == "Business health" }.performClick()
-            assertEquals("Business health", pages.last().section)
-            assertEquals("b", pages.last().key)
             menu.performClick()
             assertEquals(1, menuClicks)
             activity.onBackPressedDispatcher.onBackPressed()

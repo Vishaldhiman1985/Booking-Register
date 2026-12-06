@@ -18,12 +18,13 @@ object ReportingSample {
                 val nights=(length*rooms*(35+i%6*7)/100).coerceAtLeast(1)
                 val food=nights*(if(p==0)90000L else 78000L)
                 val roomSales=nights*(if(p==0)240000L else 210000L)
+                val services=nights*15000L
                 val payrollBudget=if(p==0)900000L else 450000L
                 val dailyStaff=if(p==0)10L else 5L
                 for(d in 1..length){
                     val occ=portion(nights.toLong(),d,length).toInt()
                     val f=portion(food,d,length);val r=portion(roomSales,d,length)
-                    days.add(Day(id,m.atDay(d),rooms,occ,r+f,f,true,dailyStaff,r,portion(payrollBudget,d,length)))
+                    days.add(Day(id,m.atDay(d),rooms,occ,r+f+portion(services,d,length),f,true,dailyStaff,r,portion(payrollBudget,d,length)))
                 }
                 fun cost(code:String,name:String,category:String,total:Long,kind:CostKind,group:ControlGroup?,kitchen:Boolean=false,basis:ComparisonBasis?=null){
                     // Allocate incurred costs over covered service days; preserve integer paise.
