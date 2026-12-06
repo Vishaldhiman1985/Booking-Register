@@ -2,7 +2,6 @@ package com.example.bookingregister.ui.navigation
 
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -10,7 +9,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -22,9 +21,22 @@ import com.google.android.material.navigation.NavigationBarView
 
 internal data class PmsPropertyChoice(val key: String, val label: String)
 
+/** Common accounting actions available from the permanent application Menu. */
+internal enum class PmsFinanceMenuAction(val title: String, val description: String, val entrySection: String = "Expenses") {
+    ACCOUNTING_RULES("Accounting Standards & Tax Rules", "CA proposals and accounting policy notes"),
+    MASTERS_SETTINGS("Masters and settings", "Catalog, vendors, staff and recurring expenses"),
+    AUDIT_REVIEW("Accounting review / CA records", "Recorded-source audit and evidence", "Business health"),
+    SAMPLE_REPORTS("Sample reports (demo)", "Explore reports with sample data"),
+    FIXED_COSTS("Fixed costs", "Recurring contracts and monthly obligations"),
+    TAX_EVIDENCE("Tax evidence register", "Tax documents and settlement evidence"),
+    REFRESH_ACCOUNTS("Refresh accounts", "Reload the selected property's accounts"),
+    DEPARTMENT_PROFITABILITY("Departmental profitability review", "Review departmental cost allocations", "Business health")
+}
+
 /** Page contract: navigate within the same mounted workspace and finish pending drafts before leaving. */
 internal interface PmsHostedPage {
     fun openSection(section: String)
+    fun openFinanceAction(action: PmsFinanceMenuAction)
     fun beforeLeave(action: () -> Unit)
 }
 
@@ -66,7 +78,6 @@ internal class PmsFooterNavigation(
         }
     }
 
-    private val ink = Color.parseColor("#202B39")
     private val muted = Color.parseColor("#596574")
     private val surface = Color.parseColor("#F7F8FA")
     private var installed = false
@@ -218,6 +229,38 @@ internal class PmsFooterNavigation(
     /** Vendors is opened from the persistent application Menu, never a second activity. */
     fun openVendors() = requestFinance("Vendors")
 
+    /** Global actions never guess a property or discard a pending stock draft. */
+    fun openFinanceAction(action: PmsFinanceMenuAction) {
+        leaveCurrent {
+            when {
+                selectedPropertyKey != null -> dispatchFinanceAction(action)
+                choices.size == 1 -> {
+                    applyProperty(choices.single().key)
+                    dispatchFinanceAction(action, remount = true)
+                }
+                choices.isEmpty() -> Toast.makeText(activity, "No properties available yet. Try again after sync.", Toast.LENGTH_SHORT).show()
+                else -> {
+                    val available = choices.toList()
+                    AlertDialog.Builder(activity).setTitle("Select property for ${action.title}")
+                        .setItems(available.map { it.label }.toTypedArray()) { _, index ->
+                            val key = available[index].key
+                            if (choices.none { it.key == key }) return@setItems
+                            leaveCurrent {
+                                applyProperty(key)
+                                dispatchFinanceAction(action, remount = true)
+                            }
+                        }
+                        .setNegativeButton("Cancel", null).show()
+                }
+            }
+        }
+    }
+
+    private fun dispatchFinanceAction(action: PmsFinanceMenuAction, remount: Boolean = false) {
+        if (remount || hostedPage() == null) mountFinance(action.entrySection)
+        hostedPage()?.openFinanceAction(action)
+    }
+
     private fun requestFinance(section: String) {
         val page = hostedPage()
         // Reuse the authorized workspace across operational tabs. With a single
@@ -265,14 +308,7 @@ internal class PmsFooterNavigation(
         isFillViewport = true
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(24))
-            addView(TextView(activity).apply {
-                text = "Reports"
-                textSize = 25f
-                setTextColor(ink)
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, 0, 0, dp(18))
-            })
+            setPadding(dp(20), dp(12), dp(20), dp(24))
             addView(reportButton("Business health", "#ECF7F0", "#1F2A22") { requestFinance("Business health") })
             addView(reportButton("Revenue", "#ECF7F0", "#1F2A22", openRevenue))
             addView(reportButton("Occupancy", "#FFF6DF", "#2E2A17", openOccupancy))

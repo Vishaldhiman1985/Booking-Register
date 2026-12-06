@@ -65,6 +65,7 @@ import com.example.bookingregister.ui.payments.PaymentsActivity
 import com.example.bookingregister.ui.reporting.RevenueReportActivity
 import com.example.bookingregister.ui.login.LoginActivity
 import com.example.bookingregister.ui.navigation.PmsFooterNavigation
+import com.example.bookingregister.ui.navigation.PmsFinanceMenuAction
 import com.example.bookingregister.ui.navigation.PmsPropertyChoice
 import com.example.bookingregister.booking.domain.BookingPropertyPolicy
 import com.example.bookingregister.finance.pms.PmsFinanceScope
@@ -636,6 +637,11 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                 pmsNavigation?.let { nav ->
                     PropertyMenuAction("Vendors", "Supplier accounts and statements") { nav.openVendors() }
                 },
+                pmsNavigation?.let { nav ->
+                    PropertyMenuAction("Finance & accounting", "Accounting tools, settings and fixed costs") {
+                        showFinanceMenu(nav, anchor)
+                    }
+                },
                 PropertyMenuAction("Manage orders", "Restaurant orders") {
                     openFoodBilling(FoodBillingActivity.MODE_ACTIVE_ORDERS)
                 },
@@ -654,6 +660,17 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
                 },
                 PropertyMenuAction("Logout", "Sign out of this device") { logout() }
             )
+        )
+    }
+
+    private fun showFinanceMenu(nav: PmsFooterNavigation, anchor: android.view.View) {
+        showPropertyMenuDialog(
+            title = "Finance & accounting",
+            subtitle = "Shared accounting tools for the selected property",
+            actions = PmsFinanceMenuAction.entries.map { action ->
+                PropertyMenuAction(action.title, action.description) { nav.openFinanceAction(action) }
+            },
+            onClose = { showMenu(anchor) }
         )
     }
 

@@ -20,6 +20,7 @@ import com.example.bookingregister.data.entities.FoodBillStatus
 import com.example.bookingregister.account.domain.BackendAccessManager
 import com.example.bookingregister.reporting.property.PropertyReportingDataSource
 import com.example.bookingregister.ui.navigation.PmsHostedPage
+import com.example.bookingregister.ui.navigation.PmsFinanceMenuAction
 import com.google.android.material.button.MaterialButton
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -64,8 +65,10 @@ internal class PmsFinancePage(
     private var generation = 0
     private var accessUntil = 0L
     private var section = initialSection
+    private var pendingFinanceAction: PmsFinanceMenuAction? = null
     private val authListener = FirebaseAuth.AuthStateListener {
         if (it.currentUser?.uid != uid) {
+            pendingFinanceAction = null
             stopContent()
             showStatus("Please sign in again.", false)
         }
@@ -85,6 +88,7 @@ internal class PmsFinancePage(
     }
 
     override fun onDetachedFromWindow() {
+        pendingFinanceAction = null
         stopContent()
         reportBack.remove()
         auth.removeAuthStateListener(authListener)
@@ -109,7 +113,6 @@ internal class PmsFinancePage(
     private fun showStatus(message: String, retry: Boolean) {
         body.removeAllViews()
         body.setPadding(dp(16), dp(14), dp(16), dp(14))
-        body.addView(label(if (section == "Business health") "Reports" else section, 25f, ink, true))
         body.addView(label(message, 15f, muted))
         if (retry) body.addView(button("Retry").apply { setOnClickListener { load() } })
     }
@@ -165,6 +168,7 @@ internal class PmsFinancePage(
     }
 
     override fun openSection(section: String) {
+        pendingFinanceAction = null
         val workspace = body.getChildAt(0) as? PmsFinanceWorkspace
         if (workspace != null) {
             workspace.openHostedSection(section)
@@ -172,6 +176,18 @@ internal class PmsFinancePage(
             this.section = section
             onSection(section)
             load()
+        }
+    }
+
+    override fun openFinanceAction(action: PmsFinanceMenuAction) {
+        val workspace = body.getChildAt(0) as? PmsFinanceWorkspace
+        if (workspace != null) {
+            workspace.openFinanceAction(action)
+        } else {
+            // The host may have opened Finance from Booking while authorization is still loading.
+            // Only run the action after the selected property and access checks have succeeded.
+            pendingFinanceAction = action
+            if (loadJob?.isActive != true) load()
         }
     }
 
@@ -257,7 +273,7 @@ internal class PmsFinancePage(
         body.setPadding(0, 0, 0, 0)
         val writable = property.remoteId != null || choices.none { it.remoteId != null }
         val user = uid ?: return
-        body.addView(PmsFinanceWorkspace(
+        val workspace = PmsFinanceWorkspace(
             host = host,
             propertyLabel = property.label,
             store = PmsFinanceStore(hotelId, property.key, user),
@@ -280,7 +296,12 @@ internal class PmsFinancePage(
                     else if(sessionValid()&&activeProperty==property)reportingSource?.period(start,endInclusive,property.key)?:PmsPeriodFacts()
                     else PmsPeriodFacts()
             }
-        ), LinearLayout.LayoutParams(-1,-1))
+        )
+        body.addView(workspace, LinearLayout.LayoutParams(-1,-1))
+        pendingFinanceAction?.let { action ->
+            pendingFinanceAction = null
+            workspace.openFinanceAction(action)
+        }
     }
 
     private fun label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(host).apply {

@@ -61,6 +61,7 @@ import com.bookingregister.reporting.RecordedBill
 import com.bookingregister.reporting.RecordedLedger
 import com.bookingregister.reporting.ReportingSample
 import com.bookingregister.reporting.ReportingScreen
+import com.example.bookingregister.ui.navigation.PmsFinanceMenuAction
 import com.google.android.material.button.MaterialButton
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CancellationException
@@ -373,58 +374,64 @@ internal class PmsFinanceWorkspace(
     private val expenseStatusOptions = listOf("All", "Not paid", "Partially paid", "Paid")
     private var expenseStatus = expenseStatusOptions.first()
 
-    private fun financeMenu(anchor: View) {
+    private fun showExpenseStatusMenu(anchor: View) {
         val popup = PopupMenu(host, anchor)
-        val actions = mutableMapOf<Int, () -> Unit>()
-        fun option(id: Int, title: String, action: () -> Unit) {
-            popup.menu.add(0, id, id, title)
-            actions[id] = action
+        expenseStatusOptions.forEachIndexed { index, status ->
+            popup.menu.add(0, index, index, if (index == 0) "All bills" else status).apply {
+                isCheckable = true
+                isChecked = expenseStatus == status
+            }
         }
-        if (section == "Expenses" && !taxMode) {
-            expenseStatusOptions.forEachIndexed { index, status ->
-                option(index, if (index == 0) "All Expenses" else status) {
-                    expenseStatus = status
-                    render()
+        popup.setOnMenuItemClickListener { item ->
+            if (!sessionValid() || section != "Expenses" || taxMode || duesOnly) false
+            else expenseStatusOptions.getOrNull(item.itemId)?.let {
+                expenseStatus = it
+                render()
+                true
+            } ?: false
+        }
+        popup.show()
+    }
+
+    /** The permanent application menu owns these common accounting destinations. */
+    internal fun openFinanceAction(action: PmsFinanceMenuAction) {
+        beforeHostLeave {
+            if (sessionValid()) when (action) {
+                PmsFinanceMenuAction.ACCOUNTING_RULES -> accountingRuleHistory()
+                PmsFinanceMenuAction.MASTERS_SETTINGS -> showFinanceSettings()
+                PmsFinanceMenuAction.AUDIT_REVIEW -> {
+                    navigate("Business health")
+                    bridgeMode = true
+                    auditMode = true
+                    loadProfitBridge()
                 }
-                popup.menu.findItem(index).apply {
-                    isCheckable = true
-                    isChecked = expenseStatus == status
+                PmsFinanceMenuAction.SAMPLE_REPORTS -> {
+                    val sample = ReportingSample.make()
+                    itemDialog = ReportingScreen(host, ReportingScreen.Snapshot(
+                        sample.days, sample.expenses, sample.properties, sample = true
+                    )).show()
+                }
+                PmsFinanceMenuAction.FIXED_COSTS -> {
+                    if (section != "Fixed costs") navigate("Fixed costs")
+                }
+                PmsFinanceMenuAction.TAX_EVIDENCE -> {
+                    navigate("Expenses")
+                    taxMode = true
+                    taxMonth = month
+                    taxSelected = null
+                    loadTaxEvidence()
+                }
+                PmsFinanceMenuAction.REFRESH_ACCOUNTS -> {
+                    if (section == "Manpower") loadPeople() else retry()
+                }
+                PmsFinanceMenuAction.DEPARTMENT_PROFITABILITY -> {
+                    navigate("Business health")
+                    bridgeMode = true
+                    auditMode = false
+                    loadProfitBridge()
                 }
             }
         }
-        option(100, "Accounting Standards & Tax Rules", ::accountingRuleHistory)
-        option(101, "Masters and settings", ::showFinanceSettings)
-        option(102, "Accounting review / CA records") {
-            navigate("Business health")
-            bridgeMode = true
-            auditMode = true
-            render()
-        }
-        option(103, "Sample reports (demo)") {
-            val sample = ReportingSample.make()
-            itemDialog = ReportingScreen(host, ReportingScreen.Snapshot(
-                sample.days, sample.expenses, sample.properties, sample = true
-            )).show()
-        }
-        option(104, "Fixed costs") { navigate("Fixed costs") }
-        option(105, "Tax evidence register") {
-            navigate("Expenses")
-            taxMode = true
-            taxMonth = month
-            taxSelected = null
-            loadTaxEvidence()
-        }
-        option(106, "Refresh accounts", if (section == "Manpower") ::loadPeople else retry)
-        option(109, "Departmental profitability review") {
-            navigate("Business health")
-            bridgeMode = true
-            auditMode = false
-            loadProfitBridge()
-        }
-        popup.setOnMenuItemClickListener { item ->
-            if (!sessionValid()) false else actions[item.itemId]?.let { it(); true } ?: false
-        }
-        popup.show()
     }
 
     private fun showFinanceSettings() {
@@ -520,17 +527,11 @@ internal class PmsFinanceWorkspace(
         setBackgroundColor(Color.WHITE)
         innerHeader.setPadding(0, 0, 0, 0)
         innerFooter.setPadding(0, 0, 0, 0)
-        val referenceTitle = when {
-            duesOnly -> "Payments & Dues"
-            section == "Vendors" -> "Vendors"
-            section == "Expenses" && !taxMode -> "Expenses"
-            !detail && section == "Purchase" -> "Purchasing"
-            manpowerAccounts -> if (peopleMode == PeopleMode.SALARIES) "Salary payments" else "Staff advances"
-            !detail && section == "Manpower" -> "Manpower"
-            section == "Business health" -> "Reports"
-            section == "Catalog" && section == mastersDestination -> "Global Catalog"
-            else -> null
-        }
+        val referenceTitle = pmsFinanceDetailTitle(
+            section, duesOnly, if (manpowerAccounts) {
+                if (peopleMode == PeopleMode.SALARIES) "Salary payments" else "Staff advances"
+            } else null
+        )
         val showReferenceHeader = valid && referenceTitle != null
         referenceHeader.visibility = if (showReferenceHeader) View.VISIBLE else View.GONE
         if (showReferenceHeader) {
@@ -551,23 +552,15 @@ internal class PmsFinanceWorkspace(
                 isSingleLine = true
                 gravity = Gravity.START
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (!duesOnly && !catalogFromSettings) {
-                referenceHeader.addView(financeTabLabel("⋮", 25f, ink, bold = true).apply {
-                    contentDescription = "Finance settings"
-                    setOnClickListener(::financeMenu)
-                }, LinearLayout.LayoutParams(dp(34), dp(42)))
-            }
         }
-        val horizontalPadding = dp(when (referenceTitle) {
-            "Purchasing" -> 17
-            null -> when {
-                section == "Manpower" && selectedEmployee != null -> 16
-                section == "Purchase" && purchaseMode == "Stock" -> 12
-                else -> 8
-            }
-            else -> 14
+        val horizontalPadding = dp(when {
+            section == "Purchase" && !detail -> 17
+            section == "Purchase" && purchaseMode == "Stock" -> 12
+            section == "Manpower" && selectedEmployee != null -> 16
+            referenceTitle != null || section in listOf("Expenses", "Manpower", "Business health") -> 14
+            else -> 8
         })
-        views.setPadding(horizontalPadding, dp(if (showReferenceHeader) 4 else 6), horizontalPadding,
+        views.setPadding(horizontalPadding, dp(if (showReferenceHeader) 4 else 8), horizontalPadding,
             dp(if (showReferenceHeader) 12 else 8))
         addExpense.visibility=if(section=="Expenses"&&writable&&snapshot!=null&&sessionValid()&&!taxMode&&!duesOnly)View.VISIBLE else View.GONE
         if (addExpense.visibility == View.VISIBLE) views.setPadding(views.paddingLeft, views.paddingTop, views.paddingRight, dp(78))
@@ -575,10 +568,6 @@ internal class PmsFinanceWorkspace(
             views.addView(card().apply { addView(label("Finance access expired", 16f)); addView(button("Reconnect") { retry() }) })
             return
         }
-        if(!showReferenceHeader&&!(section=="Manpower"&&selectedEmployee!=null)&&section!="Fixed costs"&&!(section=="Purchase"&&detail))views.addView(row().apply{
-            addView(label(when(section){"Business health"->"Reports";"Purchase"->"Purchasing";else->section},24f,true),LinearLayout.LayoutParams(0,-2,1f))
-            addView(label("⋮",24f,true,teal).apply{minimumWidth=dp(44);gravity=Gravity.CENTER;contentDescription="Finance settings";setOnClickListener(::financeMenu)})
-        })
         if (section == "Catalog") { renderCatalog(); return }
         val data = snapshot
         if (data == null) {
@@ -1713,6 +1702,21 @@ internal class PmsFinanceWorkspace(
     private fun renderActivityControls() {
         views.addView(row().apply {
             addView(FinanceUi.label(host, "◷  Recent Activity", 19f, true), LinearLayout.LayoutParams(0, -2, 1f))
+            if (activityMode == "All" || activityMode == "Bills") {
+                addView(FinanceUi.label(host, when (expenseStatus) {
+                    "All" -> "All bills  ▾"
+                    "Partially paid" -> "Partly paid  ▾"
+                    else -> "$expenseStatus  ▾"
+                }, 12f, true, FinanceUi.green).apply {
+                    setPadding(dp(5), dp(8), dp(5), dp(8))
+                    maxLines = 2
+                    minimumHeight = dp(44)
+                    gravity = Gravity.CENTER_VERTICAL
+                    isFocusable = true
+                    contentDescription = "Bill payment status: $expenseStatus. Change filter."
+                    setOnClickListener(::showExpenseStatusMenu)
+                })
+            }
             addView(FinanceUi.label(host, if (allActivity) "Show less  ›" else "View All  ›", 12f, true, FinanceUi.green).apply {
                 setPadding(dp(4), dp(8), dp(3), dp(8))
                 isFocusable = true

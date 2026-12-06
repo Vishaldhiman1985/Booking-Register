@@ -31,12 +31,16 @@ class PmsFooterNavigationTest {
                            private val onSection: (String) -> Unit) : LinearLayout(activity), PmsHostedPage {
         var section = initialSection
         var blocked = false
+        val financeActions = mutableListOf<PmsFinanceMenuAction>()
         private var deferred: (() -> Unit)? = null
         override fun openSection(section: String) {
             beforeLeave {
                 this.section = section
                 onSection(section)
             }
+        }
+        override fun openFinanceAction(action: PmsFinanceMenuAction) {
+            financeActions.add(action)
         }
         override fun beforeLeave(action: () -> Unit) {
             if (blocked) deferred = action else action()
@@ -135,6 +139,7 @@ class PmsFooterNavigationTest {
             assertEquals(listOf("a", "b"), propertyChanges)
 
             host.footer.selectedItemId = R.id.pms_nav_reports
+            assertFalse(descendants(frame).filterIsInstance<TextView>().any { it.text.toString() == "Reports" })
             for (label in listOf("Revenue", "Occupancy", "Balance")) {
                 descendants(frame).filterIsInstance<TextView>().first { it.text.toString() == label }.performClick()
             }
@@ -153,10 +158,39 @@ class PmsFooterNavigationTest {
             assertEquals("b", host.selectedPropertyKey)
             assertEquals(View.VISIBLE, host.footer.visibility)
 
+            // The global finance menu is accessible from Booking and reuses the selected workspace.
+            host.openFinanceAction(PmsFinanceMenuAction.ACCOUNTING_RULES)
+            val globalPage = pages.last()
+            assertEquals("b", globalPage.key)
+            assertEquals(listOf(PmsFinanceMenuAction.ACCOUNTING_RULES), globalPage.financeActions)
+            val pageCount = pages.size
+            PmsFinanceMenuAction.entries.drop(1).forEach(host::openFinanceAction)
+            assertEquals(PmsFinanceMenuAction.entries.toList(), globalPage.financeActions)
+            assertEquals(pageCount, pages.size)
+            globalPage.blocked = true
+            host.openFinanceAction(PmsFinanceMenuAction.REFRESH_ACCOUNTS)
+            assertEquals(PmsFinanceMenuAction.entries.size, globalPage.financeActions.size)
+            globalPage.completeSave()
+            assertEquals(PmsFinanceMenuAction.REFRESH_ACCOUNTS, globalPage.financeActions.last())
+            assertEquals(PmsFinanceMenuAction.entries.size + 1, globalPage.financeActions.size)
+            host.footer.selectedItemId = R.id.pms_nav_bookings
+
+            // Multi-property finance actions require an explicit property selection.
+            host.selectProperty(null)
+            val beforePrompt = pages.size
+            host.openFinanceAction(PmsFinanceMenuAction.TAX_EVIDENCE)
+            assertNull(host.selectedPropertyKey)
+            assertEquals(beforePrompt, pages.size)
+            val picker = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            assertTrue(picker.isShowing)
+            picker.dismiss()
+            assertEquals(R.id.pms_nav_bookings, host.footer.selectedItemId)
+
             // For a single-property organization, entering a financial tab visibly selects it.
             host.selectProperty(null)
             host.updateProperties(listOf(PmsPropertyChoice("a", "Kukoo's Nest")))
-            host.footer.selectedItemId = R.id.pms_nav_expenses
+            host.openFinanceAction(PmsFinanceMenuAction.FIXED_COSTS)
+            assertEquals(listOf(PmsFinanceMenuAction.FIXED_COSTS), pages.last().financeActions)
             assertEquals("a", host.selectedPropertyKey)
             assertEquals("a", pages.last().key)
             assertTrue(host.propertySelector.text.toString().contains("Kukoo's Nest"))
