@@ -69,7 +69,8 @@ import com.example.bookingregister.ui.payments.PaymentsActivity
 import com.example.bookingregister.ui.reporting.RevenueReportActivity
 import com.example.bookingregister.ui.login.LoginActivity
 import com.example.bookingregister.ui.views.BookingChartView
-import com.example.bookingregister.ui.views.BookingDaysProvider
+import com.example.bookingregister.ui.shell.PmsPerformanceMarker
+import androidx.core.view.doOnPreDraw
 import com.example.bookingregister.ui.shell.PmsShellController
 import com.example.bookingregister.ui.shell.PmsConnectivityLabel
 import com.example.bookingregister.ui.shell.configurePmsShellWindow
@@ -157,6 +158,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
     private var syncStatusDialog: AlertDialog? = null
     private lateinit var gstRepository: GstRepository
     private lateinit var pmsShell: PmsShellController
+    private lateinit var startupMarker: PmsPerformanceMarker
     private var pendingViewport: FloatArray? = null
     private val connectivityManager by lazy { getSystemService(ConnectivityManager::class.java) }
     private var networkCallbackRegistered = false
@@ -189,7 +191,10 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val createStarted = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
+        startupMarker = PmsPerformanceMarker(packageName, "booking", createStarted)
+        startupMarker.mark("super_create")
 
         val hotelRemoteId = intent.getStringExtra(EXTRA_HOTEL_REMOTE_ID)
         if (hotelRemoteId.isNullOrBlank()) {
@@ -203,7 +208,9 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         repository = BookingRepository(applicationContext, lifecycleScope, hotelRemoteId)
         gstRepository = GstRepository(AppDatabase.getInstance(applicationContext), hotelRemoteId)
         foodBillingRepository = FoodBillingRepository(applicationContext, lifecycleScope, hotelRemoteId)
+        startupMarker.mark("repositories_created")
         setContentView(R.layout.activity_booking_chart)
+        startupMarker.mark("layout_inflated")
         configurePmsShellWindow()
         verifyAccessInBackground(hotelRemoteId)
 
@@ -213,7 +220,8 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         }
         chartView = findViewById<BookingChartView>(R.id.bookingChartView).apply {
             setListener(this@BookingChartActivity)
-            setDays(BookingDaysProvider().getDaysList())
+            // The current renderer owns its date range; setDays ignores the input list.
+            setDays(emptyList())
         }
         chartLoadingView = findViewById(R.id.chartLoadingView)
         val userId = FirebaseAuth.getInstance().currentUser?.uid
@@ -243,10 +251,14 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         revenueSummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_REVENUE) }
         occupancySummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_OCCUPANCY) }
         balanceSummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_BALANCE) }
+        startupMarker.mark("shell_bound")
+        window.decorView.doOnPreDraw { startupMarker.mark("first_pre_draw") }
         observeLocalData()
+        startupMarker.mark("observers_registered")
         repository.startRealtimeSync()
         foodBillingRepository.startRealtimeSync()
         startAutoHealSyncLoop()
+        startupMarker.mark("sync_started")
 
         lifecycleScope.launch {
             val isFirstTime = !repository.hasHotel()
@@ -269,6 +281,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         if (pendingViewport == null) {
             chartView.post { chartView.scrollToDay(chartView.getTodayColumnIndex()) }
         }
+        startupMarker.mark("create_complete")
     }
 
     private fun openLegacyReport(kind: String) {
@@ -610,12 +623,14 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
     private fun revealDashboard() {
         if (dashboardRevealed) return
         dashboardRevealed = true
+        startupMarker.mark("dashboard_render_complete")
         chartLoadingView.animate()
             .alpha(0f)
             .setDuration(160L)
             .withEndAction {
                 chartLoadingView.visibility = View.GONE
                 chartLoadingView.alpha = 1f
+                startupMarker.mark("dashboard_overlay_removed")
             }
             .start()
     }
@@ -2828,20 +2843,16 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
 
     private fun updateSyncIndicator() {
         val hotelName = currentHotel?.hotelName?.takeIf { it.isNotBlank() } ?: "Booking Register"
-        val allSyncStates = currentSyncStates()
-
-        val hasFailed = hasActionableSyncFailure()
-        val hasPending = allSyncStates.any { it == "PENDING" }
-        val hasRealtimeError = isActionableSyncError(realtimeSyncError)
-        val hasNetworkIssue = hasNetworkSyncIssue()
-
-        val label = PmsConnectivityLabel.label(
-            internetValidated = validatedInternet(),
-            networkSyncError = hasNetworkIssue,
-            syncFailure = hasRealtimeError || hasFailed,
-            pending = hasPending
-        )
-        titleView.text = "$hotelName\n$label"
+        val label = PmsConnectivityLabel.label(validatedInternet()) {
+            PmsConnectivityLabel.label(
+                internetValidated = true,
+                networkSyncError = hasNetworkSyncIssue(),
+                syncFailure = isActionableSyncError(realtimeSyncError) || hasActionableSyncFailure(),
+                pending = currentSyncStates().any { it == "PENDING" }
+            )
+        }
+        val title = "$hotelName\n$label"
+        if (titleView.text.toString() != title) titleView.text = title
 
         refreshOpenSyncStatusDialog()
     }

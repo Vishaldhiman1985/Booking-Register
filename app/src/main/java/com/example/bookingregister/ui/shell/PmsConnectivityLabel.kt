@@ -4,6 +4,15 @@ package com.example.bookingregister.ui.shell
 internal object PmsConnectivityLabel {
     fun label(
         internetValidated: Boolean?,
+        onlineLabel: () -> String
+    ): String = when (internetValidated) {
+        false -> "Offline"
+        null -> "Network unknown"
+        true -> onlineLabel()
+    }
+
+    fun label(
+        internetValidated: Boolean?,
         networkSyncError: Boolean,
         syncFailure: Boolean,
         pending: Boolean
