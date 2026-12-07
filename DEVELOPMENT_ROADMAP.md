@@ -1,5 +1,5 @@
-# PMS native rebuild roadmap — v1.0
-Governing document: DEVELOPMENT_CONSTITUTION.md. Product owner approves each detailed scope and acceptance criteria before coding. No skipping dependencies. Reuse previous Finance logic selectively; never import the old embedded workspace. All milestones are staging-only until separately approved production release.
+# PMS native rebuild roadmap — v1.1
+Governing document: DEVELOPMENT_CONSTITUTION.md. Product owner approves each detailed scope and acceptance criteria before coding. No skipping dependencies. Reuse previous Finance logic selectively; never import the old embedded workspace. All milestones are staging-only until separately approved production release. Physical verification is consolidated per Constitution v1.1 section 10.1; automated and financial/security acceptance gates remain mandatory in sequence.
 
 | Step | Scope | Acceptance gate |
 |---|---|---|
@@ -18,6 +18,18 @@ Governing document: DEVELOPMENT_CONSTITUTION.md. Product owner approves each det
 | 12 | Revenue/OTA settlement, commissions, GST/RCM, ITC, TDS/TCS, payables/receivables, adjustments, CA exports | CA-reviewed statutory rules; reconcile source facts, no duplicate deductions |
 | 13 | Reporting after verified sources | Six reports below, read-only financial source, period and property accuracy, original booking reports untouched |
 | 14 | Performance, memory, accessibility, offline/slow network, security/regression, physical acceptance, internal testing, migration/release planning | Measured performance, verified integrity/security, explicit release approval |
+
+## Physical acceptance schedule (owner-approved 2026-12-07)
+| Group | Physical review at group end |
+|---|---|
+| Steps 2–5 | Financial foundation and masters |
+| Steps 6–8 | Expense module |
+| Steps 9–10 | Purchase and Stock |
+| Step 11 | Manpower |
+| Steps 12–13 | Financial and business reports |
+| Step 14 | Full PMS and final acceptance |
+
+Automated evidence at each code checkpoint; carry unperformed physical checks explicitly to group end. Earlier physical testing when significant defect or security/financial-integrity risk requires it. No change to approved feature sequence, individual scope approval, statutory review, or production release gate. Step 2B standalone installation deferred; Step 1 quantitative checks remain deferred to Step 14.
 
 ## Reporting scope
 Initial six cards: Overall Business Health; Kitchen Business Health; Other Services Business Health; Expenses made to earn ₹100 in room revenue; Overall Kitchen Expenses; Expenses made to earn ₹100 in the Kitchen. Business summary order Revenue, Expense, Profit/Loss; green, red, blue respectively for curves. Numerical Y-axis, spaced X-axis, no values printed on curves; exact values on demand; losses below zero. Annual, monthly and weekly; gaps for unavailable values. No operational expense per occupied room night or average food order per occupied room. Clearly label estimates and approved cost-allocation basis. No change to existing booking revenue/occupancy/balance reports. Additional analysis, guest services, departmental access and channel manager require separate plans.
