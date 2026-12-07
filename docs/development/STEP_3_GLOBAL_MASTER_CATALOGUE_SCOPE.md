@@ -29,3 +29,6 @@ E. All existing and new tests, CI staging APK and backend emulator evidence, ind
 
 ## Decisions still reserved
 Full classification mapping and mixed-cost accounting, real grants/provisioning and catalogue rollout, CA/statutory treatment, actual financial repository/Room/outbox/recognition prerequisites from Step 2, stock pack factors/valuation, vendor workflow, recurring posting. No bypass of Step 2 requirements before affected operational use. Request explicit scope approval once for all Step 3 internal checkpoints; meaningful FYI updates, no micro approvals.
+
+## Owner approval
+Owner explicitly approved complete Step 3 scope and recommended policies on 2026-12-07; internal checkpoints and automatic verification authorized. No deployment, production data or later roadmap steps authorized. Step 3A/B implementation submitted; CI and remaining repository/UI work pending.

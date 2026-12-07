@@ -1,0 +1,29 @@
+{
+  "seedVersion": "finance-reference-v1",
+  "reference": "96753afcf68b7f5d3c20c17100dbea088441c130",
+  "defaultsReference": "9c635d9527f71b891fc4b61afb9cec8d59589448",
+  "sourceBlobs": {
+    "app/src/financeDev/assets/finance_expense_master_v1.json": "7de29debff9e588e36774d625cb2e7a7067f838a",
+    "app/src/financeDev/assets/finance_purchase_unit_defaults_v1.json": "a6d08ea206d468cdfd6a721f5b07d74fbf418e7c",
+    "app/src/financeDev/java/com/example/bookingregister/finance/dev/HotelPurchaseItems.kt": "5be4fbb2eeeec29ad27c01bc627b4963d2f7061c",
+    "app/src/financeDev/java/com/example/bookingregister/finance/dev/HotelPurchaseMasterCatalog.kt": "6564509749eaa4690bb4ed57f0c05d8137be9ab7",
+    "app/src/financeDev/java/com/example/bookingregister/finance/dev/HotelPurchaseCatalog.kt": "3b7f57dd32c2140a778eeedacf91232f5c4916f7",
+    "app/src/financeDev/java/com/example/bookingregister/finance/dev/FinanceExpenseSmartSearch.kt": "2f49fa0c72c13ec31cb3ccf903f7eff9daf8c7df",
+    "app/src/financeDev/java/com/example/bookingregister/finance/dev/FinanceCatalogQualityRules.kt": "4845013898775d34d648f03634a8b3f54b1f3606",
+    "app/src/financeDev/java/com/example/bookingregister/finance/dev/FinancePurchaseUnitPolicy.kt": "1f45815164e144e47241c7f958a7f993a6eb98f9",
+    "app/src/financeDev/java/com/example/bookingregister/finance/dev/HotelStockDepartmentPolicy.kt": "bfe3fb517028e706917a39e68b15625a062e8711"
+  },
+  "defaultsBlob": "0b3f918fbc1e3e1289dc3b9c501df255686cb4b5",
+  "counts": {
+    "expenseCategories": 18,
+    "expenseTypes": 175,
+    "reviewFlags": 21,
+    "clarifications": 5,
+    "originalItems": 45,
+    "expandedItems": 1292,
+    "selectableItems": 1318,
+    "historicalItems": 19,
+    "groups": 28,
+    "unitDefaults": 1318
+  }
+}
