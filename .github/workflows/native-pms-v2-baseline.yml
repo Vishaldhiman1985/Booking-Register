@@ -1,0 +1,166 @@
+name: Native PMS V2 - Step 0 baseline verification
+
+on:
+  push:
+    branches: [codex/pms-native-rebuild-v2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-pms-v2-baseline-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-baseline:
+    if: github.ref == 'refs/heads/codex/pms-native-rebuild-v2' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify source isolation before build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/codex/pms-native-rebuild-v2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          staging = json.loads(Path("app/src/staging/google-services.json").read_text())
+          assert staging["project_info"]["project_id"] == "booking-register-staging"
+          packages = {c["client_info"]["android_client_info"]["package_name"] for c in staging["client"]}
+          assert packages == {"com.bookingregister.app.staging"}
+          assert json.loads(Path(".firebaserc").read_text())["projects"]["staging"] == "booking-register-staging"
+          print("Staging source configuration verified")
+          PY
+          # Scan tracked runtime and test sources, excluding the known production JSON and separate web admin.
+          if git grep -qiE 'booking-register-aadd3|booking-register-aadd3[.]firebaseapp[.]com' -- app/src functions/src functions/test; then
+            echo "::error::Production project literal found in Android or backend source/test paths"
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Generate and verify staging Firebase resources
+        run: |
+          set -euo pipefail
+          bash gradlew --no-daemon :app:processStagingGoogleServices
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          files = list(Path("app/build/generated/res/google-services").rglob("values.xml"))
+          assert len(files) == 1, f"Expected one generated variant resource file, found {len(files)}"
+          project = ET.parse(files[0]).find("./string[@name='project_id']")
+          assert project is not None and project.text == "booking-register-staging"
+          print("Generated staging Firebase project verified")
+          PY
+      - name: Run original staging unit tests
+        env:
+          ROBOLECTRIC_DEPENDENCY_REPO: https://maven-central.storage-download.googleapis.com/maven2/
+        run: |
+          bash gradlew --no-daemon -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false :app:testStagingUnitTest
+      - name: Assemble staging only
+        run: bash gradlew --no-daemon :app:assembleStaging
+      - name: Verify APK identity and signing evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/staging/app-staging.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p baseline-evidence
+          test -f "$apk"
+          "$tools/aapt" dump badging "$apk" > baseline-evidence/badging.txt
+          grep -F "package: name='com.bookingregister.app.staging'" baseline-evidence/badging.txt
+          grep -F "launchable-activity: name='com.example.bookingregister.ui.login.LoginActivity'" baseline-evidence/badging.txt
+          grep -F "application-label:'Booking Register Staging'" baseline-evidence/badging.txt
+          "$tools/aapt2" dump resources "$apk" > "$RUNNER_TEMP/staging-resources.txt"
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          import os
+          data = (Path(os.environ["RUNNER_TEMP"]) / "staging-resources.txt").read_text()
+          blocks = re.split(r"(?m)^\s*resource 0x[0-9a-fA-F]+\s+", data)
+          project = [b for b in blocks[1:] if re.match(r"(?:[^\s:]+:)?string/project_id\b", b)]
+          assert len(project) == 1 and '"booking-register-staging"' in project[0], "Packaged project_id not verified"
+          assert "booking-register-aadd3" not in data, "Production project identifier present in APK resources"
+          Path("baseline-evidence/firebase-project.txt").write_text("Packaged project_id=booking-register-staging\n")
+          PY
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > baseline-evidence/signing.txt
+          sha256sum "$apk" > baseline-evidence/apk-sha256.txt
+          printf '%s\n' "$GITHUB_SHA" > baseline-evidence/build-commit.txt
+          printf '%s\n' "CI debug-derived signing; not approved for installation until existing device certificate compatibility and runtime isolation are verified." > baseline-evidence/installation-warning.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-pms-v2-baseline-staging
+          path: |
+            app/build/outputs/apk/staging/app-staging.apk
+            baseline-evidence/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-pms-v2-android-test-results
+          path: app/build/test-results/
+          if-no-files-found: ignore
+
+  backend-emulators:
+    if: github.ref == 'refs/heads/codex/pms-native-rebuild-v2' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify demo-only test scope
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/codex/pms-native-rebuild-v2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "${GOOGLE_APPLICATION_CREDENTIALS:-}"
+          test -z "${FIREBASE_TOKEN:-}"
+          if git grep -qi 'booking-register-aadd3' -- functions/src functions/test; then
+            echo "::error::Production project literal in backend source or tests"
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - name: Install locked backend test dependencies
+        run: npm ci --prefix functions
+      - name: Restore locked Linux test runner bindings if absent
+        working-directory: functions
+        run: |
+          set -euo pipefail
+          for spec in '@rolldown/binding-linux-x64-gnu:rolldown' 'lightningcss-linux-x64-gnu:lightningcss'; do
+            pkg="${spec%:*}"
+            parent="${spec#*:}"
+            version=$(node -p "require('./package-lock.json').packages['node_modules/$parent'].version")
+            if [ ! -d "node_modules/$pkg" ]; then
+              archive=$(npm pack --silent "$pkg@$version")
+              mkdir -p "node_modules/$pkg"
+              tar -xzf "$archive" -C "node_modules/$pkg" --strip-components=1
+              rm "$archive"
+            fi
+          done
+      - name: Run original backend suite on local demo project only
+        env:
+          CI: 'true'
+          GCLOUD_PROJECT: demo-booking-register
+        run: |
+          set -euo pipefail
+          test "$GCLOUD_PROJECT" = demo-booking-register
+          npm run test:emulators --prefix functions
