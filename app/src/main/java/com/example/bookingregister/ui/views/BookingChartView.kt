@@ -307,6 +307,19 @@ class BookingChartView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun captureViewport(): FloatArray = floatArrayOf(horizontalScroll, verticalScroll)
+
+    fun restoreViewport(position: FloatArray) {
+        if (position.size != 2 || position.any { !it.isFinite() }) return
+        scroller.forceFinished(true)
+        horizontalScroll = clamp(position[0], 0f, maxHorizontalScroll)
+        verticalScroll = position[1].coerceAtLeast(0f)
+        rebuildChartRowsForViewport()
+        recalculateScrollBounds()
+        notifyVisibleMonth()
+        invalidate()
+    }
+
     override fun performClick(): Boolean {
         super.performClick()
         return true

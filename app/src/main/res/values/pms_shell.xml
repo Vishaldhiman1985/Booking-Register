@@ -1,0 +1,19 @@
+<resources>
+    <color name="pms_brand">#B8323B</color>
+    <color name="pms_secondary">#545454</color>
+    <dimen name="pms_ribbon_height">64dp</dimen>
+    <dimen name="pms_touch_target">48dp</dimen>
+    <dimen name="pms_footer_height">64dp</dimen>
+    <dimen name="pms_radius">6dp</dimen>
+    <string name="pms_title">Booking Register</string>
+    <string name="pms_menu">Menu</string>
+    <string name="pms_all_properties">All properties</string>
+    <string name="pms_loading">Loading…</string>
+    <string name="pms_select_property">Select property</string>
+    <string name="pms_summary_all">Summary totals: all properties</string>
+    <string name="pms_booking">Booking</string>
+    <string name="pms_expense">Expense</string>
+    <string name="pms_purchase">Purchase</string>
+    <string name="pms_manpower">Manpower</string>
+    <string name="pms_reports">Reports</string>
+</resources>

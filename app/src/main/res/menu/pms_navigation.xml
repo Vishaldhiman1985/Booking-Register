@@ -1,0 +1,7 @@
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/pmsNavBooking" android:icon="@drawable/ic_pms_booking" android:title="@string/pms_booking"/>
+    <item android:id="@+id/pmsNavExpense" android:icon="@drawable/ic_pms_expense" android:title="@string/pms_expense"/>
+    <item android:id="@+id/pmsNavPurchase" android:icon="@drawable/ic_pms_purchase" android:title="@string/pms_purchase"/>
+    <item android:id="@+id/pmsNavManpower" android:icon="@drawable/ic_pms_manpower" android:title="@string/pms_manpower"/>
+    <item android:id="@+id/pmsNavReports" android:icon="@drawable/ic_pms_reports" android:title="@string/pms_reports"/>
+</menu>

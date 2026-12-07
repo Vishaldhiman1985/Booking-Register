@@ -60,6 +60,7 @@ class RevenueReportActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_REPORT_KIND = "report_kind"
+        const val EXTRA_INITIAL_PROPERTY_ID = "initial_property_id"
         const val EXTRA_HOTEL_REMOTE_ID = "hotel_remote_id"
         const val KIND_REVENUE = "revenue"
         const val KIND_OCCUPANCY = "occupancy"
@@ -116,6 +117,8 @@ class RevenueReportActivity : AppCompatActivity() {
         }
 
         hotelRemoteId = requestedHotelRemoteId
+        // Existing property choices validate this initial UI filter.
+        selectedPropertyKey = intent.getStringExtra(EXTRA_INITIAL_PROPERTY_ID) ?: ALL_PROPERTIES_KEY
         settlementRepository = BookingRepository(
             context = applicationContext,
             scope = lifecycleScope,

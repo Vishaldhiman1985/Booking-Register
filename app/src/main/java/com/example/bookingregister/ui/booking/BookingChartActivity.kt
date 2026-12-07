@@ -23,6 +23,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
@@ -66,6 +67,7 @@ import com.example.bookingregister.ui.reporting.RevenueReportActivity
 import com.example.bookingregister.ui.login.LoginActivity
 import com.example.bookingregister.ui.views.BookingChartView
 import com.example.bookingregister.ui.views.BookingDaysProvider
+import com.example.bookingregister.ui.shell.PmsShellController
 import com.example.bookingregister.room.domain.RoomLifecycleStatus
 import com.example.bookingregister.source.domain.DefaultBookingSourceCatalog
 import com.google.android.material.button.MaterialButton
@@ -149,6 +151,8 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
     private var activeBookingDialog: BookingDialog? = null
     private var syncStatusDialog: AlertDialog? = null
     private lateinit var gstRepository: GstRepository
+    private lateinit var pmsShell: PmsShellController
+    private var pendingViewport: FloatArray? = null
 
 
 
@@ -179,6 +183,22 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
             setDays(BookingDaysProvider().getDaysList())
         }
         chartLoadingView = findViewById(R.id.chartLoadingView)
+        val userId = FirebaseAuth.getInstance().currentUser?.uid
+        if (PmsShellController.matchesOwner(savedInstanceState, hotelRemoteId, userId)) {
+            pendingViewport = savedInstanceState?.getFloatArray("pms.viewport")
+        }
+        pmsShell = PmsShellController(this, hotelRemoteId, userId, savedInstanceState) {
+            if (isDashboardReady()) renderChartData()
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!pmsShell.returnToBooking()) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        })
         updateChartLoadingState()
 
         findViewById<MaterialButton>(R.id.btnMenu).setOnClickListener { anchor ->
@@ -187,36 +207,9 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         revenueSummaryButton = findViewById(R.id.btnRevenueSummary)
         occupancySummaryButton = findViewById(R.id.btnOccupancySummary)
         balanceSummaryButton = findViewById(R.id.btnBalanceSummary)
-        revenueSummaryButton.setOnClickListener {
-            startActivity(Intent(this, RevenueReportActivity::class.java).apply {
-                putExtra(
-                    RevenueReportActivity.EXTRA_REPORT_KIND,
-                    RevenueReportActivity.KIND_REVENUE
-                )
-                putExtra(
-                    RevenueReportActivity.EXTRA_HOTEL_REMOTE_ID,
-                    repository.hotelRemoteId
-                )
-            })
-        }
-        occupancySummaryButton.setOnClickListener {
-            startActivity(Intent(this, RevenueReportActivity::class.java).apply {
-                putExtra(RevenueReportActivity.EXTRA_REPORT_KIND, RevenueReportActivity.KIND_OCCUPANCY)
-                putExtra(RevenueReportActivity.EXTRA_HOTEL_REMOTE_ID, repository.hotelRemoteId)
-            })
-        }
-        balanceSummaryButton.setOnClickListener {
-            startActivity(Intent(this, RevenueReportActivity::class.java).apply {
-                putExtra(
-                    RevenueReportActivity.EXTRA_REPORT_KIND,
-                    RevenueReportActivity.KIND_BALANCE
-                )
-                putExtra(
-                    RevenueReportActivity.EXTRA_HOTEL_REMOTE_ID,
-                    repository.hotelRemoteId
-                )
-            })
-        }
+        revenueSummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_REVENUE) }
+        occupancySummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_OCCUPANCY) }
+        balanceSummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_BALANCE) }
         observeLocalData()
         repository.startRealtimeSync()
         foodBillingRepository.startRealtimeSync()
@@ -240,13 +233,29 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
             showEmptyRoomPromptIfReady()
         }
 
-        chartView.post {
-            chartView.scrollToDay(chartView.getTodayColumnIndex())
+        if (pendingViewport == null) {
+            chartView.post { chartView.scrollToDay(chartView.getTodayColumnIndex()) }
+        }
+    }
+
+    private fun openLegacyReport(kind: String) {
+        startActivity(Intent(this, RevenueReportActivity::class.java).apply {
+            putExtra(RevenueReportActivity.EXTRA_REPORT_KIND, kind)
+            putExtra(RevenueReportActivity.EXTRA_HOTEL_REMOTE_ID, repository.hotelRemoteId)
+            putExtra(RevenueReportActivity.EXTRA_INITIAL_PROPERTY_ID, pmsShell.selectedPropertyId)
+        })
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::pmsShell.isInitialized) {
+            pmsShell.save(outState)
+            outState.putFloatArray("pms.viewport", pendingViewport ?: chartView.captureViewport())
         }
     }
 
     override fun onDestroy() {
-        repository.stopRealtimeSync()
+        if (::repository.isInitialized) repository.stopRealtimeSync()
         if (::foodBillingRepository.isInitialized) {
             foodBillingRepository.stopRealtimeSync()
         }
@@ -310,11 +319,16 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
             )
         }
 
+        val property = pmsShell.selectedPropertyId
         chartView.setData(
-            r = rooms,
+            r = if (property == null) rooms else rooms.filter { it.propertyRemoteId == property },
             b = bookings,
             roomSpansByBookingRemoteId = roomSpansByBooking
         )
+        pendingViewport?.let {
+            chartView.restoreViewport(it)
+            pendingViewport = null
+        }
     }
 
     private fun observeLocalData() {
@@ -335,6 +349,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         repository.observeManagedProperties().observe(this) { updatedProperties ->
             managedProperties.clear()
             managedProperties.addAll(updatedProperties)
+            pmsShell.updateProperties(updatedProperties)
             updateSyncIndicator()
         }
 
@@ -2764,10 +2779,10 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         val hasNetworkIssue = hasNetworkSyncIssue()
 
         titleView.text = when {
-            hasNetworkIssue -> "$hotelName  Offline"
-            hasRealtimeError || hasFailed -> "$hotelName  Sync issue"
-            hasPending -> "$hotelName  Syncing..."
-            else -> "$hotelName  Synced"
+            hasNetworkIssue -> "$hotelName\nOffline"
+            hasRealtimeError || hasFailed -> "$hotelName\nSync issue"
+            hasPending -> "$hotelName\nSyncing..."
+            else -> "$hotelName\nSynced"
         }
 
         refreshOpenSyncStatusDialog()
