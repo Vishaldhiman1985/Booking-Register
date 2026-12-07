@@ -11,12 +11,15 @@ internal data class InvoiceEvidenceSnapshot(
 
 /** Issued item amounts only; never add an invoice header, order total and the same item together. */
 internal object InvoiceEvidenceAdapter {
+    private val measures = setOf(EvidenceMeasure.ISSUED_FOOD_COMPONENT, EvidenceMeasure.ISSUED_SERVICE_COMPONENT,
+        EvidenceMeasure.ISSUED_DAMAGE_COMPONENT, EvidenceMeasure.ROOM_INVOICE_REPRESENTATION,
+        EvidenceMeasure.STORED_SERVICE_CHARGE, EvidenceMeasure.STORED_DAMAGE_CHARGE, EvidenceMeasure.STORED_DISCOUNT)
     fun project(raw: InvoiceEvidenceSnapshot, scope: RoomRevenueReadScope,
                 coverage: RoomRevenueCoverage): SourceProjection {
         scope.validate()
         val issues = mutableSetOf<SourceIssue>()
         val result = mutableListOf<SourceObservation>()
-        fun reject(issue: SourceIssue) = SourceProjection(emptyList(), setOf(issue))
+        fun reject(issue: SourceIssue) = SourceProjection(emptyList(), setOf(issue), measures)
         if (raw.properties.any { it.hotelRemoteId != scope.hotelId } ||
             raw.bookings.any { it.hotelRemoteId != scope.hotelId } ||
             raw.orders.any { it.hotelRemoteId != scope.hotelId } ||
@@ -56,7 +59,7 @@ internal object InvoiceEvidenceAdapter {
             }
             val parent = raw.bookings.filter { bill.remoteId.startsWith("${it.remoteId}_final_bill_") }.singleOrNull()
             val folio = parent != null
-            if (folio && (parent?.propertyRemoteId != property || parent.isDeleted)) {
+            if (parent != null && (parent.propertyRemoteId != property || parent.isDeleted)) {
                 issues += SourceIssue.SCOPE_CONFLICT; continue
             }
             val ids = orderIds(bill)
@@ -173,7 +176,7 @@ internal object InvoiceEvidenceAdapter {
                 bill.propertyRemoteId != order.propertyRemoteId || order.remoteId !in orderIds(bill))
                 issues += SourceIssue.MISSING_LINK
         }
-        return SourceProjection(result.toList(), issues.toSet())
+        return SourceProjection(result.toList(), issues.toSet(), measures)
     }
 
     private fun orderIds(bill: FoodBillEntity) =

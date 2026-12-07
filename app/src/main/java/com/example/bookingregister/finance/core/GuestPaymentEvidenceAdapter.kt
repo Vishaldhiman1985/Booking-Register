@@ -29,12 +29,15 @@ internal data class PaymentEvidenceSnapshot(
 
 /** Full-history synthetic snapshot; cancelled booking does not erase recorded payment history. */
 internal object GuestPaymentEvidenceAdapter {
+    private val measures = setOf(EvidenceMeasure.RECORDED_RECEIPT, EvidenceMeasure.RECORDED_REFUND,
+        EvidenceMeasure.CORRECTION, EvidenceMeasure.INITIAL_PAID_SEED, EvidenceMeasure.UNRESOLVED_PAYMENT,
+        EvidenceMeasure.EXPECTED_OTA_PAYOUT, EvidenceMeasure.OTA_SETTLEMENT_RECEIPT)
     fun project(raw: PaymentEvidenceSnapshot, scope: RoomRevenueReadScope,
                 coverage: RoomRevenueCoverage): SourceProjection {
         scope.validate()
         val issues = mutableSetOf<SourceIssue>()
         val output = mutableListOf<SourceObservation>()
-        fun reject(issue: SourceIssue) = SourceProjection(emptyList(), setOf(issue))
+        fun reject(issue: SourceIssue) = SourceProjection(emptyList(), setOf(issue), measures)
         if (raw.properties.any { it.hotelRemoteId != scope.hotelId } ||
             raw.bookings.any { it.hotelRemoteId != scope.hotelId } ||
             raw.payments.any { it.hotelRemoteId != scope.hotelId } ||
@@ -84,13 +87,13 @@ internal object GuestPaymentEvidenceAdapter {
                 val booking = bookings[link.bookingId]
                 val amount = exactLegacyAmount(link.amount)
                 if (link.propertyId != header.propertyId || link.sourceId != header.sourceId ||
-                    booking?.propertyRemoteId != header.propertyId || booking.sourceRemoteId != header.sourceId ||
+                    booking == null || booking.propertyRemoteId != header.propertyId || booking.sourceRemoteId != header.sourceId ||
                     payment == null || payment.isDeleted || payment.bookingRemoteId != link.bookingId ||
                     payment.paymentType != BookingPaymentType.PAYMENT || payment.method != "OTA_SETTLEMENT" ||
                     payment.paymentMillis != header.settlementMillis || payment.originalPaymentRemoteId != null ||
                     !validSourceId(link.id) || !validSourceId(payment.remoteId, payment.revision) ||
                     amount == null || amount == InrMoney.ZERO || amount != exactLegacyAmount(payment.amount) ||
-                    allocation(payment)?.let { it.stay == amount && it.total() == amount } != true) {
+                    allocation(payment)?.let { it.stay == amount && safeTotal(it) == amount } != true) {
                     valid = false
                 } else matched += payment
             }
@@ -166,6 +169,10 @@ internal object GuestPaymentEvidenceAdapter {
                 if (original != null && reversalValid) listOf(SourceRef("bookingPayment", original.remoteId, original.revision))
                 else emptyList(), allocations)
         }
+        val paymentBookingIds = raw.payments.filterNot { it.isDeleted }.map { it.bookingRemoteId }.toSet()
+        if (raw.bookings.any { !it.isDeleted && it.propertyRemoteId in scope.requestedProperties &&
+                it.checkInMillis < scope.endMillis && it.checkOutMillis > scope.startMillis &&
+                it.paid > 0.0 && it.remoteId !in paymentBookingIds }) issues += SourceIssue.INCOMPLETE_EVIDENCE
         // Expected payout is a booking snapshot, not a period cash event. Do not use paid cache.
         // It is emitted only for bookings whose check-in is in the requested interval; this is
         // a source-date observation, NOT an approved revenue recognition basis.
@@ -180,8 +187,11 @@ internal object GuestPaymentEvidenceAdapter {
             output += SourceObservation(s, SourceRef("bookingExpectedPayout", booking.remoteId, booking.revision),
                 EvidenceMeasure.EXPECTED_OTA_PAYOUT, booking.checkInMillis, SourceAmounts(amount), evidence)
         }
-        return SourceProjection(output.toList(), issues.toSet())
+        return SourceProjection(output.toList(), issues.toSet(), measures)
     }
+
+    private fun safeTotal(allocation: StoredPaymentAllocation): InrMoney? = try { allocation.total() }
+        catch (_: IllegalArgumentException) { null } catch (_: ArithmeticException) { null }
 
     private fun allocation(p: BookingPaymentEntity): StoredPaymentAllocation? {
         val parts = listOf(p.allocatedStayAmount, p.allocatedFoodAmount, p.allocatedServiceAmount,

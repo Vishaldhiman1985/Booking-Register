@@ -153,11 +153,16 @@ class ConsolidatedEvidenceTest {
             FinancialEvidencePage(req, listOf(fact), "snapshot", "next", full, emptySet())
         }
     }
+    @Test fun unsupportedMeasuresAndMissingLegacyReceiptNeverConfirmZero() {
+        assertNull(invoice().total(EvidenceMeasure.RECORDED_RECEIPT, full))
+        assertNull(pay().total(EvidenceMeasure.ISSUED_FOOD_COMPONENT, full))
+        assertNull(pay(emptyList()).total(EvidenceMeasure.RECORDED_RECEIPT, full))
+    }
     @Test fun totalsRejectOverflowAndIncompleteZero() {
         val fact = pay().observations.single()
         val big = fact.copy(amounts = SourceAmounts(InrMoney(InrMoney.MAX_SAFE_PAISE)))
-        val projection = SourceProjection(listOf(big, big.copy(source = SourceRef("bookingPayment", "other", 1))), emptySet())
+        val projection = SourceProjection(listOf(big, big.copy(source = SourceRef("bookingPayment", "other", 1))), emptySet(), setOf(EvidenceMeasure.RECORDED_RECEIPT))
         assertNull(projection.total(EvidenceMeasure.RECORDED_RECEIPT, full))
-        assertNull(SourceProjection(emptyList(), emptySet()).total(EvidenceMeasure.RECORDED_RECEIPT, RoomRevenueCoverage(false, true)))
+        assertNull(SourceProjection(emptyList(), emptySet(), setOf(EvidenceMeasure.RECORDED_RECEIPT)).total(EvidenceMeasure.RECORDED_RECEIPT, RoomRevenueCoverage(false, true)))
     }
 }

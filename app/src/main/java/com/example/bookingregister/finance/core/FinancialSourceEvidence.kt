@@ -27,10 +27,11 @@ internal data class SourceObservation(
     val evidence: FinancialEvidence, val linkedSources: List<SourceRef> = emptyList(),
     val allocation: StoredPaymentAllocation? = null
 )
-internal data class SourceProjection(val observations: List<SourceObservation>, val issues: Set<SourceIssue>) {
+internal data class SourceProjection(val observations: List<SourceObservation>, val issues: Set<SourceIssue>,
+                                     val supportedMeasures: Set<EvidenceMeasure>) {
     /** Only homogeneous measures, with explicit coverage, can produce a confirmed total. */
     fun total(measure: EvidenceMeasure, coverage: RoomRevenueCoverage): InrMoney? {
-        if (issues.isNotEmpty() || measure in setOf(EvidenceMeasure.UNRESOLVED_PAYMENT,
+        if (issues.isNotEmpty() || measure !in supportedMeasures || measure in setOf(EvidenceMeasure.UNRESOLVED_PAYMENT,
                 EvidenceMeasure.ROOM_INVOICE_REPRESENTATION)) return null
         val selected = observations.filter { it.measure == measure }
         if (selected.map { it.scope to it.source }.toSet().size != selected.size) return null
