@@ -76,6 +76,22 @@ class CatalogueSeedPolicyTest {
         assertTrue(seed.itemSearch("",null,50).none { it in seed.itemSearch("",null) })
         assertThrows(IllegalArgumentException::class.java) { seed.itemSearch("",null,0,101) }
     }
+    @Test fun legacyServicePurchaseDefaultsArePreservedButNotPhysicalStock() {
+        assertEquals(7, seed.unitReviewIds.size)
+        seed.unitReviewIds.forEach { id ->
+            val item = seed.itemsById.getValue(id)
+            assertEquals("piece", item.unit)
+            assertEquals("service", seed.units.getValue(id).purchase)
+            assertTrue(CataloguePolicy.quality(seed, settings).any { it.itemId == id && it.kind == "Unit review" })
+        }
+        val type = CataloguePolicy.defaults("HE1011").copy(stockable = true, groupIds = setOf("it"))
+        val configured = settings.copy(types = mapOf("HE1011" to type))
+        assertTrue(CataloguePolicy.physicalItems(seed, "HE1011", configured).none { it.id in seed.unitReviewIds })
+        assertThrows(IllegalArgumentException::class.java) {
+            CataloguePolicy.validateItem(seed.itemsById.getValue("master_1234"),
+                CataloguePolicy.defaultItem(seed, seed.itemsById.getValue("master_1234")))
+        }
+    }
     @Test fun itemActivationNeverChangesSeedOrHistory() {
         val item=seed.itemsById.getValue("potato")
         val p=CataloguePolicy.defaultItem(seed,item).copy(activation=Activation.OFF)

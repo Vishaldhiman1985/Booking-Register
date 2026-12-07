@@ -56,6 +56,7 @@ internal object CataloguePolicy {
         val p = effectiveType(seed, code, settings)
         if (!p.stockable) return emptyList()
         return seed.items.filter { itemSelectable(it, settings) && it.unit != "service" &&
+            it.id !in seed.unitReviewIds &&
             it.categoryId in p.groupIds && FinanceFuelStockPolicy.allows(code, it) }
     }
     fun validateType(seed: CatalogueSeed, code: String, p: TypePreferences, settings: ScopedCatalogueSettings) {
@@ -89,12 +90,18 @@ internal object CataloguePolicy {
         FinanceCatalogQualityRules.inspect(
             seed.groups.filter { active(settings.groups[it.id] ?: Activation.DEFAULT, true) }
                 .map { FinanceQualityGroup(it.id, it.name) },
-            seed.items.map { FinanceQualityItem(it.id, it.categoryId, it.name, it.unit, itemSelectable(it, settings)) },
+            seed.items.map { FinanceQualityItem(it.id, it.categoryId, it.name, it.unit,
+                itemSelectable(it, settings) && it.id !in seed.unitReviewIds) },
             seed.expense.allTypes.map { (_, t) ->
                 val p = effectiveType(seed, t.code, settings)
                 FinanceQualityType(t.code, t.name, p.stockable, p.groupIds)
             }
-        )
+        ) + seed.unitReviewIds.sorted().map { id ->
+            val item = seed.itemsById.getValue(id)
+            FinanceQualityIssue("Unit review", "Legacy unit conflict: ${item.name}",
+                "Original stock unit piece and purchase unit service retained. Physical stock selection blocked pending reviewed classification.",
+                0, itemId = id, groupId = item.categoryId)
+        }
 }
 /** A future bill retains the exact master revision and display facts chosen at entry. */
 internal data class CatalogueItemSnapshot(

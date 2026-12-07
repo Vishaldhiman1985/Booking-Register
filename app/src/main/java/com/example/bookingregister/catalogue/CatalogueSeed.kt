@@ -34,6 +34,10 @@ internal class CatalogueSeed private constructor(
     val groupsById = groups.associateBy { it.id }
     val itemsById = items.associateBy { it.id }
     val historicalById = historicalItems.associateBy { it.id }
+    // Preserve these seven exact legacy inconsistencies without treating services as stock.
+    // New or unexpected inconsistent seed data must still fail validation.
+    val unitReviewIds = setOf("master_0942", "master_1233", "master_1234", "master_1235",
+        "master_1236", "master_1237", "master_1238")
     private val searchEngine = FinanceExpenseSmartSearch(expense)
     private val itemIndex = items.associate { item ->
         item.id to FinanceExpenseSmartSearch.normalize((listOf(item.id, item.name) + item.synonyms).joinToString(" "))
@@ -48,7 +52,13 @@ internal class CatalogueSeed private constructor(
         require(units.keys == itemsById.keys)
         require(items.all { it.id.isNotBlank() && it.name.isNotBlank() && it.categoryId in groupsById &&
             it.unit in FinancePurchaseUnitPolicy.units && units.getValue(it.id).stock == it.unit &&
-            units.getValue(it.id).purchase in FinancePurchaseUnitPolicy.options(it.unit, it.unit) })
+            units.getValue(it.id).purchase in FinancePurchaseUnitPolicy.units })
+        require(items.filter { units.getValue(it.id).purchase !in
+            FinancePurchaseUnitPolicy.options(it.unit, it.unit) }.map { it.id }.toSet() == unitReviewIds) {
+            "Unexpected legacy purchase/stock unit conflict"
+        }
+        require(unitReviewIds.all { itemsById.getValue(it).unit == "piece" &&
+            units.getValue(it).purchase == "service" })
         require(historicalItems.all { h ->
             val selected = itemsById[h.selectionId]
             selected != null && selected.categoryId == h.categoryId && selected.name.equals(h.name, true)
