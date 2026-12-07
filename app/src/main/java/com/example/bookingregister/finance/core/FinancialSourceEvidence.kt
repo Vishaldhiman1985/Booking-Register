@@ -33,8 +33,9 @@ internal data class SourceProjection(val observations: List<SourceObservation>, 
     fun total(measure: EvidenceMeasure, coverage: RoomRevenueCoverage): InrMoney? {
         if (issues.isNotEmpty() || measure !in supportedMeasures || measure in setOf(EvidenceMeasure.UNRESOLVED_PAYMENT,
                 EvidenceMeasure.ROOM_INVOICE_REPRESENTATION)) return null
+        // Revision describes a version of the same record, not another financial fact.
+        if (!unique(observations.map { Triple(it.scope.organizationId, it.source.kind, it.source.id) })) return null
         val selected = observations.filter { it.measure == measure }
-        if (selected.map { it.scope to it.source }.toSet().size != selected.size) return null
         return try {
             FinancialReconciliation.confirmedTotal(coverage.complete && coverage.freshServerEvidence,
                 selected.map { AmountEvidence(it.amounts.gross, it.evidence) })
@@ -91,7 +92,7 @@ internal data class FinancialEvidencePage(
         require(observations.all { it.scope.organizationId == request.scope.hotelId &&
             it.scope.propertyId in request.scope.requestedProperties &&
             it.sourceMillis >= request.scope.startMillis && it.sourceMillis < request.scope.endMillis })
-        require(unique(observations.map { it.scope to it.source }))
+        require(unique(observations.map { Triple(it.scope.organizationId, it.source.kind, it.source.id) }))
         require(nextPageToken == null || !coverage.complete)
     }
 }

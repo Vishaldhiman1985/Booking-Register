@@ -47,6 +47,12 @@ internal object InvoiceEvidenceAdapter {
         val activeIssuedBills = raw.bills.filter { !it.isDeleted && it.status == FoodBillStatus.ISSUED }
         val claimedOrderIds = activeIssuedBills.flatMap { bill -> orderIds(bill) }
         if (!unique(claimedOrderIds)) return reject(SourceIssue.DUPLICATE_ID)
+        // Current final bill writer creates exactly one item per service/damage charge.
+        // Distinct invoice-item IDs must not turn the same charge into two facts.
+        val issuedBillIds = activeIssuedBills.map { it.remoteId }.toSet()
+        val claimedChargeIds = raw.items.filter { !it.isDeleted && it.billRemoteId in issuedBillIds &&
+            it.orderRemoteId in charges }.map { it.orderRemoteId }
+        if (!unique(claimedChargeIds)) return reject(SourceIssue.DUPLICATE_ID)
 
         for (bill in raw.bills.filter { inPeriod(it.billMillis) }) {
             val property = bill.propertyRemoteId

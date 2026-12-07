@@ -158,6 +158,29 @@ class ConsolidatedEvidenceTest {
         assertNull(pay().total(EvidenceMeasure.ISSUED_FOOD_COMPONENT, full))
         assertNull(pay(emptyList()).total(EvidenceMeasure.RECORDED_RECEIPT, full))
     }
+    @Test fun distinctRevisionsOfSameSourceAreNotTwoReceipts() {
+        val p = pay()
+        val fact = p.observations.single()
+        val changed = fact.copy(source = fact.source.copy(revision = fact.source.revision + 1))
+        assertNull(p.copy(observations = listOf(fact, changed)).total(EvidenceMeasure.RECORDED_RECEIPT, full))
+        assertThrows(IllegalArgumentException::class.java) {
+            FinancialEvidencePage(FinancialReadRequest(scope, 10, time + 100), listOf(fact, changed),
+                "snapshot", null, full, emptySet())
+        }
+    }
+    @Test fun twoItemsForSameServiceChargeCannotBothCount() {
+        val id = "b_final_bill_1"
+        val charge = BookingAccountingChargeEntity(remoteId = "c", hotelRemoteId = hotel, bookingRemoteId = "b",
+            chargeType = BookingAccountingChargeType.SERVICE_CHARGE, amount = 20.0, description = "Synthetic",
+            linkedFinalBillId = id, chargeMillis = time)
+        val h = bill.copy(remoteId = id, orderRemoteIds = "", taxableAmount = 40.0, gstAmount = 0.0, grandTotal = 40.0)
+        val line = item.copy(remoteId = "service-1", billRemoteId = id, orderRemoteId = "c",
+            taxableAmount = 20.0, gstAmount = 0.0, lineTotal = 20.0)
+        val p = invoice(InvoiceEvidenceSnapshot(properties, listOf(booking), emptyList(), listOf(h),
+            listOf(line, line.copy(remoteId = "service-2")), listOf(charge)))
+        assertTrue(SourceIssue.DUPLICATE_ID in p.issues)
+        assertNull(p.total(EvidenceMeasure.ISSUED_SERVICE_COMPONENT, full))
+    }
     @Test fun totalsRejectOverflowAndIncompleteZero() {
         val fact = pay().observations.single()
         val big = fact.copy(amounts = SourceAmounts(InrMoney(InrMoney.MAX_SAFE_PAISE)))
