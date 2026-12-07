@@ -56,11 +56,18 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
-          files = list(Path("app/build/generated/res/google-services").rglob("values.xml"))
-          assert len(files) == 1, f"Expected one generated variant resource file, found {len(files)}"
-          project = ET.parse(files[0]).find("./string[@name='project_id']")
-          assert project is not None and project.text == "booking-register-staging"
-          print("Generated staging Firebase project verified")
+          # Google Services plugin output directory varies with plugin/AGP version.
+          # This clean checkout has run only processStagingGoogleServices.
+          root = Path("app/build")
+          matches = []
+          for file in sorted(root.rglob("values.xml")):
+              project = ET.parse(file).find("./string[@name='project_id']")
+              if project is not None:
+                  matches.append((file, project.text))
+          assert len(matches) == 1, f"Expected exactly one generated project_id resource, found {len(matches)}"
+          file, project = matches[0]
+          assert project == "booking-register-staging", "Generated Firebase project is not staging"
+          print(f"Generated staging Firebase project verified in {file}")
           PY
       - name: Run original staging unit tests
         env:
