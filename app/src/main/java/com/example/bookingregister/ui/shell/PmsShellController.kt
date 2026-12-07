@@ -3,7 +3,9 @@ package com.example.bookingregister.ui.shell
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import android.content.res.ColorStateList
+import androidx.core.content.ContextCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import com.example.bookingregister.R
@@ -39,6 +41,9 @@ internal class PmsShellController(
     init {
         // Prevent unscoped automatic restoration of the widget's selected item.
         footer.isSaveEnabled = false
+        footer.itemActiveIndicatorColor = ColorStateList.valueOf(
+            ContextCompat.getColor(activity, R.color.pms_nav_indicator)
+        )
         footer.setOnItemSelectedListener { item ->
             val index = ids.indexOf(item.itemId)
             if (index < 0) false else {
@@ -83,7 +88,7 @@ internal class PmsShellController(
         val snapshot = properties.toList()
         val propertyIds = listOf<String?>(null) + snapshot.map { it.remoteId }
         val labels = listOf(activity.getString(R.string.pms_all_properties)) + snapshot.map { it.propertyName }
-        AlertDialog.Builder(activity)
+        MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.pms_select_property)
             .setSingleChoiceItems(labels.toTypedArray(), propertyIds.indexOf(state.propertyId).coerceAtLeast(0)) { dialog, index ->
                 if (state.selectProperty(propertyIds[index])) {

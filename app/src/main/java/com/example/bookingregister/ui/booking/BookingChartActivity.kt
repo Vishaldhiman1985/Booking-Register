@@ -12,6 +12,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
@@ -68,6 +71,8 @@ import com.example.bookingregister.ui.login.LoginActivity
 import com.example.bookingregister.ui.views.BookingChartView
 import com.example.bookingregister.ui.views.BookingDaysProvider
 import com.example.bookingregister.ui.shell.PmsShellController
+import com.example.bookingregister.ui.shell.PmsConnectivityLabel
+import com.example.bookingregister.ui.shell.configurePmsShellWindow
 import com.example.bookingregister.room.domain.RoomLifecycleStatus
 import com.example.bookingregister.source.domain.DefaultBookingSourceCatalog
 import com.google.android.material.button.MaterialButton
@@ -153,6 +158,33 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
     private lateinit var gstRepository: GstRepository
     private lateinit var pmsShell: PmsShellController
     private var pendingViewport: FloatArray? = null
+    private val connectivityManager by lazy { getSystemService(ConnectivityManager::class.java) }
+    private var networkCallbackRegistered = false
+    private val connectivityCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = refreshConnectivity()
+        override fun onLost(network: Network) = refreshConnectivity()
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+            refreshConnectivity()
+    }
+
+    private fun refreshConnectivity() {
+        runOnUiThread {
+            if (networkCallbackRegistered && ::titleView.isInitialized && !isFinishing && !isDestroyed) {
+                updateSyncIndicator()
+            }
+        }
+    }
+
+    private fun validatedInternet(): Boolean? {
+        val manager = connectivityManager ?: return null
+        return try {
+            val network = manager.activeNetwork ?: return false
+            manager.getNetworkCapabilities(network)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: SecurityException) {
+            null
+        }
+    }
 
 
 
@@ -172,6 +204,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         gstRepository = GstRepository(AppDatabase.getInstance(applicationContext), hotelRemoteId)
         foodBillingRepository = FoodBillingRepository(applicationContext, lifecycleScope, hotelRemoteId)
         setContentView(R.layout.activity_booking_chart)
+        configurePmsShellWindow()
         verifyAccessInBackground(hotelRemoteId)
 
         titleView = findViewById(R.id.tvBookingChartHeading)
@@ -261,6 +294,30 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         }
         super.onDestroy()
     }
+    override fun onStart() {
+        super.onStart()
+        if (!::titleView.isInitialized) return
+        if (!networkCallbackRegistered) {
+            try {
+                connectivityManager?.let {
+                    it.registerDefaultNetworkCallback(connectivityCallback)
+                    networkCallbackRegistered = true
+                }
+            } catch (_: SecurityException) {
+                // Unknown connectivity must not be presented as a fresh cloud sync.
+            }
+        }
+        updateSyncIndicator()
+    }
+
+    override fun onStop() {
+        if (networkCallbackRegistered) {
+            networkCallbackRegistered = false
+            connectivityManager?.unregisterNetworkCallback(connectivityCallback)
+        }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         refreshOpenBookingDialogFolioData()
@@ -2778,12 +2835,13 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         val hasRealtimeError = isActionableSyncError(realtimeSyncError)
         val hasNetworkIssue = hasNetworkSyncIssue()
 
-        titleView.text = when {
-            hasNetworkIssue -> "$hotelName\nOffline"
-            hasRealtimeError || hasFailed -> "$hotelName\nSync issue"
-            hasPending -> "$hotelName\nSyncing..."
-            else -> "$hotelName\nSynced"
-        }
+        val label = PmsConnectivityLabel.label(
+            internetValidated = validatedInternet(),
+            networkSyncError = hasNetworkIssue,
+            syncFailure = hasRealtimeError || hasFailed,
+            pending = hasPending
+        )
+        titleView.text = "$hotelName\n$label"
 
         refreshOpenSyncStatusDialog()
     }

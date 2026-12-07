@@ -1,7 +1,12 @@
 <resources>
     <color name="pms_brand">#B8323B</color>
     <color name="pms_secondary">#545454</color>
-    <dimen name="pms_ribbon_height">64dp</dimen>
+    <color name="pms_ribbon">#FF5A5F</color>
+    <color name="pms_ribbon_text">#321417</color>
+    <color name="pms_ribbon_control">#FFF0EF</color>
+    <color name="pms_nav_indicator">#FCE2E3</color>
+    <color name="pms_divider">#E4E4E4</color>
+    <dimen name="pms_ribbon_height">56dp</dimen>
     <dimen name="pms_touch_target">48dp</dimen>
     <dimen name="pms_footer_height">64dp</dimen>
     <dimen name="pms_radius">6dp</dimen>
