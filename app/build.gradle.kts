@@ -48,6 +48,10 @@ android {
             System.getenv("ROBOLECTRIC_TEST_HOME")?.takeIf(String::isNotBlank)?.let { home ->
                 it.systemProperty("user.home", home)
             }
+            // CI may select a Maven Central mirror for the same Robolectric SDK artifacts.
+            System.getenv("ROBOLECTRIC_DEPENDENCY_REPO")?.takeIf(String::isNotBlank)?.let { repo ->
+                it.systemProperty("robolectric.dependency.repo.url", repo)
+            }
         }
     }
 }
