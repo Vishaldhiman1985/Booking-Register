@@ -22,3 +22,6 @@ E. All previous and new Android/backend tests via staging/demo CI, exact commit,
 
 ## Deferred operational prerequisites
 Real property provisioning, trusted callable/API/auth wiring, legacy completeness, Room/outbox and additive migration/rollback, actual account mappings, legacy rounding, expense/payroll/inventory/tax recognition and CA decisions, reviewed staging deployment and physical acceptance. Recommend emulator-proven foundation and reviewed contract now; explicit Step 2 progression acceptance with remaining operational prerequisites before Step 3. Real posting only after applicable safeguards and business policy implemented and accepted. This is not approval of a live production-ready engine.
+
+## Owner approval and implementation
+Owner explicitly approved complete Step 2E and recommended policies; proceed within emulator-only limits under Constitution v1.1. Fixture schema documented in STEP_2E_FIXTURE_SCHEMA.md. Implementation and tests submitted, CI evidence pending. No operational integration or cloud deployment authorized.
