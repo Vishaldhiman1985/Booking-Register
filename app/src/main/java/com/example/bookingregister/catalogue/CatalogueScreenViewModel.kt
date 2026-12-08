@@ -29,6 +29,9 @@ internal class CatalogueScreenViewModel(private val workerDispatcher: CoroutineD
     var filters = CatalogueFilters()
         private set
     var scrollPosition = 0
+    var scrollOffset = 0
+    var scrollRowId: String? = null
+    var detailDraft: CatalogueDetailDraft? = null
     private var projection: CatalogueScreenProjection? = null
     private val loadMutex = Mutex()
     private var job: Job? = null
@@ -39,7 +42,12 @@ internal class CatalogueScreenViewModel(private val workerDispatcher: CoroutineD
 
     fun load(context: Context, next: CatalogueFilters, debounce: Boolean = false) {
         val app = context.applicationContext
-        if (next != filters) scrollPosition = 0
+        if (next != filters) {
+            scrollPosition = 0
+            scrollOffset = 0
+            scrollRowId = null
+            detailDraft = null
+        }
         filters = next
         job?.cancel()
         mutable.value = CatalogueScreenState.Loading(next)

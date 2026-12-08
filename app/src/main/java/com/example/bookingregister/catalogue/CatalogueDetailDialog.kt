@@ -9,12 +9,26 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+
+/** Process-local values only: no Activity, View, callback or repository in retained draft. */
+internal data class CatalogueDetailDraft(
+    val detail: CatalogueDetail,
+    val change: CatalogueChange,
+    val reason: String,
+    val scrollY: Int
+)
 
 /** Modal native reference editor; all writes go through the scoped preview policy. */
 internal object CatalogueDetailDialog {
     fun show(host: AppCompatActivity, detail: CatalogueDetail,
+             draft: CatalogueDetailDraft? = null,
+             onPaused: (CatalogueDetailDraft) -> Unit = {},
+             onClosed: () -> Unit = {},
              save: (CatalogueChange,String) -> String?): androidx.appcompat.app.AlertDialog {
+        require(draft == null || draft.detail == detail)
         val body = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val p = (16 * resources.displayMetrics.density).toInt()
@@ -36,7 +50,7 @@ internal object CatalogueDetailDialog {
         label(detail.change.id + " · " + detail.parent)
         if (detail.aliases.isNotEmpty()) label("Aliases: " + detail.aliases.joinToString(", "))
         if (detail.review) label("Review required — no automatic classification or financial posting.")
-        val original = detail.change
+        val original = draft?.change ?: detail.change
         if (original is CatalogueChange.Item && detail.review) {
             label("Stock unit: " + detail.stockUnit)
             label("Purchase unit: " + original.preference.purchaseUnit)
@@ -84,16 +98,18 @@ internal object CatalogueDetailDialog {
             }
             else -> error("Unsupported detail")
         }
-        label("Unsaved changes are discarded if the editor closes.")
+        label("Draft retained during rotation; Cancel discards it. Demo changes reset when the app process ends.")
         val reason = EditText(host).apply {
             hint = "Reason for change"
             filters = arrayOf(android.text.InputFilter.LengthFilter(300))
+            setText(draft?.reason.orEmpty())
         }
         body.addView(reason)
         val error = TextView(host)
         body.addView(error)
+        val scroll = ScrollView(host).apply { addView(body) }
         val dialog = MaterialAlertDialogBuilder(host).setTitle(detail.name)
-            .setView(ScrollView(host).apply { addView(body) })
+            .setView(scroll)
             .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Save demo",null).create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -103,10 +119,26 @@ internal object CatalogueDetailDialog {
                     return@setOnClickListener
                 }
                 val problem = save(build(),auditReason)
-                if (problem == null) dialog.dismiss() else error.text = problem
+                if (problem == null) { onClosed(); dialog.dismiss() } else error.text = problem
             }
         }
+        val observer = object : DefaultLifecycleObserver {
+            override fun onPause(owner: LifecycleOwner) {
+                if (dialog.isShowing) onPaused(CatalogueDetailDraft(detail,build(),reason.text.toString(),scroll.scrollY))
+            }
+            override fun onDestroy(owner: LifecycleOwner) {
+                owner.lifecycle.removeObserver(this)
+                dialog.setOnDismissListener(null)
+                dialog.dismiss()
+            }
+        }
+        dialog.setOnDismissListener {
+            host.lifecycle.removeObserver(observer)
+            if (!host.isChangingConfigurations) onClosed()
+        }
         dialog.show()
+        host.lifecycle.addObserver(observer)
+        if (draft != null) scroll.post { scroll.scrollTo(0,draft.scrollY) }
         return dialog
     }
 }

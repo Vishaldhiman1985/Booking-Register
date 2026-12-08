@@ -38,15 +38,38 @@ internal class CatalogueScreenView(private val host: AppCompatActivity,
     private val custom = Button(host)
     private val more = Button(host)
     private val manager = LinearLayoutManager(host)
-    private val adapter = CatalogueRows { row ->
+    private var detailDialog: androidx.appcompat.app.AlertDialog? = null
+    private val adapter = CatalogueRows { row -> openDetail(row) }
+
+    internal fun openDetail(row: CatalogueScreenRow) {
         val state = vm.state.value as? CatalogueScreenState.Ready
         if (state != null && row in state.page.rows) {
             val detail = vm.detail(row)
-            if (detail != null) CatalogueDetailDialog.show(host,detail) { change,reason -> vm.save(host,detail,change,reason) }
+            if (detail != null) showDetail(detail,null)
             else com.google.android.material.dialog.MaterialAlertDialogBuilder(host)
                 .setTitle(row.name).setMessage(row.id + "\n" + row.parent + "\n" + row.status + "\nAll demo properties: read only")
                 .setPositiveButton(android.R.string.ok,null).show()
         }
+    }
+    private fun showDetail(detail: CatalogueDetail, draft: CatalogueDetailDraft?) {
+        if (detailDialog?.isShowing == true) return
+        detailDialog = CatalogueDetailDialog.show(host,detail,draft,
+            onPaused = { saved ->
+                if (vm.filters.scope == detail.scope) vm.detailDraft = saved
+            },
+            onClosed = {
+                vm.detailDraft = null
+                detailDialog = null
+            }) { change,reason -> vm.save(host,detail,change,reason) }
+    }
+
+    private fun restoreDetail(page: CatalogueScreenPage) {
+        val draft = vm.detailDraft ?: return
+        if (detailDialog?.isShowing == true) return
+        val row = page.rows.firstOrNull { it.id == draft.detail.change.id }
+        val current = row?.let(vm::detail)
+        if (current == draft.detail) showDetail(current,draft)
+        else vm.detailDraft = null
     }
     private val list = RecyclerView(host)
     private var binding = false
@@ -132,7 +155,13 @@ internal class CatalogueScreenView(private val host: AppCompatActivity,
                 val state = vm.state.value
                 if (state is CatalogueScreenState.Ready && rendered == state.page.filters) {
                     val pos = manager.findFirstVisibleItemPosition()
-                    if (pos >= 0) vm.scrollPosition = pos
+                    val child = manager.findViewByPosition(pos)
+                    val row = adapter.currentList.getOrNull(pos)
+                    if (pos >= 0 && child != null && row != null) {
+                        vm.scrollPosition = pos
+                        vm.scrollOffset = manager.getDecoratedTop(child) - recyclerView.paddingTop
+                        vm.scrollRowId = row.id
+                    }
                 }
             }
         })
@@ -199,12 +228,15 @@ internal class CatalogueScreenView(private val host: AppCompatActivity,
                 val p = state.page
                 custom.isEnabled = p.editingAllowed
                 more.isEnabled = true
-                val scroll = vm.scrollPosition
+                val savedId = vm.scrollRowId
+                val found = p.rows.indexOfFirst { it.id == savedId }
+                val scroll = if (found >= 0) found else vm.scrollPosition
+                val offset = if (found >= 0) vm.scrollOffset else 0
                 val current = p.filters
                 rendered = null
                 adapter.submitList(p.rows) {
                     if (vm.state.value == state) {
-                        if (p.rows.isNotEmpty()) manager.scrollToPosition(scroll.coerceIn(0,p.rows.lastIndex))
+                        if (p.rows.isNotEmpty()) manager.scrollToPositionWithOffset(scroll.coerceIn(0,p.rows.lastIndex),offset)
                         rendered = current
                     }
                 }
@@ -218,6 +250,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity,
                 if (!p.editingAllowed) message.append(" · All demo properties: read only")
                 previous.isEnabled = p.filters.offset > 0
                 next.isEnabled = p.nextOffset != null
+                restoreDetail(p)
             }
         }
     }

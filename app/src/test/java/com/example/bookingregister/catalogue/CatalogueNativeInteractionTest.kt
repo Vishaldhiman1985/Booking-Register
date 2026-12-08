@@ -20,6 +20,9 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowDialog
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.LinearLayoutManager
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import java.util.concurrent.TimeUnit
@@ -123,6 +126,66 @@ class CatalogueNativeInteractionTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test fun detailDraftSurvivesRecreationWithoutPostingUntilSave() {
+        val controller = Robolectric.buildActivity(CatalogueHarnessActivity::class.java).setup()
+        try {
+            var a = controller.get()
+            a.model.load(a,CatalogueFilters(tab=CatalogueTab.ITEMS,query="rice"))
+            layout(a)
+            val row = (a.model.state.value as CatalogueScreenState.Ready).page.rows.single { it.id == "rice" }
+            a.screen.openDetail(row)
+            shadowOf(Looper.getMainLooper()).idle()
+            var d = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            var views = requireNotNull(d.window).decorView.descendants().toList()
+            views.filterIsInstance<Spinner>().single { it.contentDescription == "Property activation" }
+                .setSelection(Activation.OFF.ordinal)
+            views.filterIsInstance<EditText>().single().setText("Unsaved rotation reason")
+            controller.recreate()
+            a = controller.get()
+            layout(a)
+            d = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            assertTrue(d.isShowing)
+            views = requireNotNull(d.window).decorView.descendants().toList()
+            assertEquals("Unsaved rotation reason",views.filterIsInstance<EditText>().single().text.toString())
+            assertEquals(Activation.OFF.ordinal,views.filterIsInstance<Spinner>()
+                .single { it.contentDescription == "Property activation" }.selectedItemPosition)
+            assertEquals(0L,a.model.detail(row)?.revision)
+            d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            layout(a)
+            val updated = (a.model.state.value as CatalogueScreenState.Ready).page.rows.single { it.id == "rice" }
+            assertEquals("Hidden",updated.status)
+            assertEquals(1L,a.model.detail(updated)?.revision)
+            assertNull(a.model.detailDraft)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun scrollAnchorAndPixelOffsetSurviveRecreation() {
+        val controller = Robolectric.buildActivity(CatalogueHarnessActivity::class.java).setup()
+        try {
+            var a = controller.get()
+            a.model.load(a,CatalogueFilters(tab=CatalogueTab.ITEMS))
+            layout(a)
+            fun list() = a.screen.descendants().filterIsInstance<RecyclerView>().single()
+            var lm = list().layoutManager as LinearLayoutManager
+            lm.scrollToPositionWithOffset(15,-12)
+            layout(a)
+            val pos = lm.findFirstVisibleItemPosition()
+            val offset = lm.getDecoratedTop(requireNotNull(lm.findViewByPosition(pos))) - list().paddingTop
+            assertEquals(15,pos)
+            assertEquals(-12,offset)
+            assertEquals(pos,a.model.scrollPosition)
+            assertEquals(offset,a.model.scrollOffset)
+            controller.recreate()
+            a = controller.get()
+            layout(a)
+            lm = list().layoutManager as LinearLayoutManager
+            assertEquals(pos,lm.findFirstVisibleItemPosition())
+            assertEquals(offset,lm.getDecoratedTop(requireNotNull(lm.findViewByPosition(pos))) - list().paddingTop)
+            assertEquals(CatalogueTab.ITEMS,a.model.filters.tab)
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun legacyUnitConflictDialogHasNoMutationControls() {
