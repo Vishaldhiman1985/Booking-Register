@@ -67,11 +67,11 @@ export function vendorProfile(raw:unknown):VendorProfile {
     notes,typeCodes:[...v.typeCodes].sort()};
 }
 export type VendorRecord = VendorScope & {vendorId:string; revision:number; archived:boolean; profile:VendorProfile};
-export function storedVendor(doc:DocumentSnapshot,s:VendorScope):VendorRecord {
+export function storedVendor(doc:DocumentSnapshot,s:VendorScope,expectedId=doc.id):VendorRecord {
   try {
     const v=object(doc.data());
     check(v.version===VENDOR_VERSION && v.hotelId===s.hotelId && v.propertyId===s.propertyId &&
-      v.vendorId===doc.id && typeof v.revision==="number" && Number.isSafeInteger(v.revision) &&
+      v.vendorId===expectedId && typeof v.revision==="number" && Number.isSafeInteger(v.revision) &&
       v.revision>=1 && typeof v.archived==="boolean","INVALID_RECORD");
     return {...s,vendorId:vendorId(v.vendorId),revision:v.revision,archived:v.archived,profile:vendorProfile(v.profile)};
   } catch {

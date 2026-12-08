@@ -33,7 +33,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
     await grant(uid).set({uid,hotelId:hotel,propertyId:property,active:true,expiresAt:until(),permissions});
   }
   const f=getFunctions(app,"asia-south1");connectFunctionsEmulator(f,"127.0.0.1",5001);
-  return {uid,app,call:async(extra:object={})=>(await httpsCallable(f,"demoVendorRead")({...scope,...extra})).data};
+  return {uid,app,call:async(extra:object={})=>(await httpsCallable(f,"demoVendorRead")({...scope,...extra})).data,
+    save:async(data:object)=>(await httpsCallable(f,"demoVendorSave")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -105,3 +106,72 @@ test("existing rules deny direct vendor record history and grant access",async()
     await expect(setDoc(doc(fs,target),{active:true})).rejects.toMatchObject({code:"permission-denied"});
   }
 },30000);
+
+
+// Mutation fixtures start empty; old point-read fixture is intentionally not a migrated registry.
+const command=(extra:object={})=>({...scope,action:"SAVE",expectedRevision:0,operationId:"create",
+  reason:"",review:null,profile,...extra});
+const mutationClient=async()=>{
+  await db.doc(path).delete();
+  return client("OWNER",["READ","MANAGE","TAX"]);
+};
+const candidateCheck=(vendorId:string,value=profile)=>({...scope,vendorId,action:"CHECK",expectedRevision:0,profile:value});
+test("vendor save persists identity and immutable revisions; exact replay and stale writes",async()=>{
+  const c=await mutationClient();
+  expect(await c.save(command())).toMatchObject({record:{revision:1,profile},replay:false});
+  expect(await c.save(command())).toMatchObject({record:{revision:1},replay:true});
+  await expect(c.save(command({profile:{...profile,name:"Changed"}}))).rejects.toMatchObject({code:"functions/already-exists"});
+  await expect(c.save(command({operationId:"stale"}))).rejects.toMatchObject({code:"functions/aborted"});
+  expect(await c.save(command({operationId:"edit",expectedRevision:1,reason:"Rename vendor",
+    profile:{...profile,name:"Renamed"}}))).toMatchObject({record:{revision:2,profile:{name:"Renamed"}}});
+  expect((await db.doc(path+"/revisions/1").get()).get("profile.name")).toBe(profile.name);
+  expect(await c.save(command())).toMatchObject({record:{revision:1,profile},replay:true});
+  expect((await db.collection(path+"/revisions").get()).size).toBe(2);
+});
+test("full-profile write and duplicate probes require all separate grants; revoked replay denied",async()=>{
+  const c=await mutationClient(),reader=await client("MANAGER",["READ","MANAGE"]);
+  await expect(reader.save(command())).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(reader.save(candidateCheck("vendor_two"))).rejects.toMatchObject({code:"functions/permission-denied"});
+  await c.save(command());
+  await grant(c.uid).update({active:false});
+  await expect(c.save(command())).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("duplicate review is exact and stale candidate revision is rejected",async()=>{
+  const c=await mutationClient();
+  await c.save(command());
+  const second=command({vendorId:"vendor_two",operationId:"second"});
+  await expect(c.save(second)).rejects.toMatchObject({code:"functions/failed-precondition"});
+  const first=await c.save(candidateCheck("vendor_two")) as {candidates:unknown[]};
+  expect(first.candidates).toEqual([{vendorId:"vendor_one",revision:1,archived:false}]);
+  await c.save(command({expectedRevision:1,operationId:"rename",reason:"Update vendor",
+    profile:{...profile,name:"Changed"}}));
+  await expect(c.save({...second,review:{candidates:first.candidates,reason:"Reviewed vendor"}}))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  const fresh=await c.save(candidateCheck("vendor_two")) as {candidates:unknown[]};
+  expect(await c.save({...second,review:{candidates:fresh.candidates,reason:"Distinct suppliers"}}))
+    .toMatchObject({record:{vendorId:"vendor_two",revision:1},replay:false});
+});
+test("concurrent registrations with duplicate identity cannot both bypass review",async()=>{
+  const c=await mutationClient();
+  const r=await Promise.allSettled([c.save(command()),c.save(command({vendorId:"vendor_two",operationId:"second"}))]);
+  expect(r.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+  expect(r.filter(x=>x.status==="rejected")).toHaveLength(1);
+  expect((await db.collection("hotels/"+hotel+"/vendorProperties/p/vendors").get()).size).toBe(1);
+},30000);
+test("assignment rejects disabled parent and HC01, failed save leaves operation reusable",async()=>{
+  const c=await mutationClient();
+  const cat=db.doc("hotels/"+hotel+"/catalogueProperties/p/records/CATEGORY_HC02");
+  await cat.set({hotelId:hotel,propertyId:"p",categoryId:"HC02",seedVersion:"finance-reference-v1",
+    kind:"CATEGORY",revision:1,activation:"OFF",operationId:"cat-op",actorId:c.uid,reason:"Demo off"});
+  await expect(c.save(command())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.save(command({profile:{...profile,typeCodes:["HE0101"]}}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  expect((await db.doc(path).get()).exists).toBe(false);
+  await cat.delete();
+  expect(await c.save(command())).toMatchObject({record:{revision:1},replay:false});
+});
+test("unindexed preexisting records block implicit initialization; foreign writes denied",async()=>{
+  const c=await client("OWNER",["READ","MANAGE","TAX"]);
+  await expect(c.save(command({vendorId:"vendor_two"}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.save(command({propertyId:"q"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(c.save(command({actorId:"forged"}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+});

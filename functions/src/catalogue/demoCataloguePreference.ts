@@ -6,7 +6,7 @@ import { getFirestore, FieldValue, DocumentSnapshot, Transaction } from "firebas
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { id, object, exactKeys } from "../finance/financeContract";
 import { demoOnly } from "./demoCatalogueBoundary";
-import { authorizeProperty } from "./demoCatalogueCategory";
+import { authorizeProperty, storedCategory } from "./demoCatalogueCategory";
 import { storedCustom } from "./demoCatalogueCustom";
 import { departments, defaultType, fuelAllows } from "./demoCatalogueTypePolicy";
 
@@ -255,3 +255,27 @@ export const demoCataloguePreference=onCall(async request=>{
     return {record:old??{...scope,revision:0,preference:p},effectiveActive,physicalSelectable:effectiveActive&&i.unit!=="service",unitReview};
   });
 });
+
+/** Vendor assignment permits a default-hidden type, not explicit OFF or disabled parents.
+ * Internal transactional policy: caller must already enforce its own vendor authorization.
+ */
+export async function validateVendorAssignment(tx:Transaction,s:{hotelId:string;propertyId:string},codes:string[]) {
+  const types=codes.map(code=>({code,...expenseType(code)}));
+  const categories=[...new Map(types.map(t=>[t.category.code,t.category])).values()];
+  if(!types.length)return;
+  if(categories.some(c=>c.code==="HC01"))invalid();
+  const db=getFirestore(),root=db.doc("hotels/"+s.hotelId+"/catalogueProperties/"+s.propertyId).collection("records");
+  const docs=await tx.getAll(...categories.map(c=>root.doc("CATEGORY_"+c.code)),
+    ...types.map(t=>root.doc("TYPE_"+t.code)));
+  for(let i=0;i<categories.length;i++){
+    const c=categories[i],doc=docs[i];
+    const activation=doc.exists?storedCategory(doc,{...s,categoryId:c.code}).activation:"DEFAULT";
+    if(!active(activation,c.visible_in_small_hotel_preset))
+      throw new HttpsError("failed-precondition","Expense category unavailable.");
+  }
+  for(let i=0;i<types.length;i++){
+    const t=types[i],doc=docs[categories.length+i];
+    if(doc.exists && storedPreference(doc,{...s,kind:"TYPE",targetId:t.code}).preference.activation==="OFF")
+      throw new HttpsError("failed-precondition","Expense type unavailable.");
+  }
+}

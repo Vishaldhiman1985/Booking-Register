@@ -3115,3 +3115,6 @@ export { demoCataloguePage } from "./catalogue/demoCataloguePage";
 
 // Step 4C: isolated demo-only vendor point read.
 export { demoVendorRead } from "./vendor/demoVendorRead";
+
+// Step 4C: isolated demo-only vendor create/edit and duplicate review.
+export { demoVendorSave } from "./vendor/demoVendorSave";
