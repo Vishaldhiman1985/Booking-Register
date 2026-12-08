@@ -62,7 +62,7 @@ internal object CatalogueParentDialog {
     internal fun edit(host: AppCompatActivity,vm: CatalogueScreenViewModel,detail: CatalogueParentDetail,
                       draft: CatalogueParentDraft? = null) {
         require(draft == null || draft.detail == detail)
-        val filters = vm.filters
+        val capturedFilters = vm.filters
         val values = Activation.values()
         var selection = draft?.selection ?: detail.activation
         val body = LinearLayout(host).apply {
@@ -91,7 +91,7 @@ internal object CatalogueParentDialog {
         body.addView(radio)
         val reason = EditText(host).apply {
             hint = "Reason for change"
-            filters = arrayOf(android.text.InputFilter.LengthFilter(300))
+            this.filters = arrayOf(android.text.InputFilter.LengthFilter(300))
             setText(draft?.reason.orEmpty())
         }
         body.addView(reason)
@@ -114,7 +114,7 @@ internal object CatalogueParentDialog {
         }
         dialog.show()
         retainCatalogueDialog(host,dialog,{
-            if (vm.filters == filters) vm.parentDraft = CatalogueParentDraft(detail,selection,reason.text.toString(),scroll.scrollY)
+            if (vm.filters == capturedFilters) vm.parentDraft = CatalogueParentDraft(detail,selection,reason.text.toString(),scroll.scrollY)
         },{ vm.parentDraft = null })
         if (draft != null) scroll.post { scroll.scrollTo(0,draft.scrollY) }
     }

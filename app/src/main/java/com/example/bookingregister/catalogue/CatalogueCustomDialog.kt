@@ -68,7 +68,7 @@ internal object CatalogueCustomDialog {
     internal fun edit(host: AppCompatActivity, vm: CatalogueScreenViewModel, overview: DemoCustomOverview,
                       existing: DemoCustomRecord?, item: Boolean, draft: CatalogueCustomDraft? = null) {
         require(draft == null || (draft.scope == overview.scope && draft.existing == existing && draft.item == item))
-        val filters = vm.filters
+        val capturedFilters = vm.filters
         val fields = linkedMapOf<String,EditText>()
         val selections = linkedMapOf<String,Spinner>()
         val body = LinearLayout(host).apply {
@@ -79,7 +79,7 @@ internal object CatalogueCustomDialog {
         fun label(value: String) { body.addView(TextView(host).apply { text = value }) }
         fun field(hintText: String, max: Int) = EditText(host).apply {
             hint = hintText
-            filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+            this.filters = arrayOf(android.text.InputFilter.LengthFilter(max))
             setText(draft?.fields?.get(hintText).orEmpty())
             fields[hintText] = this
             body.addView(this)
@@ -155,7 +155,7 @@ internal object CatalogueCustomDialog {
         }
         dialog.show()
         retainCatalogueDialog(host,dialog,{
-            if (vm.filters == filters) vm.customDraft = CatalogueCustomDraft(
+            if (vm.filters == capturedFilters) vm.customDraft = CatalogueCustomDraft(
                 overview.scope,existing,item,newId,overview.activeGroups,
                 fields.mapValues { it.value.text.toString() },
                 selections.mapValues { it.value.selectedItemPosition },scroll.scrollY)
