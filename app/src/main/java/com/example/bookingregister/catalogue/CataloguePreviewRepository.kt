@@ -152,12 +152,25 @@ internal class CataloguePreviewRepository(private val seed: CatalogueSeed) {
                 words.all { it in FinanceExpenseSmartSearch.normalize((listOf(i.id,i.name) + i.synonyms).joinToString(" ")) }
         }.drop(offset).take(limit).toList()
     }
+    private fun resolveItemPreference(settings: ScopedCatalogueSettings, item: HotelPurchaseItem,
+                                      custom: CustomCatalogueItem?): ItemPreferences =
+        settings.items[item.id] ?: if (item.id in seed.itemsById) CataloguePolicy.defaultItem(seed,item)
+        else ItemPreferences(purchaseUnit = requireNotNull(custom).purchaseUnit,
+            stockOwner = HotelStockDepartmentPolicy.department(item.categoryId,item.id))
+
     @Synchronized fun itemPreferences(property: String, id: String): ItemPreferences {
         val s = settings(property)
-        val item = requireNotNull(itemById(id))
-        return s.items[id] ?: if (id in seed.itemsById) CataloguePolicy.defaultItem(seed, item) else
-            ItemPreferences(purchaseUnit = items().single { it.item.id == id }.purchaseUnit,
-                stockOwner = HotelStockDepartmentPolicy.department(item.categoryId, id))
+        val custom = if (id in seed.itemsById) null else items().singleOrNull { it.item.id == id }
+        return resolveItemPreference(s,requireNotNull(seed.itemsById[id] ?: custom?.item),custom)
+    }
+
+    /** One in-memory preference projection per demo property instead of repeated full item/history scans. */
+    @Synchronized fun itemPreferencesSnapshot(property: String): Map<String,ItemPreferences> {
+        val s = settings(property)
+        val custom = items().associateBy { it.item.id }
+        return (seed.items + custom.values.map { it.item }).associate { item ->
+            item.id to resolveItemPreference(s,item,custom[item.id])
+        }
     }
     @Synchronized fun history(property: String?, target: CatalogueChange): List<CatalogueRevision> =
         histories[key(property, target)].orEmpty().map(::copyRecord)

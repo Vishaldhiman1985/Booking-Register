@@ -47,6 +47,7 @@ internal class CatalogueScreenProjection(private val seed: CatalogueSeed, privat
         val properties = f.scope.propertyId?.let { listOf(it) } ?: CataloguePreviewRepository.PROPERTIES.sorted()
         val settings = properties.map(repo::settings)
         val groups = repo.groups().associateBy { it.id }
+        val itemPreferences = if (f.tab == CatalogueTab.ITEMS) properties.map(repo::itemPreferencesSnapshot) else emptyList()
         val query = f.query.trim()
         val words = FinanceExpenseSmartSearch.normalize(query).split(" ").filter { it.isNotEmpty() }
         fun matches(id: String, name: String, aliases: List<String>): Boolean {
@@ -84,7 +85,7 @@ internal class CatalogueScreenProjection(private val seed: CatalogueSeed, privat
                     val archived = !i.active || groups[i.categoryId]?.active == false
                     val quarantine = i.id in seed.unitReviewIds
                     val visible = settings.map { !archived && !quarantine && CataloguePolicy.itemSelectable(i,it) }
-                    val review = quarantine || properties.any { repo.itemPreferences(it,i.id).stockOwner == HotelStockDepartmentPolicy.REVIEW }
+                    val review = quarantine || itemPreferences.any { it.getValue(i.id).stockOwner == HotelStockDepartmentPolicy.REVIEW }
                     CatalogueScreenRow(i.id,i.name,seed.groupsById[i.categoryId]?.name ?: groups[i.categoryId]?.name ?: "Unknown group",
                         status(visible,archived),visible.any { it },archived,i.unit != "service" && !quarantine,review,null)
                 }

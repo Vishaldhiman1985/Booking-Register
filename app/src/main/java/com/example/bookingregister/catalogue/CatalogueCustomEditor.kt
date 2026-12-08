@@ -5,7 +5,15 @@ internal data class DemoCustomOverview(
     val scope: DemoCatalogueScope,
     val activeGroups: List<Pair<String,String>>,
     val records: List<DemoCustomRecord>
-)
+) {
+    fun page(offset: Int): DemoCustomPage {
+        require(offset >= 0 && offset <= records.size && offset % PAGE_SIZE == 0)
+        val rows = records.drop(offset).take(PAGE_SIZE)
+        return DemoCustomPage(rows,offset,(offset + rows.size).takeIf { rows.isNotEmpty() && it < records.size })
+    }
+    companion object { const val PAGE_SIZE = 50 }
+}
+internal data class DemoCustomPage(val rows: List<DemoCustomRecord>, val offset: Int, val nextOffset: Int?)
 
 /** Organization-wide synthetic records. Concrete demo scope required to open or save. */
 internal class CatalogueCustomEditor(private val seed: CatalogueSeed, private val repo: CataloguePreviewRepository) {

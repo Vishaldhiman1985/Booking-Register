@@ -13,22 +13,32 @@ import java.util.UUID
 /** Organization-wide demo management; no real permissions or operational storage. */
 internal object CatalogueCustomDialog {
     fun show(host: AppCompatActivity, overview: DemoCustomOverview,
-             save: (Long,CatalogueChange,String) -> String?) {
-        val entries = listOf("Create custom group","Create custom item") + overview.records.map {
+             save: (Long,CatalogueChange,String) -> String?) = showPage(host,overview,0,save)
+
+    private fun showPage(host: AppCompatActivity, overview: DemoCustomOverview, offset: Int,
+                         save: (Long,CatalogueChange,String) -> String?) {
+        val page = overview.page(offset)
+        val entries = listOf("Create custom group","Create custom item") + page.rows.map {
             when (val c = it.change) {
                 is CatalogueChange.CustomGroup -> "Group: " + c.value.name + if (c.value.active) " · active" else " · archived"
                 is CatalogueChange.CustomItem -> "Item: " + c.value.item.name + if (c.value.item.active) " · active" else " · archived"
                 else -> error("Invalid custom record")
             }
         }
-        MaterialAlertDialogBuilder(host).setTitle("DEMO organization catalogue")
+        val builder = MaterialAlertDialogBuilder(host).setTitle("DEMO organization catalogue · " +
+            if (page.rows.isEmpty()) "No custom records" else "${page.offset + 1}–${page.offset + page.rows.size} of ${overview.records.size}")
             .setItems(entries.toTypedArray()) { _, index ->
                 when (index) {
                     0 -> edit(host,overview,null,false,save)
                     1 -> edit(host,overview,null,true,save)
-                    else -> edit(host,overview,overview.records[index-2],false,save)
+                    else -> edit(host,overview,page.rows[index-2],false,save)
                 }
-            }.setNegativeButton(android.R.string.cancel,null).show()
+            }.setNegativeButton(android.R.string.cancel,null)
+        if (page.offset > 0) builder.setNeutralButton("Previous") { _,_ ->
+            showPage(host,overview,page.offset - DemoCustomOverview.PAGE_SIZE,save)
+        }
+        page.nextOffset?.let { next -> builder.setPositiveButton("Next") { _,_ -> showPage(host,overview,next,save) } }
+        builder.show()
     }
 
     private fun edit(host: AppCompatActivity, overview: DemoCustomOverview, existing: DemoCustomRecord?,
