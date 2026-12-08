@@ -36,7 +36,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
   return {uid,app,call:async(extra:object={})=>(await httpsCallable(f,"demoVendorRead")({...scope,...extra})).data,
     save:async(data:object)=>(await httpsCallable(f,"demoVendorSave")(data)).data,
     page:async(data:object)=>(await httpsCallable(f,"demoVendorPage")(data)).data,
-    lifecycle:async(data:object)=>(await httpsCallable(f,"demoVendorLifecycle")(data)).data};
+    lifecycle:async(data:object)=>(await httpsCallable(f,"demoVendorLifecycle")(data)).data,
+    search:async(data:object)=>(await httpsCallable(f,"demoVendorSearch")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -279,4 +280,47 @@ test("archive revision changes invalidate stale duplicate review",async()=>{
   const second=command({vendorId:"vendor_two",operationId:"second",review:{candidates,reason:"Reviewed vendor"}});
   await expect(c.save(second)).rejects.toMatchObject({code:"functions/failed-precondition"});
   expect(await c.save(candidateCheck("vendor_two"))).toEqual({candidates:[{vendorId:"vendor_one",revision:2,archived:true}]});
+});
+
+const searchPage=(extra:object={})=>({hotelId:hotel,propertyIds:["p"],limit:1,cursor:null,
+  mode:"NONE",query:"",archived:null,typeCode:null,...extra});
+const grantQ=(uid:string,permissions=["READ"])=>db.doc("hotelAccounts/"+hotel+"/vendorGrants/"+uid+"/properties/q")
+  .set({uid,hotelId:hotel,propertyId:"q",active:true,expiresAt:until(),permissions});
+test("vendor union preserves same local ID in different properties and reauthorizes every scope",async()=>{
+  const c=await client();
+  await grantQ(c.uid);
+  await db.doc(path.replace("/vendorProperties/p/","/vendorProperties/q/")).set({
+    ...scope,propertyId:"q",version:"vendor-v1",revision:1,archived:false,profile});
+  const first=await c.search(searchPage({propertyIds:["q","p"]})) as {next:object};
+  expect(first).toMatchObject({records:[{propertyId:"p",vendorId:"vendor_one",taxRestricted:false}],next:{propertyId:"q",after:null},scanned:1});
+  const second=await c.search(searchPage({propertyIds:["p","q"],cursor:first.next}));
+  expect(second).toMatchObject({records:[{propertyId:"q",vendorId:"vendor_one",taxRestricted:true}],next:null});
+  await grant(c.uid).delete();
+  await expect(c.search(searchPage({propertyIds:["p","q"],cursor:first.next}))).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("vendor search returns bounded empty continuation then normalized name and phone matches",async()=>{
+  const c=await client("MANAGER",["READ"]);
+  await db.doc(path.replace("vendor_one","vendor_two")).set({...scope,vendorId:"vendor_two",version:"vendor-v1",
+    revision:1,archived:false,profile:{...profile,name:"North   Supplies",mobile:"+91 98765 43210"}});
+  const first=await c.search(searchPage({mode:"NAME",query:"NORTH supplies",typeCode:"HE0201"})) as {next:object};
+  expect(first).toMatchObject({records:[],next:{propertyId:"p",after:"vendor_one"},scanned:1});
+  expect(await c.search(searchPage({mode:"NAME",query:"NORTH supplies",typeCode:"HE0201",cursor:first.next})))
+    .toMatchObject({records:[{vendorId:"vendor_two",taxRestricted:true}],next:null,scanned:1});
+  expect(await c.search(searchPage({mode:"MOBILE",query:"765 43",cursor:first.next})))
+    .toMatchObject({records:[{vendorId:"vendor_two"}],next:null});
+  expect(await c.search(searchPage({mode:"NAME",query:"North",cursor:first.next,archived:true})))
+    .toMatchObject({records:[],next:null});
+});
+test("GST search requires tax grant for every requested property and rejects malformed scope",async()=>{
+  const c=await client();
+  await grantQ(c.uid);
+  await expect(c.search(searchPage({propertyIds:["p","q"],mode:"GSTIN",query:"ABCDE"})))
+    .rejects.toMatchObject({code:"functions/permission-denied"});
+  expect(await c.search(searchPage({mode:"GSTIN",query:"abcde"})))
+    .toMatchObject({records:[{vendorId:"vendor_one",profile:{gstin:profile.gstin}}],next:null});
+  const reader=await client("MANAGER",["READ"]);
+  await expect(reader.search(searchPage({mode:"GSTIN",query:"ABCDE"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  for(const input of [{propertyIds:["ALL"]},{propertyIds:["p","p"]},{limit:101},
+    {cursor:{propertyId:"q",after:null}},{typeCode:"HE0101"},{mode:"MOBILE",query:"12"}])
+    await expect(c.search(searchPage(input))).rejects.toMatchObject({code:"functions/invalid-argument"});
 });

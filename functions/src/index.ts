@@ -3124,3 +3124,6 @@ export { demoVendorPage } from "./vendor/demoVendorPage";
 
 // Step 4C: isolated demo-only vendor lifecycle.
 export { demoVendorLifecycle } from "./vendor/demoVendorSave";
+
+// Step 4C: bounded authorized demo vendor union and search.
+export { demoVendorSearch } from "./vendor/demoVendorSearch";

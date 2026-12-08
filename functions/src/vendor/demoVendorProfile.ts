@@ -28,6 +28,9 @@ function typeCategories() {
   }
   return codes;
 }
+export function validVendorType(v:unknown):v is string {
+  return typeof v==="string" && typeCategories().has(v) && typeCategories().get(v)!=="HC01";
+}
 function text(v:unknown,max:number,required=false):string {
   check(typeof v==="string" && v===v.trim() && v.length<=max &&
     !/[\u0000-\u001f\u007f-\u009f]/.test(v) && (!required || v.length>0),"INVALID_TEXT");
@@ -61,7 +64,7 @@ export function vendorProfile(raw:unknown):VendorProfile {
   check(creditDays===null || (typeof creditDays==="number" && Number.isInteger(creditDays) &&
     !Object.is(creditDays,-0) && creditDays>=0 && creditDays<=3650),"INVALID_CREDIT");
   check(Array.isArray(v.typeCodes) && v.typeCodes.length<=175 &&
-    v.typeCodes.every(c=>typeof c==="string" && typeCategories().has(c) && typeCategories().get(c)!=="HC01") &&
+    v.typeCodes.every(validVendorType) &&
     new Set(v.typeCodes).size===v.typeCodes.length,"INVALID_TYPES");
   return {name,contactPerson,mobile,alternateMobile,email,address,state,gstStatus,gstin,pan,creditDays,
     notes,typeCodes:[...v.typeCodes].sort()};
