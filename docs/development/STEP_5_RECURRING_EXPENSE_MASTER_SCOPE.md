@@ -1,6 +1,6 @@
 # Step 5 — Recurring Expense Master: proposed detailed scope
 2026-12-08 | Constitution v1.1 | Branch codex/pms-native-rebuild-v2
-STATUS: PROPOSED, awaiting explicit owner scope approval. No Step 5 application implementation authorized by this document.
+STATUS: APPROVED by owner 2026-12-08. All checkpoints 5A–5F and recommended policies authorized under Constitution v1.1; no Step 6/8 or deployment authorization.
 Owner accepted Step 4 for development progression with documented outstanding prerequisites on 2026-12-08. Verified application b5bccd903af92c4beb6b8aedcf8362ddee92c81b, CI 48045915163, 619 tests. Step 4F documentation 746aa9bbc2518fb91d2663c91b90152cf8225d83. Docs-only CI 48047272368 was in progress when inspected. All six protected refs checked unchanged.
 
 ## 1. Reference and boundaries
