@@ -27,7 +27,7 @@ type Item={id:string;categoryId:string;name:string;unit:string;active:boolean};
 type Group={id:string;name:string;active:boolean};
 const units=new Set(["kg","gram","litre","ml","piece","packet","box","bottle","dozen","bag","roll","set","pair","carton","ream","service"]);
 const owners=new Set(["Kitchen","Housekeeping","Maintenance","Bar","Administration","Services","Department not set"]);
-const reviewIds=new Set(["master_0942","master_1233","master_1234","master_1235","master_1236","master_1237","master_1238"]);
+export const reviewIds=new Set(["master_0942","master_1233","master_1234","master_1235","master_1236","master_1237","master_1238"]);
 type ExpenseType={code:string;enabled_by_default:boolean};
 type ExpenseCategory={code:string;visible_in_small_hotel_preset:boolean;types:ExpenseType[]};
 type Seed={groups:Group[];items:Item[];defaults:Record<string,{stock:string;purchase:string}>;categories:ExpenseCategory[]};
@@ -111,7 +111,7 @@ async function item(tx:Transaction,s:Scope):Promise<{item:Item;purchase:string}>
   return {item:{id:s.targetId,categoryId:r.value.groupId,name:r.value.name,unit:r.value.stockUnit,active:r.value.active},
     purchase:r.value.purchaseUnit};
 }
-function stockOwner(i:Item):string{
+export function stockOwner(i:{id:string;categoryId:string}):string{
   if(["master_0545","master_0546","master_0547","master_0548","master_0549","master_0550","master_0576","master_0577","fuel_lpg_refill","fuel_coal"].includes(i.id))return "Kitchen";
   if(["master_0290","master_0291","master_0292","master_0293","master_0317"].includes(i.id))return "Housekeeping";
   if(["master_0572","master_0573","master_0574","master_0575","pool_chlorine","fuel_diesel"].includes(i.id))return "Maintenance";
@@ -128,7 +128,7 @@ function expenseType(code:string):{category:ExpenseCategory;type:ExpenseType}{
   for(const category of master().categories){const type=category.types.find(t=>t.code===code);if(type)return {category,type};}
   missing();
 }
-function active(activation:Activation,defaultValue:boolean):boolean{
+export function active(activation:Activation,defaultValue:boolean):boolean{
   return activation==="DEFAULT"?defaultValue:activation==="ON";
 }
 async function categoryActive(tx:Transaction,s:Scope,c:ExpenseCategory):Promise<boolean>{
@@ -139,7 +139,7 @@ async function categoryActive(tx:Transaction,s:Scope,c:ExpenseCategory):Promise<
      v.propertyId!==s.propertyId||v.categoryId!==c.code||!activations.includes(v.activation))corrupt();
   return active(v.activation,c.visible_in_small_hotel_preset);
 }
-function eligible(code:string,i:Item):boolean{
+export function eligible(code:string,i:Item):boolean{
   return i.active&&i.unit!=="service"&&!reviewIds.has(i.id)&&fuelAllows(code,i);
 }
 // A positive witness is enough; never infer absence from an incomplete custom-item scan.

@@ -27,7 +27,7 @@ function deny(): never { throw new HttpsError("permission-denied","Catalogue acc
 function corrupt(): never { throw new HttpsError("failed-precondition","Catalogue record requires review."); }
 function conflict(): never { throw new HttpsError("already-exists","Catalogue identity or operation conflict."); }
 function sha(value: unknown): string { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
-function normalized(s: string): string { return s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim(); }
+export function normalized(s: string): string { return s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu," ").trim(); }
 function text(v: unknown, max: number): string {
   if (typeof v !== "string" || v.length < 1 || v.length > max || v.trim() !== v ||
       /[\u0000-\u001f\u007f-\u009f]/u.test(v)) invalid();

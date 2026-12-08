@@ -193,7 +193,7 @@ internal class CataloguePreviewRepository(private val seed: CatalogueSeed) {
                 val s = settings(requireNotNull(property))
                 val pref = c.preference
                 require(c.id in seed.typesByCode && pref.department in FinanceGlobalCatalogDefaults.departments &&
-                    pref.groupIds.all { groupExists(it) })
+                    pref.groupIds.size <= 64 && pref.groupIds.all { groupExists(it) })
                 require(!pref.stockable || physical(s, c.id, pref).isNotEmpty()) {
                     "Link an active physical item group before enabling stock tracking"
                 }
