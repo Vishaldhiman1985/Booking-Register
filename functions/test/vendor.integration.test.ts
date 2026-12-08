@@ -41,7 +41,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
     opening:async(data:object)=>(await httpsCallable(f,"demoVendorOpening")(data)).data,
     recurring:async(data:object)=>(await httpsCallable(f,"demoRecurringDraft")(data)).data,
     recurringLifecycle:async(data:object)=>(await httpsCallable(f,"demoRecurringLifecycle")(data)).data,
-    recurringSuccessor:async(data:object)=>(await httpsCallable(f,"demoRecurringSuccessor")(data)).data};
+    recurringSuccessor:async(data:object)=>(await httpsCallable(f,"demoRecurringSuccessor")(data)).data,
+    recurringPage:async(data:object)=>(await httpsCallable(f,"demoRecurringPage")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -707,4 +708,62 @@ test("successor replay rejects valid-shaped but altered historical snapshot",asy
   expect((await db.doc(secondGuard).get()).data()).toEqual(guard);
   await history.set(original);
   expect(await c.recurringSuccessor(link)).toMatchObject({predecessor:{revision:3},successor:{revision:1},replay:true});
+},30000);
+
+
+const recurringSearch=(extra:object={})=>({action:"SEARCH",hotelId:hotel,propertyIds:["p"],limit:1,cursor:null,
+  mode:"NONE",query:"",status:null,typeCode:null,...extra});
+const recurringHistory=(extra:object={})=>({...agreementScope,action:"HISTORY",limit:1,before:null,...extra});
+const recurringForecast=(year:number,extra:object={})=>({...agreementScope,action:"FORECAST",limit:1,
+  from:year+"-01-01",through:year+"-04-30",afterSlot:null,expectedRevision:2,...extra});
+test("recurring search is bounded, scoped, permission-aware and reauthorizes union continuations",async()=>{
+  const {c}=await linkedRecurringFixture();
+  await c.recurringLifecycle(lifecycleAgreement());
+  const reader=await recurringClient(["READ"],[]);
+  const p=await reader.recurringPage(recurringSearch({mode:"NAME",query:"office",status:"ACTIVE"}));
+  expect(p).toMatchObject({records:[{agreementId:"recurring_one",taxRestricted:true}],next:null,scanned:1});
+  expect(JSON.stringify(p)).not.toContain("Restricted review");
+  await expect(reader.recurringPage(recurringSearch({mode:"VENDOR",query:"synthetic"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  expect(await c.recurringPage(recurringSearch({mode:"VENDOR",query:"synthetic"}))).toMatchObject({records:[{agreementId:"recurring_one"}]});
+  expect(await reader.recurringPage(recurringSearch({mode:"REFERENCE",query:"reference"}))).toMatchObject({records:[{agreementId:"recurring_one"}]});
+  await expect(reader.recurringPage(recurringSearch({propertyIds:["p","q"]}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  await db.doc(recurringGrant(reader.uid).path.replace(/\/p$/,"/q")).set({uid:reader.uid,hotelId:hotel,propertyId:"q",active:true,expiresAt:until(),permissions:["READ"]});
+  const empty=await reader.recurringPage(recurringSearch({propertyIds:["q","p"],status:"DRAFT"}));
+  expect(empty).toMatchObject({records:[],next:{propertyId:"q",after:null},scanned:1});
+  await recurringGrant(reader.uid).delete();
+  await expect(reader.recurringPage(recurringSearch({propertyIds:["p","q"],cursor:{propertyId:"q",after:null}}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(c.recurringPage(recurringSearch({propertyIds:["ALL"]}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+},30000);
+test("recurring history is exact and redacted, and missing revisions fail closed",async()=>{
+  const {c}=await linkedRecurringFixture();await c.recurringLifecycle(lifecycleAgreement());
+  const reader=await recurringClient(["READ"],[]);
+  const latest=await reader.recurringPage(recurringHistory());
+  expect(latest).toMatchObject({records:[{record:{revision:2,status:"ACTIVE"}}],next:2});
+  expect(JSON.stringify(latest)).not.toContain("Activate demo agreement");
+  expect(await c.recurringPage(recurringHistory())).toMatchObject({records:[{reason:"Activate demo agreement"}]});
+  expect(await reader.recurringPage(recurringHistory({before:2}))).toMatchObject({records:[{record:{revision:1,status:"DRAFT"}}],next:null});
+  await db.doc(agreementPath+"/revisions/1").delete();
+  await expect(reader.recurringPage(recurringHistory({before:2}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await recurringGrant(reader.uid).delete();
+  await expect(reader.recurringPage(recurringHistory())).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("recurring forecast uses exact revised amounts, cutoff and stable occurrence keys without tax disclosure",async()=>{
+  const {c,p,year}=await linkedRecurringFixture();await c.recurringLifecycle(lifecycleAgreement());
+  const first=await c.recurringPage(recurringForecast(year));
+  expect(first).toMatchObject({rows:[{slot:0,dueDate:year+"-01-31",amountPaise:p.initial.amountPaise,amountBasis:"EXCLUSIVE"}],nextAfterSlot:0,state:"PREPARATION_ONLY"});
+  await c.recurringLifecycle(lifecycleAgreement({action:"REVISE_TERMS",expectedRevision:2,operationId:"forecast-revise",
+    replacement:{...p.initial,effectiveDate:year+"-03-31",amountPaise:250000,tax:{...p.initial.tax,amountBasis:"INCLUSIVE"}}}));
+  await expect(c.recurringPage(recurringForecast(year,{afterSlot:0}))).rejects.toMatchObject({code:"functions/aborted"});
+  const reader=await recurringClient(["READ"],[]);
+  const revised=await c.recurringPage(recurringForecast(year,{expectedRevision:3,limit:100}));
+  expect(revised).toMatchObject({rows:[{slot:0,key:hotel+":p:recurring_one:0",amountPaise:p.initial.amountPaise},
+    {slot:1,amountPaise:p.initial.amountPaise},{slot:2,amountPaise:250000,amountBasis:"INCLUSIVE"},{slot:3,amountPaise:250000}]});
+  const redacted=await reader.recurringPage(recurringForecast(year,{expectedRevision:3,limit:100}));
+  expect(JSON.stringify(redacted)).not.toContain("amountBasis");
+  expect(JSON.stringify(redacted)).not.toContain("declaredRateBps");
+  await c.recurringLifecycle(lifecycleAgreement({action:"SCHEDULE_STOP",expectedRevision:3,operationId:"forecast-stop",cutoff:year+"-04-30"}));
+  expect(await c.recurringPage(recurringForecast(year,{expectedRevision:4,limit:100}))).toMatchObject({rows:[{slot:0},{slot:1},{slot:2}],nextAfterSlot:null});
+  await c.recurringLifecycle(lifecycleAgreement({action:"CANCEL",expectedRevision:4,operationId:"forecast-cancel"}));
+  expect(await c.recurringPage(recurringForecast(year,{expectedRevision:5}))).toMatchObject({rows:[],nextAfterSlot:null,status:"CANCELLED"});
+  await expect(c.recurringPage(recurringForecast(year,{expectedRevision:5,through:(year+1)+"-04-30"}))).rejects.toMatchObject({code:"functions/invalid-argument"});
 },30000);

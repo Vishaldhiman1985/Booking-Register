@@ -3138,3 +3138,5 @@ export { demoRecurringDraft } from "./recurring/demoRecurringDraft";
 export { demoRecurringLifecycle } from "./recurring/demoRecurringLifecycle";
 
 export { demoRecurringSuccessor } from "./recurring/demoRecurringSuccessor";
+
+export { demoRecurringPage } from "./recurring/demoRecurringPage";
