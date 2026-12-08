@@ -44,7 +44,7 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
     fun hide(){dialog?.dismiss();dialog=null;visibility=GONE}
     fun backWithin():Boolean{
         val s=vm.session?:return false
-        if(s.editor==null&&s.detail()==null)return false
+        if(s.editor==null&&s.actionEditor==null&&s.detail()==null)return false
         dialog?.dismiss();dialog=null;perform{s.back()};return true
     }
     private fun line(p:LinearLayout,t:String)=TextView(host).apply{text=t;setPadding(0,dp(4),0,dp(4));p.addView(this)}
@@ -71,6 +71,7 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
             line(body,if(shared.error.value==true)"Demo data unavailable" else "Loading demo agreements…")
             if(shared.error.value==true)button(body,"Retry"){open()}
         }else if(s.editor!=null)editor(s,requireNotNull(s.editor))
+        else if(s.actionEditor!=null)actionEditor(s,requireNotNull(s.actionEditor))
         else if(s.detail()!=null)detail(s,requireNotNull(s.detail()))
         else list(s)
         val y=s?.scroll?:0;scroll.post{scroll.scrollTo(0,y);rendering=false}
@@ -116,8 +117,19 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
         line(body,"Reference: "+r.terms.last().reference)
         line(body,"Notes: "+r.profile.notes)
         button(body,"Edit draft",s.editable&&r.status==AgreementStatus.DRAFT){perform{s.startEdit(r)}}
-        line(body,"Contractual forecast — first 12 months, not posted")
-        s.forecast(r).rows.forEach{line(body,it.occurrence.dueDate.toString()+" | "+money(it.occurrence.amountPaise)+" | "+it.amountBasis.name)}
+        s.actions(r).forEach{action->button(body,action.label){perform{s.startAction(action)}}}
+        if(s.canLink(r))button(body,if(r.status==AgreementStatus.ACTIVE)"Replace with successor" else "Renew agreement"){perform{s.startSuccessor()}}
+        r.predecessor?.let{key->button(body,"View predecessor"){perform{s.followLink(key)}}}
+        r.successor?.let{key->button(body,"View successor"){perform{s.followLink(key)}}}
+        line(body,"Contractual forecast — not posted or outstanding")
+        field(body,"Forecast from (YYYY-MM-DD)",s.forecastFromInput,10){s.forecastFromInput=it}
+        field(body,"Forecast through (YYYY-MM-DD)",s.forecastThroughInput,10){s.forecastThroughInput=it}
+        button(body,"Apply forecast window"){perform{s.applyForecast()}}
+        val forecast=s.forecast(r)
+        if(forecast.rows.isEmpty())line(body,"No contractual occurrences in this window")
+        forecast.rows.forEach{line(body,it.occurrence.dueDate.toString()+" | "+money(it.occurrence.amountPaise)+" | "+it.amountBasis.name)}
+        button(body,"Previous forecast page",s.hasPreviousForecast()){perform{s.previousForecast()}}
+        button(body,"Next forecast page",forecast.nextAfterSlot!=null){perform{s.nextForecast()}}
         line(body,"Revision history")
         val history=s.history()
         history?.rows?.forEach{line(body,"Revision "+it.record.revision+" | "+it.changedOn+" | "+it.record.status+" | "+it.reason)}
@@ -125,7 +137,8 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
     }
     private fun editor(s:RecurringScreenSession,e:RecurringDraftEditor){
         button(body,"Cancel draft editor"){perform{s.back()}}
-        line(body,"Agreement draft — preparation only")
+        line(body,if(s.isSuccessorEditor())"Linked successor — configuration only" else "Agreement draft — preparation only")
+        if(s.successorNeedsCutoff())field(body,"Predecessor first excluded due (YYYY-MM-DD)",e.cutoff,10){e.cutoff=it}
         val vendors=s.vendors(e)
         button(body,"Vendor: "+(vendors.firstOrNull{it.key.id==e.vendorId}?.profile?.name?:"Choose vendor"),vendors.isNotEmpty()){
             choose("Eligible demo vendors",vendors.map{it.profile.name}){e.vendorId=vendors[it].key.id;e.typeCode="";e.reviewed=emptySet()}
@@ -138,13 +151,7 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
         val frequencies=RecurringFrequency.values()
         button(body,"Frequency: "+e.frequency.name){choose("Frequency",frequencies.map{it.name}){e.frequency=frequencies[it];e.reviewed=emptySet()}}
         button(body,"End of month: "+if(e.endOfMonth)"Yes" else "No",e.frequency!=RecurringFrequency.WEEKLY){perform{e.endOfMonth=!e.endOfMonth;e.reviewed=emptySet()}}
-        val treatments=RecurringTaxTreatment.values()
-        button(body,"Tax declaration: "+e.treatment.name){choose("Tax declaration (metadata only)",treatments.map{it.name}){
-            e.treatment=treatments[it];e.basis=when(e.treatment){RecurringTaxTreatment.NON_GST->RecurringAmountBasis.NOT_APPLICABLE;else->RecurringAmountBasis.UNKNOWN}
-            if(e.treatment in setOf(RecurringTaxTreatment.UNKNOWN,RecurringTaxTreatment.REVIEW_REQUIRED,RecurringTaxTreatment.NON_GST))e.fields["Declared rate (%)"]=""
-        }}
-        val bases=RecurringAmountBasis.values()
-        button(body,"Amount basis: "+e.basis.name){choose("Declared amount basis",bases.map{it.name}){e.basis=bases[it]}}
+        taxControls(e)
         e.fields.forEach{(k,v)->field(body,k,v){e.fields[k]=it;e.reviewed=emptySet()}}
         field(body,"Audit reason",e.reason,300){e.reason=it}
         field(body,"Duplicate review reason",e.reviewReason,300){e.reviewReason=it}
@@ -161,6 +168,50 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
                 .setNegativeButton("Cancel",null).setPositiveButton("Acknowledge"){_,_->e.reviewed=matches;message.text="Review recorded; enter reason if candidates exist"}
                 .create().also{it.show()}
         }catch(ex:Exception){message.text=ex.message?:"Check draft values"}}
-        button(body,"Save demo draft"){perform{s.save()}}
+        button(body,if(s.isSuccessorEditor())"Save linked successor" else "Save demo draft"){perform{s.save()}}
+    }
+    private fun taxControls(e:RecurringDraftEditor){
+        val treatments=RecurringTaxTreatment.values()
+        button(body,"Tax declaration: "+e.treatment.name){choose("Tax declaration (metadata only)",treatments.map{it.name}){
+            e.treatment=treatments[it];e.basis=when(e.treatment){RecurringTaxTreatment.NON_GST->RecurringAmountBasis.NOT_APPLICABLE;else->RecurringAmountBasis.UNKNOWN}
+            if(e.treatment in setOf(RecurringTaxTreatment.UNKNOWN,RecurringTaxTreatment.REVIEW_REQUIRED,RecurringTaxTreatment.NON_GST))e.fields["Declared rate (%)"]=""
+        }}
+        val bases=RecurringAmountBasis.values()
+        button(body,"Amount basis: "+e.basis.name){choose("Declared amount basis",bases.map{it.name}){e.basis=bases[it]}}
+    }
+    private fun actionEditor(s:RecurringScreenSession,e:RecurringActionEditor){
+        button(body,"Back without saving"){perform{s.back()}}
+        line(body,e.action.label+" — "+e.record.profile.name)
+        line(body,"DEMO configuration only — no bill or payment will be created.")
+        when(e.action){
+            RecurringUiAction.ACTIVATE->{
+                line(body,"Activation reserves vendor eligibility but does not post an expense.")
+                field(body,"Duplicate review reason",e.reviewReason,300){e.reviewReason=it}
+                button(body,"Review duplicate agreements"){try{
+                    val matches=s.actionCandidates()
+                    dialog=MaterialAlertDialogBuilder(host).setTitle("Duplicate review")
+                        .setMessage(if(matches.isEmpty())"No current duplicate candidates" else s.candidateLabels(matches).joinToString("\n"))
+                        .setNegativeButton("Cancel",null).setPositiveButton("Acknowledge"){_,_->e.reviewed=matches;message.text="Review recorded"}
+                        .create().also{it.show()}
+                }catch(ex:Exception){message.text=ex.message?:"Unable to review"}}
+            }
+            RecurringUiAction.STOP->{
+                line(body,"First excluded due must be a future schedule boundary. Vendor stays protected until closure.")
+                field(body,"First excluded due (YYYY-MM-DD)",e.date,10){e.date=it}
+            }
+            RecurringUiAction.REVISE->{
+                line(body,"Future scheduled date only. Prior terms remain in history.")
+                field(body,"Effective date (YYYY-MM-DD)",e.date,10){e.date=it}
+                taxControls(e.terms)
+                listOf("Amount (₹)","Declared rate (%)","SAC/HSN","Tax review note","Reference").forEach{k->
+                    field(body,k,e.terms.fields.getValue(k)){e.terms.fields[k]=it}
+                }
+            }
+            RecurringUiAction.CLOSE->line(body,"Final closure releases the vendor dependency, not historical records.")
+            RecurringUiAction.CANCEL->line(body,"Only eligible draft or future agreements can be cancelled. History remains.")
+            RecurringUiAction.CANCEL_REVISION->line(body,"Remove the pending terms from the forecast, retaining revision history.")
+        }
+        field(body,"Audit reason",e.reason,300){e.reason=it}
+        button(body,"Confirm "+e.action.label.lowercase(java.util.Locale.ROOT)){perform{s.saveAction()}}
     }
 }
