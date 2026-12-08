@@ -3130,3 +3130,6 @@ export { demoVendorSearch } from "./vendor/demoVendorSearch";
 
 // Step 4D: isolated demo-only vendor opening evidence preparation.
 export { demoVendorOpening } from "./vendor/demoVendorOpening";
+
+// Step 5D: isolated recurring draft preparation.
+export { demoRecurringDraft } from "./recurring/demoRecurringDraft";

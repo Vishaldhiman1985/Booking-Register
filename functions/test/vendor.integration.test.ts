@@ -38,7 +38,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
     page:async(data:object)=>(await httpsCallable(f,"demoVendorPage")(data)).data,
     lifecycle:async(data:object)=>(await httpsCallable(f,"demoVendorLifecycle")(data)).data,
     search:async(data:object)=>(await httpsCallable(f,"demoVendorSearch")(data)).data,
-    opening:async(data:object)=>(await httpsCallable(f,"demoVendorOpening")(data)).data};
+    opening:async(data:object)=>(await httpsCallable(f,"demoVendorOpening")(data)).data,
+    recurring:async(data:object)=>(await httpsCallable(f,"demoRecurringDraft")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -388,4 +389,96 @@ test("opening preparation preserves history on replay conflicts and archive",asy
   expect(await c.opening(openingSave())).toMatchObject({record:{revision:1},replay:true});
   await db.doc(openingPath+"/revisions/1").delete();
   await expect(c.opening(openingRead({revision:1}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+});
+
+
+const agreementScope={hotelId:hotel,propertyId:property,agreementId:"recurring_one"};
+const recurringRoot="hotels/"+hotel+"/recurringProperties/p";
+const agreementPath=recurringRoot+"/agreements/recurring_one";
+const recurringGrant=(uid:string)=>db.doc("hotelAccounts/"+hotel+"/recurringGrants/"+uid+"/properties/p");
+const agreementProfile={name:"Demo office lease",vendorId:"vendor_one",typeCode:"HE0503",department:"Rooms",
+  schedule:{startDate:"2027-01-01",firstDueDate:"2027-01-31",endDate:null,frequency:"MONTHLY",anchorDay:31,endOfMonth:false},
+  initial:{effectiveDate:"2027-01-31",amountPaise:150000,tax:{treatment:"FORWARD_CHARGE",amountBasis:"EXCLUSIVE",declaredRateBps:1800,sacHsn:"9972",reviewNote:"Restricted review"},reference:"Demo reference"},
+  variableReason:"",notes:"Restricted recurring note"};
+const draftCommand=(extra:object={})=>({...agreementScope,action:"SAVE",expectedRevision:0,
+  operationId:"recurring-create",reason:"Create demo agreement",review:null,profile:agreementProfile,...extra});
+const readAgreement=(extra:object={})=>({...agreementScope,action:"READ",...extra});
+async function recurringClient(permissions=["READ","MANAGE","TAX"],vendorPermissions=["READ"],role="OWNER"){
+  const c=await client(role,vendorPermissions);
+  await recurringGrant(c.uid).set({uid:c.uid,hotelId:hotel,propertyId:property,active:true,expiresAt:until(),permissions});
+  return c;
+}
+async function recurringFixture(){
+  await db.doc(path).update({"profile.typeCodes":["HE0503"]});
+  await db.doc("hotels/"+hotel+"/catalogueProperties/p/records/TYPE_HE0503").set({
+    hotelId:hotel,propertyId:"p",kind:"TYPE",targetId:"HE0503",seedVersion:"finance-reference-v1",revision:1,
+    actorId:"demo-actor",operationId:"demo-config",reason:"Enable lease",
+    preference:{activation:"ON",classification:"FIXED",department:"Rooms",stockable:false,groupIds:[]}
+  });
+}
+test("recurring draft saves exact profile immutable history and scoped idempotent replay without posting",async()=>{
+  await recurringFixture();const c=await recurringClient();
+  expect(await c.recurring(readAgreement())).toEqual({record:null});
+  expect(await c.recurring(draftCommand())).toMatchObject({record:{revision:1,status:"DRAFT",profile:agreementProfile,state:"PREPARATION_ONLY"},replay:false});
+  expect(await c.recurring(draftCommand())).toMatchObject({record:{revision:1},replay:true});
+  await expect(c.recurring(draftCommand({profile:{...agreementProfile,name:"Changed"}}))).rejects.toMatchObject({code:"functions/already-exists"});
+  await expect(c.recurring(draftCommand({operationId:"stale-draft"}))).rejects.toMatchObject({code:"functions/aborted"});
+  const changed={...agreementProfile,name:"Updated demo lease"};
+  expect(await c.recurring(draftCommand({expectedRevision:1,operationId:"draft-edit",profile:changed}))).toMatchObject({record:{revision:2,profile:changed}});
+  expect((await db.doc(agreementPath+"/revisions/1").get()).get("profile.name")).toBe(agreementProfile.name);
+  expect(await c.recurring(draftCommand())).toMatchObject({record:{revision:1,profile:agreementProfile},replay:true});
+  expect((await db.doc(recurringRoot).get()).get("count")).toBe(1);
+  expect((await db.doc("hotels/"+hotel).listCollections()).map(x=>x.id).sort()).toEqual(
+    ["catalogueProperties","managedProperties","recurringProperties","vendorOperations","vendorProperties"]);
+});
+test("recurring access is independent from vendor and tax permissions with revocation and direct deny",async()=>{
+  await recurringFixture();const writer=await recurringClient(),reader=await recurringClient(["READ"],[]);
+  await writer.recurring(draftCommand());
+  const response=await reader.recurring(readAgreement()) as {record:{profile:Record<string,unknown>;taxRestricted:boolean}};
+  expect(response.record.taxRestricted).toBe(true);
+  expect(response.record.profile).not.toHaveProperty("notes");
+  expect(response.record.profile).not.toHaveProperty("initial.tax");
+  expect(JSON.stringify(response)).not.toContain("Restricted review");
+  await expect(reader.recurring(draftCommand())).rejects.toMatchObject({code:"functions/permission-denied"});
+  const noVendor=await recurringClient(["READ","MANAGE","TAX"],[]);
+  await expect(noVendor.recurring(draftCommand())).rejects.toMatchObject({code:"functions/permission-denied"});
+  const vendorOnly=await client("OWNER",["READ","MANAGE","TAX"]);
+  await expect(vendorOnly.recurring(readAgreement())).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(writer.recurring(readAgreement({propertyId:"q"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  const fs=clientFirestore(writer.app);connectFirestoreEmulator(fs,"127.0.0.1",8080);
+  for(const target of [agreementPath,agreementPath+"/revisions/1",recurringGrant(writer.uid).path]){
+    await expect(getDoc(doc(fs,target))).rejects.toMatchObject({code:"permission-denied"});
+    await expect(setDoc(doc(fs,target),{active:true})).rejects.toMatchObject({code:"permission-denied"});
+  }
+  await recurringGrant(writer.uid).delete();
+  await expect(writer.recurring(draftCommand())).rejects.toMatchObject({code:"functions/permission-denied"});
+},30000);
+test("recurring duplicate review uses current revisions and rejects stale catalogue or archive",async()=>{
+  await recurringFixture();const c=await recurringClient();
+  await c.recurring(draftCommand());
+  const second={agreementId:"recurring_two",operationId:"second-draft"};
+  await expect(c.recurring(draftCommand(second))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  const probe={...agreementScope,agreementId:second.agreementId,action:"CHECK",expectedRevision:0,profile:agreementProfile};
+  const seen=await c.recurring(probe) as {candidates:{agreementId:string;revision:number}[]};
+  expect(seen.candidates).toEqual([{agreementId:"recurring_one",revision:1}]);
+  await c.recurring(draftCommand({expectedRevision:1,operationId:"edit-first"}));
+  const review={candidates:seen.candidates,reason:"Separate lease"};
+  await expect(c.recurring(draftCommand({...second,review}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  const fresh=await c.recurring(probe) as typeof seen;
+  await db.doc(path).update({archived:true});
+  await expect(c.recurring(draftCommand({...second,review:{...review,candidates:fresh.candidates}}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await db.doc(path).update({archived:false});
+  await db.doc("hotels/"+hotel+"/catalogueProperties/p/records/TYPE_HE0503").update({"preference.activation":"OFF"});
+  await expect(c.recurring(draftCommand({...second,review:{...review,candidates:fresh.candidates}}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect((await db.doc(recurringRoot).get()).get("count")).toBe(1);
+});
+test("recurring rejects malformed command activation and inconsistent registry",async()=>{
+  await recurringFixture();const c=await recurringClient();
+  for(const data of [draftCommand({action:"ACTIVATE"}),draftCommand({propertyId:"ALL"}),draftCommand({profile:{...agreementProfile,post:true}})])
+    await expect(c.recurring(data)).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await c.recurring(draftCommand());
+  await db.doc(recurringRoot).update({count:2});
+  await expect(c.recurring(draftCommand({expectedRevision:1,operationId:"corrupt-edit"}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await db.doc(agreementPath).update({propertyId:"q"});
+  await expect(c.recurring(readAgreement())).rejects.toMatchObject({code:"functions/failed-precondition"});
 });

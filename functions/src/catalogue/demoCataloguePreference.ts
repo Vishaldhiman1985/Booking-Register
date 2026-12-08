@@ -279,3 +279,19 @@ export async function validateVendorAssignment(tx:Transaction,s:{hotelId:string;
       throw new HttpsError("failed-precondition","Expense type unavailable.");
   }
 }
+
+
+/** Recurring configuration requires actual transaction visibility, not merely vendor assignment.
+ * Caller authorizes the recurring and vendor scopes before invoking this policy.
+ */
+export async function validateRecurringClassification(tx:Transaction,s:{hotelId:string;propertyId:string},
+  code:string,department:string,variableReason:string){
+  const {category,type}=expenseType(code);
+  const scope:Scope={...s,kind:"TYPE",targetId:code};
+  const snap=await tx.get(recordRef(scope));
+  const p:TypePreference=snap.exists?storedPreference(snap,scope).preference as TypePreference:
+    {activation:"DEFAULT",classification:"REVIEW_REQUIRED",...defaultType(code)};
+  if(category.code==="HC01"||!await categoryActive(tx,scope,category)||!active(p.activation,type.enabled_by_default)||
+    p.stockable||p.department!==department||(p.classification!=="FIXED"&&variableReason.length<5))
+    throw new HttpsError("failed-precondition","Recurring classification unavailable.");
+}
