@@ -24,8 +24,9 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.launch
 
 /** Native child destination, not a second Activity or financial workspace. */
-internal class CatalogueScreenView(private val host: AppCompatActivity) : LinearLayout(host) {
-    private val vm = ViewModelProvider(host)[CatalogueScreenViewModel::class.java]
+internal class CatalogueScreenView(private val host: AppCompatActivity,
+    private val vm: CatalogueScreenViewModel = ViewModelProvider(host)[CatalogueScreenViewModel::class.java]
+) : LinearLayout(host) {
     private val message = TextView(host)
     private val search = EditText(host)
     private val scope = Spinner(host)
@@ -59,7 +60,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
         widget.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (!binding) change(position)
+                if (!binding && position == widget.selectedItemPosition && position in values.indices) change(position)
             }
         }
     }
@@ -67,7 +68,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
         orientation = VERTICAL
         setPadding(dp(12), dp(8), dp(12), dp(8))
         addView(TextView(host).apply { text = "Master Catalogue"; textSize = 20f })
-        addView(caption("DEMO — synthetic reference data only. No live hotel changes."))
+        addView(caption("DEMO — synthetic reference data only. Changes reset when the app process ends."))
         spinner(scope,listOf("Demo property A","Demo property B","All demo properties"),"Demo property scope") { index ->
             val value = DemoCatalogueScope.values()[index]
             if (value != vm.filters.scope) vm.load(host, vm.filters.switchScope(value))
@@ -117,6 +118,8 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
         tools.addView(more,LayoutParams(0,-2,1f))
         tools.addView(custom,LayoutParams(0,-2,1f))
         addView(tools)
+        message.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        listOf(custom,more,previous,next,retry).forEach { it.minimumHeight = dp(48) }
         addView(message)
         retry.text = "Retry"
         retry.visibility = GONE
@@ -160,14 +163,15 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
 
     private fun syncControls(f: CatalogueFilters) {
         binding = true
-        scope.setSelection(f.scope.ordinal)
-        tab.setSelection(f.tab.ordinal)
+        if (scope.selectedItemPosition != f.scope.ordinal) scope.setSelection(f.scope.ordinal)
+        if (tab.selectedItemPosition != f.tab.ordinal) tab.setSelection(f.tab.ordinal)
         if (search.text.toString() != f.query) search.setText(f.query)
-        filter.setSelection(when {
+        val index = when {
             f.reviewOnly -> 4
             f.stockableOnly -> 5
             else -> f.visibility.ordinal
-        })
+        }
+        if (filter.selectedItemPosition != index) filter.setSelection(index)
         binding = false
     }
 
@@ -197,10 +201,12 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
                 more.isEnabled = true
                 val scroll = vm.scrollPosition
                 val current = p.filters
-                rendered = current
+                rendered = null
                 adapter.submitList(p.rows) {
-                    if (rendered == current && vm.state.value == state && p.rows.isNotEmpty())
-                        manager.scrollToPosition(scroll.coerceIn(0,p.rows.lastIndex))
+                    if (vm.state.value == state) {
+                        if (p.rows.isNotEmpty()) manager.scrollToPosition(scroll.coerceIn(0,p.rows.lastIndex))
+                        rendered = current
+                    }
                 }
                 message.text = if (p.rows.isEmpty()) "No matching records" else
                     "Showing " + (p.filters.offset + 1) + "–" + (p.filters.offset + p.rows.size) +

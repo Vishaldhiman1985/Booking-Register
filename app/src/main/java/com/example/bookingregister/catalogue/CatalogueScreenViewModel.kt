@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +23,7 @@ internal sealed interface CatalogueScreenState {
 }
 
 /** Lazy synthetic state retained across activity recreation; no live IDs, network or disk writes. */
-internal class CatalogueScreenViewModel : ViewModel() {
+internal class CatalogueScreenViewModel(private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default) : ViewModel() {
     private val mutable = MutableStateFlow<CatalogueScreenState>(CatalogueScreenState.Idle)
     val state = mutable.asStateFlow()
     var filters = CatalogueFilters()
@@ -45,7 +46,7 @@ internal class CatalogueScreenViewModel : ViewModel() {
         job = viewModelScope.launch {
             try {
                 if (debounce) delay(150)
-                val page = withContext(Dispatchers.Default) {
+                val page = withContext(workerDispatcher) {
                     loadMutex.withLock {
                         val current = projection ?: CatalogueSeed.load(app).let { seed ->
                             CatalogueScreenProjection(seed, CataloguePreviewRepository(seed))

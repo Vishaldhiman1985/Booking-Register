@@ -1,0 +1,146 @@
+package com.example.bookingregister.catalogue
+
+import android.app.Application
+import android.os.Bundle
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.example.bookingregister.R
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import java.util.concurrent.TimeUnit
+
+/** No booking Activity, Firebase session or external data. Only real native catalogue Views. */
+class CatalogueHarnessActivity : AppCompatActivity() {
+    internal lateinit var model: CatalogueScreenViewModel
+    internal lateinit var screen: CatalogueScreenView
+    override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_BookingRegister)
+        super.onCreate(savedInstanceState)
+        model = ViewModelProvider(this,object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                CatalogueScreenViewModel(Dispatchers.Main.immediate) as T
+        })[CatalogueScreenViewModel::class.java]
+        screen = CatalogueScreenView(this,model)
+        setContentView(screen)
+        screen.open()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35],application = Application::class)
+@LooperMode(LooperMode.Mode.PAUSED)
+class CatalogueNativeInteractionTest {
+    private fun View.descendants(): Sequence<View> = sequence {
+        val root = this@descendants
+        yield(root)
+        if (root is ViewGroup) for (i in 0 until root.childCount) yieldAll(root.getChildAt(i).descendants())
+    }
+    private fun layout(activity: CatalogueHarnessActivity) {
+        val view = activity.window.decorView
+        view.measure(View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920,View.MeasureSpec.EXACTLY))
+        view.layout(0,0,1080,1920)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+    private fun CatalogueHarnessActivity.button(label: String) =
+        screen.descendants().filterIsInstance<Button>().single { it.text.toString() == label }
+
+    @Test fun nativeSearchAndAggregateReadOnlyStateSurviveRecreation() {
+        val controller = Robolectric.buildActivity(CatalogueHarnessActivity::class.java).setup()
+        try {
+            var a = controller.get()
+            layout(a)
+            assertTrue(a.model.state.value is CatalogueScreenState.Ready)
+            assertTrue(a.button("Custom groups and items").isEnabled)
+            val scope = a.screen.descendants().filterIsInstance<Spinner>()
+                .single { it.contentDescription == "Demo property scope" }
+            scope.setSelection(DemoCatalogueScope.ALL.ordinal)
+            layout(a)
+            assertEquals(DemoCatalogueScope.ALL,a.model.filters.scope)
+            assertFalse(a.button("Custom groups and items").isEnabled)
+            val search = a.screen.descendants().filterIsInstance<EditText>().single()
+            search.setText("gas")
+            shadowOf(Looper.getMainLooper()).idleFor(200,TimeUnit.MILLISECONDS)
+            layout(a)
+            assertTrue((a.model.state.value as CatalogueScreenState.Ready).page.ambiguous)
+            assertTrue(a.screen.descendants().filterIsInstance<TextView>().any {
+                it.text.toString().contains("All demo properties: read only")
+            })
+            controller.recreate()
+            a = controller.get()
+            layout(a)
+            assertEquals(DemoCatalogueScope.ALL,a.model.filters.scope)
+            assertEquals("gas",a.screen.descendants().filterIsInstance<EditText>().single().text.toString())
+            assertFalse(a.button("Custom groups and items").isEnabled)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun actualDetailDialogRejectsBlankReasonThenSavesScopedRevision() {
+        val controller = Robolectric.buildActivity(CatalogueHarnessActivity::class.java).setup()
+        try {
+            val a = controller.get()
+            layout(a)
+            val seed = CatalogueSeed.load(a.applicationContext)
+            val repo = CataloguePreviewRepository(seed)
+            val editor = CatalogueDetailEditor(seed,repo)
+            val detail = editor.detail(DemoCatalogueScope.A,CatalogueTab.ITEMS,"rice")
+            val d = CatalogueDetailDialog.show(a,detail) { change,reason ->
+                editor.save(DemoCatalogueScope.A,detail,change,"ui-save",reason)
+                null
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            val views = requireNotNull(d.window).decorView.descendants().toList()
+            val activation = views.filterIsInstance<Spinner>().single { it.contentDescription == "Property activation" }
+            activation.setSelection(Activation.OFF.ordinal)
+            val button = d.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+            button.performClick()
+            assertTrue(d.isShowing)
+            assertTrue(repo.history("demo-a",detail.change).isEmpty())
+            views.filterIsInstance<EditText>().single().setText("Demo UI test")
+            button.performClick()
+            assertFalse(d.isShowing)
+            assertEquals(Activation.OFF,repo.itemPreferences("demo-a","rice").activation)
+            assertEquals(Activation.DEFAULT,repo.itemPreferences("demo-b","rice").activation)
+            assertEquals(1L,repo.history("demo-a",detail.change).single().revision)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun legacyUnitConflictDialogHasNoMutationControls() {
+        val controller = Robolectric.buildActivity(CatalogueHarnessActivity::class.java).setup()
+        try {
+            val a = controller.get()
+            val seed = CatalogueSeed.load(a.applicationContext)
+            val detail = CatalogueDetailEditor(seed,CataloguePreviewRepository(seed))
+                .detail(DemoCatalogueScope.A,CatalogueTab.ITEMS,"master_0942")
+            val d = CatalogueDetailDialog.show(a,detail) { _,_ -> error("Must not save quarantined item") }
+            shadowOf(Looper.getMainLooper()).idle()
+            val views = requireNotNull(d.window).decorView.descendants().toList()
+            assertTrue(views.filterIsInstance<EditText>().isEmpty())
+            assertTrue(views.filterIsInstance<Spinner>().isEmpty())
+            assertTrue(views.filterIsInstance<TextView>().any { it.text.toString().contains("Legacy unit conflict") })
+            d.dismiss()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+}

@@ -14,7 +14,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 /** Modal native reference editor; all writes go through the scoped preview policy. */
 internal object CatalogueDetailDialog {
     fun show(host: AppCompatActivity, detail: CatalogueDetail,
-             save: (CatalogueChange,String) -> String?) {
+             save: (CatalogueChange,String) -> String?): androidx.appcompat.app.AlertDialog {
         val body = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val p = (16 * resources.displayMetrics.density).toInt()
@@ -41,9 +41,8 @@ internal object CatalogueDetailDialog {
             label("Stock unit: " + detail.stockUnit)
             label("Purchase unit: " + original.preference.purchaseUnit)
             label("Legacy unit conflict — editing blocked pending reviewed classification.")
-            MaterialAlertDialogBuilder(host).setTitle(detail.name).setView(ScrollView(host).apply { addView(body) })
+            return MaterialAlertDialogBuilder(host).setTitle(detail.name).setView(ScrollView(host).apply { addView(body) })
                 .setPositiveButton(android.R.string.ok,null).show()
-            return
         }
         val activations = Activation.values().toList()
         val build: () -> CatalogueChange = when (original) {
@@ -85,6 +84,7 @@ internal object CatalogueDetailDialog {
             }
             else -> error("Unsupported detail")
         }
+        label("Unsaved changes are discarded if the editor closes.")
         val reason = EditText(host).apply {
             hint = "Reason for change"
             filters = arrayOf(android.text.InputFilter.LengthFilter(300))
@@ -97,10 +97,16 @@ internal object CatalogueDetailDialog {
             .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Save demo",null).create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val problem = save(build(),reason.text.toString().trim())
+                val auditReason = reason.text.toString().trim()
+                if (auditReason.isBlank()) {
+                    reason.error = "Enter a reason for the change"
+                    return@setOnClickListener
+                }
+                val problem = save(build(),auditReason)
                 if (problem == null) dialog.dismiss() else error.text = problem
             }
         }
         dialog.show()
+        return dialog
     }
 }
