@@ -6,7 +6,7 @@ import { getFirestore, FieldValue, Timestamp, Transaction, DocumentSnapshot } fr
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { id, object, exactKeys } from "../finance/financeContract";
 
-const PROJECT = "demo-booking-register";
+import { demoOnly } from "./demoCatalogueBoundary";
 const VERSION = "finance-reference-v1";
 const activation = ["DEFAULT", "ON", "OFF"] as const;
 type Activation = typeof activation[number];
@@ -17,14 +17,6 @@ type RecordValue = Scope & { revision: number; activation: Activation; operation
 function deny(): never { throw new HttpsError("permission-denied", "Catalogue access denied."); }
 function invalid(): never { throw new HttpsError("invalid-argument", "Invalid catalogue request."); }
 function corrupted(): never { throw new HttpsError("failed-precondition", "Catalogue record requires review."); }
-function demoOnly(): void {
-  if (process.env.FUNCTIONS_EMULATOR !== "true" || process.env.GCLOUD_PROJECT !== PROJECT ||
-      !/^(127\.0\.0\.1|localhost):8080$/.test(process.env.FIRESTORE_EMULATOR_HOST ?? "") ||
-      !/^(127\.0\.0\.1|localhost):9099$/.test(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "") ||
-      process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.FIREBASE_TOKEN) {
-    throw new HttpsError("failed-precondition", "Demo emulator only.");
-  }
-}
 let seedCategories: Set<string> | undefined;
 function categories(): Set<string> {
   // Use the original packaged asset, not an independently editable second master.

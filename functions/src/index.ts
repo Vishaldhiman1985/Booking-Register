@@ -3106,3 +3106,5 @@ export const reserveInvoiceNumber = onCall({ invoker: "public" }, async (request
 
 // Step 3C: isolated demo-only callable; handler fails closed outside emulators.
 export { demoCatalogueCategory } from "./catalogue/demoCatalogueCategory";
+
+export { demoCatalogueCustom } from "./catalogue/demoCatalogueCustom";

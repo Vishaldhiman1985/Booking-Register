@@ -37,7 +37,7 @@ async function client(role: string | null = "OWNER", permissions = ["READ","CONF
   }
   const functions = getFunctions(app,"asia-south1");
   connectFunctionsEmulator(functions,"127.0.0.1",5001);
-  return {uid, app, call: async (data: unknown) => (await httpsCallable(functions,"demoCatalogueCategory")(data)).data};
+  return {uid, app, call: async (data: unknown, endpoint = "demoCatalogueCategory") => (await httpsCallable(functions,endpoint)(data)).data};
 }
 beforeAll(()=>{safety(); admin=adminInit({projectId:PROJECT},"catalogue-step3c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -102,5 +102,89 @@ test("owner cannot bypass callable via direct Firestore reads or writes",async()
       "hotelAccounts/catalogue-fixture/catalogueGrants/"+c.uid+"/properties/p"]) {
     await expect(getDoc(doc(firestore,target))).rejects.toMatchObject({code:"permission-denied"});
     await expect(setDoc(doc(firestore,target),{active:true})).rejects.toMatchObject({code:"permission-denied"});
+  }
+},30000);
+
+const customPath="hotels/catalogue-fixture/catalogueCustomRecords/";
+const customGrant=(uid:string)=>db.doc("hotelAccounts/catalogue-fixture/catalogueGrants/"+uid);
+async function manage(role="OWNER") {
+  const c=await client(role);
+  await customGrant(c.uid).set({uid:c.uid,hotelId:"catalogue-fixture",active:true,expiresAt:until(),permissions:["MANAGE"]});
+  return c;
+}
+const groupValue={kind:"CUSTOM_GROUP",name:"Demo special group",active:true};
+const itemValue={kind:"CUSTOM_ITEM",name:"Demo special item",active:true,groupId:"custom_group",
+  stockUnit:"piece",purchaseUnit:"box",aliases:["Sample item"]};
+const customSave=(extra:object={})=>({hotelId:"catalogue-fixture",customId:"custom_group",
+  action:"SAVE",operationId:"custom-op",expectedRevision:0,reason:"Demo review",value:groupValue,...extra});
+const customRead=(extra:object={})=>({hotelId:"catalogue-fixture",customId:"custom_group",action:"READ",...extra});
+test("custom records require explicit active owner organization grant, even for read",async()=>{
+  const owner=await client(),manager=await manage("MANAGER"),staff=await manage("STAFF"),valid=await manage();
+  for(const c of [owner,manager,staff]) await expect(c.call(customRead(),"demoCatalogueCustom"))
+    .rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(valid.call(customRead({hotelId:"other"}),"demoCatalogueCustom"))
+    .rejects.toMatchObject({code:"functions/permission-denied"});
+  await valid.call(customSave(),"demoCatalogueCustom");
+  await customGrant(valid.uid).update({active:false});
+  await expect(valid.call(customSave(),"demoCatalogueCustom")).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("custom group archive/reactivate and immutable name, historical replay",async()=>{
+  const c=await manage(),call=(v:unknown)=>c.call(v,"demoCatalogueCustom");
+  expect(await call(customRead())).toEqual({record:null});
+  expect(await call(customSave())).toMatchObject({record:{revision:1,value:groupValue},replay:false});
+  await expect(call(customSave({operationId:"rename",expectedRevision:1,value:{...groupValue,name:"Changed"}})))
+    .rejects.toMatchObject({code:"functions/invalid-argument"});
+  await call(customSave({operationId:"archive",expectedRevision:1,value:{...groupValue,active:false}}));
+  expect(await call(customSave())).toMatchObject({record:{revision:1,value:groupValue},replay:true});
+  await call(customSave({operationId:"restore",expectedRevision:2}));
+  expect((await db.doc(customPath+"custom_group/revisions/2").get()).get("value.active")).toBe(false);
+  expect(await call(customRead())).toMatchObject({record:{revision:3,value:{active:true}}});
+});
+test("normalized group name unique across concurrent writes and archived records; seed names reserved",async()=>{
+  const c=await manage(),call=(v:unknown)=>c.call(v,"demoCatalogueCustom");
+  await expect(call(customSave({value:{...groupValue,name:"GROCERY"}}))).rejects.toMatchObject({code:"functions/already-exists"});
+  const both=await Promise.allSettled([call(customSave()),call(customSave({customId:"custom_second",operationId:"second",
+    value:{...groupValue,name:"DEMO--special group"}}))]);
+  expect(both.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+  const winner=(await db.collection(customPath.slice(0,-1)).get()).docs[0].id;
+  const current=(await db.doc(customPath+winner).get()).get("value");
+  await call(customSave({customId:winner,operationId:"archive-winner",expectedRevision:1,value:{...current,active:false}}));
+  await expect(call(customSave({customId:"custom_third",operationId:"third"}))).rejects.toMatchObject({code:"functions/already-exists"});
+});
+test("custom item parent, stable identity, units, aliases, duplicate name and ID checks",async()=>{
+  const c=await manage(),call=(v:unknown)=>c.call(v,"demoCatalogueCustom");
+  const item=(extra:object={})=>customSave({customId:"custom_item",operationId:"item-op",value:itemValue,...extra});
+  await expect(call(item())).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await call(customSave());
+  await expect(call(item({value:{...itemValue,purchaseUnit:"service"}}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await expect(call(item({value:{...itemValue,aliases:["Test","TEST"]}}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await call(item());
+  await expect(call(item({customId:"custom_other",operationId:"other-item"}))).rejects.toMatchObject({code:"functions/already-exists"});
+  await expect(call(item({operationId:"unit-change",expectedRevision:1,value:{...itemValue,stockUnit:"kg"}})))
+    .rejects.toMatchObject({code:"functions/invalid-argument"});
+  await expect(call(item({customId:"custom_group",operationId:"collision",expectedRevision:1})))
+    .rejects.toMatchObject({code:"functions/invalid-argument"});
+  await call(item({operationId:"purchase-change",expectedRevision:1,value:{...itemValue,purchaseUnit:"packet"}}));
+  await call(customSave({operationId:"archive-parent",expectedRevision:1,value:{...groupValue,active:false}}));
+  await expect(call(item({customId:"custom_new",operationId:"new-item",value:{...itemValue,name:"New item"}})))
+    .rejects.toMatchObject({code:"functions/invalid-argument"});
+  await call(item({operationId:"archive-child",expectedRevision:2,value:{...itemValue,purchaseUnit:"packet",active:false}}));
+  expect((await db.doc(customPath+"custom_item/revisions/1").get()).get("value.purchaseUnit")).toBe("box");
+});
+test("organization operation IDs cannot replay across category and custom endpoints",async()=>{
+  const c=await manage();
+  await c.call(save());
+  await expect(c.call(customSave({operationId:"op"}),"demoCatalogueCustom")).rejects.toMatchObject({code:"functions/already-exists"});
+  await c.call(customSave(),"demoCatalogueCustom");
+  await expect(c.call(save({operationId:"custom-op",expectedRevision:1}))).rejects.toMatchObject({code:"functions/already-exists"});
+});
+test("direct custom record, revision, uniqueness guard and organization grant access denied",async()=>{
+  const c=await manage();
+  await c.call(customSave(),"demoCatalogueCustom");
+  const keys=(await db.collection("hotels/catalogue-fixture/catalogueCustomNames").get()).docs;
+  const fs=clientFirestore(c.app);connectFirestoreEmulator(fs,"127.0.0.1",8080);
+  for(const p of [customPath+"custom_group",customPath+"custom_group/revisions/1",keys[0].ref.path,customGrant(c.uid).path]){
+    await expect(getDoc(doc(fs,p))).rejects.toMatchObject({code:"permission-denied"});
+    await expect(setDoc(doc(fs,p),{active:true})).rejects.toMatchObject({code:"permission-denied"});
   }
 },30000);
