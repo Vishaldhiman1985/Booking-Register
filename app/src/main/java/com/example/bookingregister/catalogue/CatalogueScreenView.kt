@@ -35,7 +35,16 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
     private val next = Button(host)
     private val retry = Button(host)
     private val manager = LinearLayoutManager(host)
-    private val adapter = CatalogueRows()
+    private val adapter = CatalogueRows { row ->
+        val state = vm.state.value as? CatalogueScreenState.Ready
+        if (state != null && row in state.page.rows) {
+            val detail = vm.detail(row)
+            if (detail != null) CatalogueDetailDialog.show(host,detail) { change,reason -> vm.save(host,detail,change,reason) }
+            else com.google.android.material.dialog.MaterialAlertDialogBuilder(host)
+                .setTitle(row.name).setMessage(row.id + "\n" + row.parent + "\n" + row.status + "\nAll demo properties: read only")
+                .setPositiveButton(android.R.string.ok,null).show()
+        }
+    }
     private val list = RecyclerView(host)
     private var binding = false
     private var rendered: CatalogueFilters? = null
@@ -181,7 +190,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
         }
     }
 }
-private class CatalogueRows : ListAdapter<CatalogueScreenRow,CatalogueRows.Holder>(object : DiffUtil.ItemCallback<CatalogueScreenRow>() {
+private class CatalogueRows(private val onSelect: (CatalogueScreenRow) -> Unit) : ListAdapter<CatalogueScreenRow,CatalogueRows.Holder>(object : DiffUtil.ItemCallback<CatalogueScreenRow>() {
     override fun areItemsTheSame(old: CatalogueScreenRow,new: CatalogueScreenRow) = old.id == new.id
     override fun areContentsTheSame(old: CatalogueScreenRow,new: CatalogueScreenRow) = old == new
 }) {
@@ -195,6 +204,9 @@ private class CatalogueRows : ListAdapter<CatalogueScreenRow,CatalogueRows.Holde
     })
     override fun onBindViewHolder(holder: Holder,position: Int) {
         val row = getItem(position)
+        holder.label.isClickable = true
+        holder.label.isFocusable = true
+        holder.label.setOnClickListener { onSelect(row) }
         holder.label.text = listOf(row.name + " · " + row.id,
             row.parent + " · " + row.status,
             listOfNotNull(row.costClass?.name?.replace('_',' '),

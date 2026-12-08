@@ -61,5 +61,23 @@ internal class CatalogueScreenViewModel : ViewModel() {
             }
         }
     }
+    fun detail(row: CatalogueScreenRow): CatalogueDetail? {
+        val ready = mutable.value as? CatalogueScreenState.Ready ?: return null
+        if (!ready.page.editingAllowed || row !in ready.page.rows || ready.page.filters != filters) return null
+        return projection?.detail(filters.scope,filters.tab,row.id)
+    }
+
+    fun save(context: Context, detail: CatalogueDetail, change: CatalogueChange, reason: String): String? {
+        if (mutable.value !is CatalogueScreenState.Ready) return "Catalogue is loading. Reopen the detail."
+        val current = projection ?: return "Catalogue unavailable."
+        return try {
+            current.save(filters.scope,detail,change,"edit-" + java.util.UUID.randomUUID(),reason)
+            load(context,filters.copy(offset = 0))
+            null
+        } catch (e: IllegalArgumentException) {
+            e.message ?: "Invalid preference. Check the selected groups, units and revision."
+        }
+    }
+
     fun retry(context: Context) = load(context, filters)
 }

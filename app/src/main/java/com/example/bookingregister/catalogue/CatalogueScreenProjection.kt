@@ -29,6 +29,11 @@ internal data class CatalogueScreenPage(
     val totalMatches: Int, val ambiguous: Boolean, val editingAllowed: Boolean
 )
 internal class CatalogueScreenProjection(private val seed: CatalogueSeed, private val repo: CataloguePreviewRepository) {
+    private val editor = CatalogueDetailEditor(seed,repo)
+    fun detail(scope: DemoCatalogueScope, tab: CatalogueTab, id: String) = editor.detail(scope,tab,id)
+    fun save(scope: DemoCatalogueScope, detail: CatalogueDetail, change: CatalogueChange, operationId: String, reason: String) =
+        editor.save(scope,detail,change,operationId,reason)
+
     fun page(f: CatalogueFilters): CatalogueScreenPage {
         val properties = f.scope.propertyId?.let { listOf(it) } ?: CataloguePreviewRepository.PROPERTIES.sorted()
         val settings = properties.map(repo::settings)
