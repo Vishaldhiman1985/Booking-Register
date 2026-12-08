@@ -45,6 +45,12 @@ const setHotelSubscription = httpsCallable(functions, "setHotelSubscription");
 const importExistingHotels = httpsCallable(functions, "importExistingHotels");
 
 let allHotels = [];
+// Optional, independent reporting extension. The original account list remains
+// authoritative and usable even when the separate endpoint/module is unavailable.
+let customerDetailsModule = null;
+let customerDetailsById = new Map();
+let customerDetailsState = "loading";
+let customerDetailsGeneration = 0;
 
 loginButton.addEventListener("click", login);
 logoutButton.addEventListener("click", () => signOut(auth));
@@ -62,6 +68,7 @@ onAuthStateChanged(auth, (user) => {
   if (loggedIn) {
     loadHotels();
   } else {
+    clearCustomerDetails("unavailable");
     allHotels = [];
     hotelList.innerHTML = "";
     statsRow.innerHTML = "";
@@ -87,6 +94,8 @@ async function login() {
 }
 
 async function loadHotels() {
+  const detailsGeneration = clearCustomerDetails("loading");
+  const detailsUid = auth.currentUser?.uid;
   dashboardMessage.textContent = "";
   refreshButton.disabled = true;
   summaryText.textContent = "Loading hotel accounts...";
@@ -95,6 +104,8 @@ async function loadHotels() {
     const result = await listHotelAccounts({});
     allHotels = result.data.hotels || [];
     renderFilteredHotels();
+    // Do not await this request or make the existing admin list depend on it.
+    void enrichCustomerDetails(detailsGeneration, detailsUid);
   } catch (error) {
     allHotels = [];
     hotelList.innerHTML = "";
@@ -142,6 +153,7 @@ function renderFilteredHotels() {
       hotel.hotelId,
       hotel.ownerEmail,
       hotel.planId,
+      ...(customerDetailsModule?.customerSearchFields(customerDetailsById.get(hotel.hotelId)) || []),
     ].join(" ").toLowerCase();
     return matchesStatus && (!query || haystack.includes(query));
   });
@@ -182,6 +194,7 @@ function renderHotels(hotels, totalCount = hotels.length) {
   hotels.forEach((hotel) => {
     const node = hotelCardTemplate.content.cloneNode(true);
     const card = node.querySelector(".hotel-card");
+    card.dataset.customerHotelId = hotel.hotelId;
     const status = hotel.status || "SUSPENDED";
 
     node.querySelector(".hotel-name").textContent = hotel.hotelName || hotel.ownerEmail || hotel.hotelId;
@@ -230,8 +243,66 @@ function renderHotels(hotels, totalCount = hotels.length) {
       }
     });
 
+    paintCustomerDetails(card);
     hotelList.appendChild(card);
   });
+}
+
+function clearCustomerDetails(state) {
+  customerDetailsGeneration += 1;
+  customerDetailsById = new Map();
+  customerDetailsState = state;
+  for (const card of hotelList.querySelectorAll(".hotel-card")) paintCustomerDetails(card);
+  return customerDetailsGeneration;
+}
+
+function paintCustomerDetails(card) {
+  try {
+    if (customerDetailsModule) {
+      customerDetailsModule.paintCustomerDetails(card,
+        customerDetailsById.get(card.dataset.customerHotelId), customerDetailsState);
+      return;
+    }
+  } catch {
+    // Never let an unexpected optional profile render error break the account list.
+  }
+  // Keep the existing admin available if the optional module cannot load.
+  const status = card.querySelector(".customer-details-status");
+  const content = card.querySelector(".customer-details-content");
+  if (content) {
+    content.classList.add("hidden");
+    for (const el of content.querySelectorAll(".customer-organisation, .customer-owner, .customer-owner-mobile, .customer-organisation-phone, .customer-property-summary, .customer-property-list, .customer-room-note, .customer-whatsapp-note")) el.textContent = "";
+    const button = content.querySelector(".customer-whatsapp-button");
+    if (button) { button.onclick = null; button.disabled = true; }
+  }
+  if (status) {
+    status.classList.remove("hidden");
+    status.textContent = customerDetailsState === "loading"
+      ? "Additional information loading..." : "Additional information unavailable.";
+  }
+}
+
+async function enrichCustomerDetails(generation, uid) {
+  const stillCurrent = () => Boolean(uid) &&
+    auth.currentUser?.uid === uid && generation === customerDetailsGeneration;
+  if (!stillCurrent()) return;
+  try {
+    // Dynamic import is deliberately optional so a failure cannot stop app.js.
+    customerDetailsModule = await import("./customer-details.mjs");
+    if (!stillCurrent()) return;
+    const call = httpsCallable(functions, "listAdminCustomerDirectory");
+    const profiles = await customerDetailsModule.loadCustomerDetails(call, stillCurrent);
+    if (!stillCurrent() || profiles === null) return;
+    customerDetailsById = profiles;
+    customerDetailsState = "ready";
+  } catch {
+    if (!stillCurrent()) return;
+    customerDetailsById = new Map();
+    customerDetailsState = "unavailable";
+  }
+  // Update only the new information. Do not redraw the account card or reset
+  // a subscription form while the administrator is editing it.
+  for (const card of hotelList.querySelectorAll(".hotel-card")) paintCustomerDetails(card);
 }
 
 function formatDate(millis) {

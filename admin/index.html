@@ -46,7 +46,7 @@
       <div id="statsRow" class="stats-row"></div>
 
       <div class="filter-bar">
-        <input id="searchInput" type="search" placeholder="Search hotel, owner email, or hotel id">
+        <input id="searchInput" type="search" placeholder="Search hotel, organisation, property or contact">
         <select id="statusFilter">
           <option value="ALL">All statuses</option>
           <option value="TRIALING">Trial</option>
@@ -86,6 +86,21 @@
           <strong class="plan-id"></strong>
         </div>
       </div>
+
+      <section class="customer-details" aria-label="Additional customer information">
+        <p class="customer-details-status muted">Additional information loading...</p>
+        <div class="customer-details-content hidden">
+          <p class="customer-organisation muted"></p>
+          <p class="customer-owner muted"></p>
+          <p class="customer-owner-mobile muted"></p>
+          <p class="customer-organisation-phone muted"></p>
+          <p><strong class="customer-property-summary"></strong></p>
+          <ul class="customer-property-list"></ul>
+          <p class="customer-room-note muted"></p>
+          <p class="customer-whatsapp-note muted"></p>
+          <button class="secondary customer-whatsapp-button" type="button" disabled>Message on WhatsApp</button>
+        </div>
+      </section>
 
       <div class="controls">
         <label>
