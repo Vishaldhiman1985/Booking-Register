@@ -78,7 +78,7 @@ function parse(raw: unknown): Command {
       reason:text(v.reason,300),value:value(v.value)};
   } catch(e) { if(e instanceof HttpsError) throw e;invalid(); }
 }
-async function authorize(tx: Transaction, hotelId: string, uid: string) {
+export async function authorizeOrganization(tx: Transaction, hotelId: string, uid: string) {
   const account=getFirestore().doc("hotelAccounts/"+hotelId);
   const [a,m,g]=await tx.getAll(account,account.collection("members").doc(uid),
     account.collection("catalogueGrants").doc(uid));
@@ -115,7 +115,7 @@ export const demoCatalogueCustom = onCall(async request=>{
   const records=hotel.collection("catalogueCustomRecords"), target=records.doc(c.customId);
   const scope={hotelId:c.hotelId,customId:c.customId};
   return db.runTransaction(async tx=>{
-    await authorize(tx,c.hotelId,uid);
+    await authorizeOrganization(tx,c.hotelId,uid);
     const current=await tx.get(target), old=current.exists?storedCustom(current,scope):null;
     if(c.action==="READ") return {record:old};
     const revision=c.expectedRevision+1, v=c.value;

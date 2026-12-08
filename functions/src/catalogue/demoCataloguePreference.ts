@@ -84,7 +84,7 @@ function parse(raw:unknown):Command {
       reason:reason(v.reason),preference:preference(scope.kind,v.preference)};
   }catch(e){if(e instanceof HttpsError)throw e;invalid();}
 }
-function row(doc:DocumentSnapshot,s:Scope):Row {
+export function storedPreference(doc:DocumentSnapshot,s:Scope):Row {
   const v=doc.data();
   if(!v||v.seedVersion!==VERSION||v.hotelId!==s.hotelId||v.propertyId!==s.propertyId||
     v.kind!==s.kind||v.targetId!==s.targetId||!Number.isSafeInteger(v.revision)||v.revision<1)corrupt();
@@ -158,7 +158,7 @@ async function physical(tx:Transaction,s:Scope,p:TypePreference):Promise<{availa
       let found=false;
       for(let j=0;j<docs.length;j++){
         const doc=docs[j];
-        if(!doc.exists||row(doc,scopes[j]).preference.activation!=="OFF")found=true;
+        if(!doc.exists||storedPreference(doc,scopes[j]).preference.activation!=="OFF")found=true;
       }
       if(found)return true;
     }
@@ -166,7 +166,7 @@ async function physical(tx:Transaction,s:Scope,p:TypePreference):Promise<{availa
   };
   for(const g of linked){
     const gs=groupScope(s,g.id),gd=await tx.get(recordRef(gs));
-    if(!g.active||(gd.exists&&row(gd,gs).preference.activation==="OFF"))continue;
+    if(!g.active||(gd.exists&&storedPreference(gd,gs).preference.activation==="OFF"))continue;
     if(await hasWitness(master().items.filter(i=>i.categoryId===g.id&&eligible(s.targetId,i))))
       return {available:true,complete:true};
     const q=await tx.get(getFirestore().collection("hotels/"+s.hotelId+"/catalogueCustomRecords")
@@ -193,7 +193,7 @@ export const demoCataloguePreference=onCall(async request=>{
   const target=recordRef(scope);
   return db.runTransaction(async tx=>{
     await authorizeProperty(tx,c,uid,c.action==="READ"?"READ":"CONFIGURE");
-    const snap=await tx.get(target),old=snap.exists?row(snap,scope):null;
+    const snap=await tx.get(target),old=snap.exists?storedPreference(snap,scope):null;
     // Exact replay is checked before mutable parent/item validation: archival must not rewrite history.
     if(c.action==="SAVE"){
       const op=hotel.collection("catalogueOperations").doc(c.operationId);
@@ -204,7 +204,7 @@ export const demoCataloguePreference=onCall(async request=>{
         if(operation.get("fingerprint")!==fingerprint||operation.get("propertyId")!==c.propertyId||
           operation.get("targetId")!==target.id||operation.get("revision")!==next)
           throw new HttpsError("already-exists","Operation conflict.");
-        const previous=row(history,scope);
+        const previous=storedPreference(history,scope);
         if(!old||old.revision<next||previous.revision!==next||previous.operationId!==c.operationId||
           previous.actorId!==uid||previous.reason!==c.reason||sha(previous.preference)!==sha(c.preference))corrupt();
         return {record:previous,replay:true};
@@ -248,7 +248,7 @@ export const demoCataloguePreference=onCall(async request=>{
     }
     const {item:i,purchase}=await item(tx,c),g=await group(tx,c,i.categoryId);
     const parentScope=groupScope(c,i.categoryId),parent=await tx.get(recordRef(parentScope));
-    const groupPref=parent.exists?row(parent,parentScope).preference:{activation:"DEFAULT"};
+    const groupPref=parent.exists?storedPreference(parent,parentScope).preference:{activation:"DEFAULT"};
     const p=old?.preference??{activation:"DEFAULT",purchaseUnit:purchase,stockOwner:stockOwner(i)};
     const unitReview=reviewIds.has(i.id);
     const effectiveActive=i.active&&g.active&&p.activation!=="OFF"&&groupPref.activation!=="OFF"&&!unitReview;

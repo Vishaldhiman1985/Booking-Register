@@ -71,7 +71,7 @@ export async function authorizeProperty(tx: Transaction, s: { hotelId: string; p
       g.get("propertyId") !== s.propertyId || g.get("active") !== true || !valid(g.get("expiresAt")) ||
       !Array.isArray(g.get("permissions")) || !g.get("permissions").includes(permission)) deny();
 }
-function stored(doc: DocumentSnapshot, s: Scope): RecordValue {
+export function storedCategory(doc: DocumentSnapshot, s: Scope): RecordValue {
   const v = doc.data();
   if (!v || v.seedVersion !== VERSION || v.kind !== "CATEGORY" || v.hotelId !== s.hotelId ||
       v.propertyId !== s.propertyId || v.categoryId !== s.categoryId ||
@@ -101,7 +101,7 @@ export const demoCatalogueCategory = onCall(async request => {
     await authorizeProperty(tx, c, uid, c.action === "READ" ? "READ" : "CONFIGURE");
     const current = await tx.get(target);
     const scope = { hotelId: c.hotelId, propertyId: c.propertyId, categoryId: c.categoryId };
-    const existing = current.exists ? stored(current, c) : null;
+    const existing = current.exists ? storedCategory(current, c) : null;
     if (c.action === "READ") return { record: existing ?? { ...scope, revision: 0, activation: "DEFAULT" } };
     const op = hotel.collection("catalogueOperations").doc(c.operationId);
     const operation = await tx.get(op);
@@ -114,7 +114,7 @@ export const demoCatalogueCategory = onCall(async request => {
           operation.get("propertyId") !== c.propertyId || operation.get("targetId") !== target.id) {
         throw new HttpsError("already-exists", "Operation conflict.");
       }
-      const previous = stored(history, c);
+      const previous = storedCategory(history, c);
       if (!existing || existing.revision < nextRevision || previous.revision !== nextRevision ||
           previous.operationId !== c.operationId || previous.actorId !== uid ||
           previous.reason !== c.reason || previous.activation !== c.activation) corrupted();

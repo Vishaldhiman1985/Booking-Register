@@ -298,3 +298,50 @@ test("fuel types retain only approved legacy garden fuel item identities",async(
   expect(fuelAllows("HE0610",{id:"ordinary-garden",categoryId:"garden"})).toBe(false);
   expect(fuelAllows("HE0201",{id:"ordinary-garden",categoryId:"garden"})).toBe(true);
 });
+
+const pageScope={hotelId:"catalogue-fixture",propertyId:"p",action:"PROPERTY_OVERRIDES",limit:1,afterId:null};
+test("bounded property override pages are sparse, ordered and scoped",async()=>{
+  const c=await client(),call=(v:unknown)=>c.call(v,"demoCataloguePage");
+  expect(await call(pageScope)).toMatchObject({rows:[],nextAfterId:null,propertyId:"p",snapshotAcrossPages:false});
+  await c.call(save());
+  await c.call(prefSave(),"demoCataloguePreference");
+  const first=await call(pageScope) as {rows:{kind:string;targetId:string}[];nextAfterId:string|null};
+  expect(first.rows).toHaveLength(1);expect(first.rows[0].kind).toBe("CATEGORY");
+  expect(first.nextAfterId).toBe("CATEGORY_HC02");
+  expect(await call({...pageScope,afterId:first.nextAfterId})).toMatchObject({rows:[{kind:"ITEM",targetId:"rice"}],nextAfterId:null});
+  await expect(call({...pageScope,limit:101})).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await expect(call({...pageScope,propertyId:"q"})).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(call({...pageScope,propertyId:"ALL"})).rejects.toMatchObject({code:"functions/invalid-argument"});
+});
+test("numeric immutable property history pages retain revision 10 and enforce fresh grants",async()=>{
+  const c=await client(),call=(v:unknown)=>c.call(v,"demoCataloguePage");
+  for(let i=0;i<11;i++)await c.call(save({operationId:"r"+i,expectedRevision:i,activation:i%2===0?"OFF":"ON"}));
+  const request={hotelId:"catalogue-fixture",propertyId:"p",action:"PROPERTY_HISTORY",kind:"CATEGORY",targetId:"HC02",limit:2,afterRevision:8};
+  expect(await call(request)).toMatchObject({currentRevision:11,rows:[{record:{revision:9,activation:"OFF"}},{record:{revision:10,activation:"ON"}}],nextAfterRevision:10});
+  expect(await call({...request,afterRevision:10})).toMatchObject({rows:[{record:{revision:11}}],nextAfterRevision:null});
+  await db.doc("hotelAccounts/catalogue-fixture/catalogueGrants/"+c.uid+"/properties/p").update({active:false});
+  await expect(call({...request,afterRevision:10})).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("organization custom overview and property custom scope use separate grants",async()=>{
+  const owner=await manage(),reader=await client("MANAGER",["READ"]);
+  await owner.call(customSave(),"demoCatalogueCustom");
+  await owner.call(customSave({customId:"custom_item",operationId:"item-page",value:itemValue}),"demoCatalogueCustom");
+  const org={hotelId:"catalogue-fixture",action:"ORGANIZATION_CUSTOM",limit:1,afterId:null};
+  expect(await owner.call(org,"demoCataloguePage")).toMatchObject({rows:[{targetId:"custom_group"}],nextAfterId:"custom_group"});
+  await expect(reader.call(org,"demoCataloguePage")).rejects.toMatchObject({code:"functions/permission-denied"});
+  const property={...org,action:"PROPERTY_CUSTOM",propertyId:"p",afterId:"custom_group"};
+  expect(await reader.call(property,"demoCataloguePage")).toMatchObject({rows:[{targetId:"custom_item"}],nextAfterId:null,propertyId:"p"});
+  await expect(reader.call({...property,hotelId:"foreign"},"demoCataloguePage")).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("custom audit history is bounded and fails closed on missing immutable revision",async()=>{
+  const c=await manage(),call=(v:unknown)=>c.call(v,"demoCataloguePage");
+  await c.call(customSave(),"demoCatalogueCustom");
+  await c.call(customSave({operationId:"archive",expectedRevision:1,value:{...groupValue,active:false}}),"demoCatalogueCustom");
+  const req={hotelId:"catalogue-fixture",action:"CUSTOM_HISTORY",targetId:"custom_group",limit:1,afterRevision:0};
+  const first=await call(req) as {rows:{changedAtMillis:number}[]};
+  expect(Number.isSafeInteger(first.rows[0].changedAtMillis)).toBe(true);
+  expect(first).toMatchObject({rows:[{record:{revision:1,value:groupValue}}],nextAfterRevision:1});
+  expect(await call({...req,afterRevision:1})).toMatchObject({rows:[{record:{revision:2,value:{active:false}}}],nextAfterRevision:null});
+  await db.doc(customPath+"custom_group/revisions/1").delete();
+  await expect(call(req)).rejects.toMatchObject({code:"functions/failed-precondition"});
+});

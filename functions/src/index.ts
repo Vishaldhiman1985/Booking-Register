@@ -3110,3 +3110,5 @@ export { demoCatalogueCategory } from "./catalogue/demoCatalogueCategory";
 export { demoCatalogueCustom } from "./catalogue/demoCatalogueCustom";
 
 export { demoCataloguePreference } from "./catalogue/demoCataloguePreference";
+
+export { demoCataloguePage } from "./catalogue/demoCataloguePage";
