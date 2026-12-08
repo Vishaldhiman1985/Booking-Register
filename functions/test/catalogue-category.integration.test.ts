@@ -248,3 +248,53 @@ test("preference operations share org guard and direct records remain inaccessib
     await expect(setDoc(doc(fs,target),{active:true})).rejects.toMatchObject({code:"permission-denied"});
   }
 });
+
+const typeScope={hotelId:"catalogue-fixture",propertyId:"p",kind:"TYPE",targetId:"HE0201"};
+const typeRead=(extra:object={})=>({...typeScope,action:"READ",...extra});
+const typePref={activation:"ON",classification:"VARIABLE",department:"Kitchen",stockable:true,groupIds:["grocery"]};
+const typeSave=(extra:object={})=>({...typeScope,action:"SAVE",operationId:"type-op",expectedRevision:0,
+  reason:"Demo type configuration",preference:typePref,...extra});
+test("type defaults preserve approved stock links and require classification review",async()=>{
+  const c=await client("MANAGER"),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  expect(await call(typeRead())).toMatchObject({record:{revision:0,preference:{classification:"REVIEW_REQUIRED",department:"Kitchen",stockable:true}},physicalSelectable:true});
+  expect(await call(typeSave())).toMatchObject({record:{revision:1,preference:typePref},replay:false});
+  expect(await call(typeSave())).toMatchObject({replay:true});
+  await expect(call(typeSave({preference:{...typePref,classification:"UNKNOWN"}}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await expect(call(typeRead({targetId:"HE9999"}))).rejects.toMatchObject({code:"functions/not-found"});
+});
+test("category off masks type on; manpower never becomes a vendor expense",async()=>{
+  const c=await client(),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  await call(typeSave());
+  await c.call(save());
+  expect(await call(typeRead())).toMatchObject({effectiveActive:false,vendorExpenseSelectable:false,physicalSelectable:false});
+  expect(await call(typeRead({targetId:"HE0101"}))).toMatchObject({vendorExpenseSelectable:false});
+});
+test("stockable writes require a valid active physical witness and never guess empty bar stock",async()=>{
+  const c=await client(),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  expect(await call(typeRead({targetId:"HE0203"}))).toMatchObject({stockReview:true,physicalSelectable:false});
+  await expect(call(typeSave({preference:{...typePref,groupIds:["services"]}}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(call(typeSave({preference:{...typePref,groupIds:[]}}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await call(prefSave({kind:"GROUP",targetId:"grocery",operationId:"group-off",preference:{activation:"OFF"}}));
+  await expect(call(typeSave())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await call(typeSave({preference:{...typePref,stockable:false,classification:"FIXED"}}));
+  expect(await call(typeRead())).toMatchObject({record:{preference:{stockable:false,classification:"FIXED"}},physicalSelectable:false});
+});
+test("custom physical group supports stockable type; archive masks it without rewriting history",async()=>{
+  const c=await manage(),custom=(v:unknown)=>c.call(v,"demoCatalogueCustom"),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  await custom(customSave());
+  await custom(customSave({customId:"custom_item",operationId:"custom-item",value:itemValue}));
+  const p={...typePref,groupIds:["custom_group"]};
+  await call(typeSave({preference:p}));
+  expect(await call(typeRead())).toMatchObject({physicalSelectable:true});
+  await custom(customSave({operationId:"archive-parent",expectedRevision:1,value:{...groupValue,active:false}}));
+  expect(await call(typeRead())).toMatchObject({physicalSelectable:false,stockReview:true,record:{revision:1,preference:p}});
+  expect(await call(typeSave({preference:p}))).toMatchObject({replay:true});
+});
+test("fuel types retain only approved legacy garden fuel item identities",async()=>{
+  const {fuelAllows}=await import("../src/catalogue/demoCatalogueTypePolicy");
+  expect(fuelAllows("HE0604",{id:"fuel_diesel",categoryId:"fuel"})).toBe(false);
+  expect(fuelAllows("HE0605",{id:"fuel_lpg_refill",categoryId:"fuel"})).toBe(false);
+  expect(fuelAllows("HE0606",{id:"master_1126",categoryId:"garden"})).toBe(true);
+  expect(fuelAllows("HE0610",{id:"ordinary-garden",categoryId:"garden"})).toBe(false);
+  expect(fuelAllows("HE0201",{id:"ordinary-garden",categoryId:"garden"})).toBe(true);
+});

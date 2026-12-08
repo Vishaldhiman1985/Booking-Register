@@ -8,15 +8,18 @@ import { id, object, exactKeys } from "../finance/financeContract";
 import { demoOnly } from "./demoCatalogueBoundary";
 import { authorizeProperty } from "./demoCatalogueCategory";
 import { storedCustom } from "./demoCatalogueCustom";
+import { departments, defaultType, fuelAllows } from "./demoCatalogueTypePolicy";
 
 const VERSION="finance-reference-v1";
 const activations=["DEFAULT","ON","OFF"] as const;
 type Activation=typeof activations[number];
-type Kind="GROUP"|"ITEM";
+type Kind="GROUP"|"ITEM"|"TYPE";
 type Scope={hotelId:string;propertyId:string;kind:Kind;targetId:string};
 type GroupPreference={activation:Activation};
 type ItemPreference=GroupPreference & {purchaseUnit:string;stockOwner:string};
-type Preference=GroupPreference|ItemPreference;
+type CostClass="FIXED"|"VARIABLE"|"REVIEW_REQUIRED";
+type TypePreference=GroupPreference & {classification:CostClass;department:string;stockable:boolean;groupIds:string[]};
+type Preference=GroupPreference|ItemPreference|TypePreference;
 type Save=Scope & {action:"SAVE";operationId:string;expectedRevision:number;reason:string;preference:Preference};
 type Command=(Scope & {action:"READ"})|Save;
 type Row=Scope & {revision:number;operationId:string;actorId:string;reason:string;preference:Preference};
@@ -25,7 +28,9 @@ type Group={id:string;name:string;active:boolean};
 const units=new Set(["kg","gram","litre","ml","piece","packet","box","bottle","dozen","bag","roll","set","pair","carton","ream","service"]);
 const owners=new Set(["Kitchen","Housekeeping","Maintenance","Bar","Administration","Services","Department not set"]);
 const reviewIds=new Set(["master_0942","master_1233","master_1234","master_1235","master_1236","master_1237","master_1238"]);
-type Seed={groups:Group[];items:Item[];defaults:Record<string,{stock:string;purchase:string}>};
+type ExpenseType={code:string;enabled_by_default:boolean};
+type ExpenseCategory={code:string;visible_in_small_hotel_preset:boolean;types:ExpenseType[]};
+type Seed={groups:Group[];items:Item[];defaults:Record<string,{stock:string;purchase:string}>;categories:ExpenseCategory[]};
 let seed:Seed|undefined;
 function invalid():never {throw new HttpsError("invalid-argument","Invalid catalogue preference.");}
 function corrupt():never {throw new HttpsError("failed-precondition","Catalogue record requires review.");}
@@ -37,7 +42,9 @@ function master():Seed {
     const defaults=JSON.parse(readFileSync(resolve(dir,"purchase-unit-defaults.json"),"utf8"));
     if(data.version!==VERSION || data.groups.length!==28 || data.items.length!==1318 ||
       Object.keys(defaults).length!==1318) corrupt();
-    seed={groups:data.groups.map((g:Group)=>({...g,active:true})),items:data.items,defaults};
+    const expense=JSON.parse(readFileSync(resolve(dir,"expense-master.json"),"utf8"));
+    if(expense.categories.length!==18||expense.categories.flatMap((c:ExpenseCategory)=>c.types).length!==175)corrupt();
+    seed={groups:data.groups.map((g:Group)=>({...g,active:true})),items:data.items,defaults,categories:expense.categories};
   }
   return seed;
 }
@@ -45,6 +52,16 @@ function preference(kind:Kind,raw:unknown):Preference {
   const v=object(raw);
   if(!activations.includes(v.activation as Activation))invalid();
   if(kind==="GROUP"){exactKeys(v,["activation"]);return {activation:v.activation as Activation};}
+  if(kind==="TYPE"){
+    exactKeys(v,["activation","classification","department","stockable","groupIds"]);
+    if(!["FIXED","VARIABLE","REVIEW_REQUIRED"].includes(v.classification as string)||
+      typeof v.department!=="string"||!departments.includes(v.department)||typeof v.stockable!=="boolean"||
+      !Array.isArray(v.groupIds)||v.groupIds.length>64)invalid();
+    const groupIds=v.groupIds.map(id).sort();
+    if(new Set(groupIds).size!==groupIds.length)invalid();
+    return {activation:v.activation as Activation,classification:v.classification as CostClass,
+      department:v.department,stockable:v.stockable,groupIds};
+  }
   exactKeys(v,["activation","purchaseUnit","stockOwner"]);
   if(typeof v.purchaseUnit!=="string"||!units.has(v.purchaseUnit)||typeof v.stockOwner!=="string"||!owners.has(v.stockOwner))invalid();
   return {activation:v.activation as Activation,purchaseUnit:v.purchaseUnit,stockOwner:v.stockOwner};
@@ -56,7 +73,7 @@ function reason(v:unknown):string{
 function parse(raw:unknown):Command {
   try{
     const v=object(raw);
-    if(v.kind!=="GROUP"&&v.kind!=="ITEM")invalid();
+    if(v.kind!=="GROUP"&&v.kind!=="ITEM"&&v.kind!=="TYPE")invalid();
     const scope:Scope={hotelId:id(v.hotelId),propertyId:id(v.propertyId),kind:v.kind,targetId:id(v.targetId)};
     const keys=["hotelId","propertyId","kind","targetId","action"];
     if(v.action==="READ"){exactKeys(v,keys);return {...scope,action:"READ"};}
@@ -107,6 +124,65 @@ function stockOwner(i:Item):string{
   if(i.categoryId==="services")return "Services";
   return "Department not set";
 }
+function expenseType(code:string):{category:ExpenseCategory;type:ExpenseType}{
+  for(const category of master().categories){const type=category.types.find(t=>t.code===code);if(type)return {category,type};}
+  missing();
+}
+function active(activation:Activation,defaultValue:boolean):boolean{
+  return activation==="DEFAULT"?defaultValue:activation==="ON";
+}
+async function categoryActive(tx:Transaction,s:Scope,c:ExpenseCategory):Promise<boolean>{
+  const doc=await tx.get(getFirestore().doc("hotels/"+s.hotelId+"/catalogueProperties/"+s.propertyId+"/records/CATEGORY_"+c.code));
+  if(!doc.exists)return c.visible_in_small_hotel_preset;
+  const v=doc.data();
+  if(!v||v.seedVersion!==VERSION||v.kind!=="CATEGORY"||v.hotelId!==s.hotelId||
+     v.propertyId!==s.propertyId||v.categoryId!==c.code||!activations.includes(v.activation))corrupt();
+  return active(v.activation,c.visible_in_small_hotel_preset);
+}
+function eligible(code:string,i:Item):boolean{
+  return i.active&&i.unit!=="service"&&!reviewIds.has(i.id)&&fuelAllows(code,i);
+}
+// A positive witness is enough; never infer absence from an incomplete custom-item scan.
+// Bounded by the immutable 1,318-row seed, 64 group links and 100 custom candidates per group.
+async function physical(tx:Transaction,s:Scope,p:TypePreference):Promise<{available:boolean;complete:boolean}>{
+  let incomplete=false;
+  const linked:Group[]=[];
+  // Validate every group even if an earlier group already supplies a physical item.
+  for(const gid of p.groupIds)linked.push(await group(tx,s,gid));
+  if(!p.stockable)return {available:false,complete:true};
+  const hasWitness=async (items:Item[]):Promise<boolean>=>{
+    for(let offset=0;offset<items.length;offset+=32){
+      const batch=items.slice(offset,offset+32);
+      const scopes=batch.map(i=>({...s,kind:"ITEM" as const,targetId:i.id}));
+      const docs=await tx.getAll(...scopes.map(recordRef));
+      let found=false;
+      for(let j=0;j<docs.length;j++){
+        const doc=docs[j];
+        if(!doc.exists||row(doc,scopes[j]).preference.activation!=="OFF")found=true;
+      }
+      if(found)return true;
+    }
+    return false;
+  };
+  for(const g of linked){
+    const gs=groupScope(s,g.id),gd=await tx.get(recordRef(gs));
+    if(!g.active||(gd.exists&&row(gd,gs).preference.activation==="OFF"))continue;
+    if(await hasWitness(master().items.filter(i=>i.categoryId===g.id&&eligible(s.targetId,i))))
+      return {available:true,complete:true};
+    const q=await tx.get(getFirestore().collection("hotels/"+s.hotelId+"/catalogueCustomRecords")
+      .where("value.groupId","==",g.id).limit(101));
+    if(q.size>100)incomplete=true;
+    const items:Item[]=[];
+    for(const doc of q.docs.slice(0,100)){
+      const r=storedCustom(doc,{hotelId:s.hotelId,customId:doc.id});
+      if(r.value.kind!=="CUSTOM_ITEM"||r.value.groupId!==g.id)corrupt();
+      const i:Item={id:doc.id,categoryId:g.id,name:r.value.name,unit:r.value.stockUnit,active:r.value.active};
+      if(eligible(s.targetId,i))items.push(i);
+    }
+    if(await hasWitness(items))return {available:true,complete:true};
+  }
+  return {available:false,complete:!incomplete};
+}
 function sha(v:unknown):string{return createHash("sha256").update(JSON.stringify(v)).digest("hex");}
 export const demoCataloguePreference=onCall(async request=>{
   demoOnly();
@@ -136,6 +212,12 @@ export const demoCataloguePreference=onCall(async request=>{
       if((old?.revision??0)!==c.expectedRevision)throw new HttpsError("aborted","Catalogue revision conflict.");
       if(history.exists)corrupt();
       if(c.kind==="GROUP")await group(tx,c,c.targetId);
+      else if(c.kind==="TYPE"){
+        expenseType(c.targetId);
+        const p=c.preference as TypePreference,result=await physical(tx,c,p);
+        if(p.stockable&&!result.available)
+          throw new HttpsError("failed-precondition",result.complete?"No active physical stock item linked.":"Stock eligibility review incomplete.");
+      }
       else {
         const {item:i}=await item(tx,c);
         if(reviewIds.has(i.id))throw new HttpsError("failed-precondition","Legacy unit conflict requires review.");
@@ -147,6 +229,17 @@ export const demoCataloguePreference=onCall(async request=>{
       tx.set(target,data);tx.create(rev,data);
       tx.create(op,{fingerprint,revision:next,propertyId:c.propertyId,targetId:target.id,actorId:uid,changedAt:FieldValue.serverTimestamp()});
       return {record,replay:false};
+    }
+    if(c.kind==="TYPE"){
+      const {category,type}=expenseType(c.targetId);
+      const p:TypePreference=old?old.preference as TypePreference:
+        {activation:"DEFAULT",classification:"REVIEW_REQUIRED",...defaultType(c.targetId)};
+      const enabled=await categoryActive(tx,c,category)&&active(p.activation,type.enabled_by_default);
+      const result=await physical(tx,c,p);
+      return {record:old??{...scope,revision:0,preference:p},effectiveActive:enabled,
+        vendorExpenseSelectable:enabled&&category.code!=="HC01",
+        physicalSelectable:enabled&&result.available,eligibilityComplete:result.complete,
+        stockReview:p.stockable&&!result.available};
     }
     if(c.kind==="GROUP"){
       const g=await group(tx,c,c.targetId);

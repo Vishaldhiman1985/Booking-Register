@@ -1,0 +1,7 @@
+# Step 3C — expense type preferences (demo)
+
+Extends the verified property preference callable with TYPE. Exact activation, classification FIXED/VARIABLE/REVIEW_REQUIRED, approved department, stockable flag, sorted unique group links (max 64). Defaults preserve Kotlin mapping; all unconfigured classifications REVIEW_REQUIRED. Existing category selection masks explicit type ON; HC01 is never vendor-expense selectable. No financial posting or accounting treatment changes.
+
+Stockable writes require a currently active, eligible physical item in linked groups; service/review IDs excluded, archived group and item or property OFF masks selection, approved fuel exceptions retained. Default empty groups may remain in review state, never fabricated stock. Reads report eligibilityComplete separately; a negative result beyond 100 custom candidates per group is incomplete and fails closed on stockable writes. Seed candidates bounded by 1318 immutable rows, checked in batches of 32 until positive witness. Emulator-only performance and indexing not accepted for operational rollout. Existing configured stockable types may become ineffective when parent archived or preference disabled; history preserved and exact authorized replay remains immutable.
+
+Five tests authored (four callable, one pure fuel policy). No new dependency/rules/deploy/Android changes. Full cross-language parity, bounded overview/history and native preview still pending.
