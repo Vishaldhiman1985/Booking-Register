@@ -26,6 +26,7 @@ internal sealed interface AgreementChange {
     data class ScheduleStop(val cutoff: LocalDate): AgreementChange
     object FinalizeClose: AgreementChange
     object Cancel: AgreementChange
+    data class LinkSuccessor(val key: RecurringKey,val profile: AgreementProfile,val cutoff: LocalDate?,val review: AgreementReview?=null): AgreementChange
 }
 internal data class AgreementRevision(
     val record: AgreementRecord,val operationId: String,val actor: String,val changedOn: LocalDate,val reason: String,
@@ -33,6 +34,8 @@ internal data class AgreementRevision(
 ) { override fun toString() = "AgreementRevision(redacted)" }
 internal data class AgreementPage(val rows: List<AgreementRecord>,val nextAfterId: String?)
 internal data class AgreementHistoryPage(val rows: List<AgreementRevision>,val nextAfterRevision: Long?)
+internal data class AgreementForecastRow(val occurrence: RecurringOccurrence,val amountBasis: RecurringAmountBasis)
+internal data class AgreementForecastPage(val status: AgreementStatus,val rows: List<AgreementForecastRow>,val nextAfterSlot: Long?)
 
 /** A single synthetic workspace; vendor and agreement writes share the vendor repository monitor.
  * No independent vendor copies, network, persistence or financial posting.
@@ -70,6 +73,7 @@ internal class RecurringPreviewRepository(
     private fun freezeChange(change:AgreementChange):AgreementChange=when(change){
         is AgreementChange.SaveDraft->change.copy(review=freezeReview(change.review))
         is AgreementChange.Activate->change.copy(review=freezeReview(change.review))
+        is AgreementChange.LinkSuccessor->change.copy(review=freezeReview(change.review))
         else->change
     }
     private fun metadata(key:RecurringKey,p:AgreementProfile){
@@ -139,6 +143,7 @@ internal class RecurringPreviewRepository(
         }
         val old=current[key]
         require((old?.revision?:0L)==expected){"Agreement revision changed"}
+        var linked: AgreementRecord?=null
         val next=when(change){
             is AgreementChange.SaveDraft->{
                 require(old==null||old.status==AgreementStatus.DRAFT)
@@ -173,6 +178,34 @@ internal class RecurringPreviewRepository(
                 require(r.stopFrom?.let{today>=it}==true||r.profile.schedule.endDate?.let{today>it}==true){"Agreement is still open"}
                 r.copy(revision=expected+1,status=AgreementStatus.CLOSED)
             }
+            is AgreementChange.LinkSuccessor->{
+                val r=requireNotNull(old)
+                require(r.successor==null&&change.key.scope==key.scope&&change.key!=key&&current[change.key]==null)
+                require(current.keys.count{it.scope==key.scope}<100){"Demo agreement limit"}
+                requireEligible(change.key,change.profile)
+                val newSchedule=change.profile.schedule
+                require(newSchedule.startDate>=today){"Successor must start on or after today"}
+                val stop=if(r.status==AgreementStatus.ACTIVE){
+                    val cutoff=requireNotNull(change.cutoff)
+                    require(r.stopFrom==null&&cutoff>today&&r.profile.schedule.isBoundary(cutoff))
+                    require(newSchedule.startDate>=cutoff){"Successor cannot overlap predecessor"}
+                    require(r.terms.size==1||r.terms.last().effectiveDate<cutoff){"Cancel conflicting revision first"}
+                    cutoff
+                }else{
+                    require(r.status==AgreementStatus.CLOSED||r.status==AgreementStatus.CANCELLED)
+                    require(change.cutoff==null)
+                    if(r.status==AgreementStatus.CLOSED){
+                        if(r.stopFrom!=null)require(newSchedule.startDate>=r.stopFrom)
+                        else require(newSchedule.startDate>requireNotNull(r.profile.schedule.endDate))
+                    }
+                    r.stopFrom
+                }
+                // Conservative duplicate review includes the predecessor when the original interval overlaps.
+                checkReview(change.key,change.profile,change.review)
+                linked=AgreementRecord(change.key,1,change.profile,AgreementStatus.ACTIVE,
+                    freeze(listOf(change.profile.initial)),predecessor=key)
+                r.copy(revision=expected+1,stopFrom=stop,successor=change.key)
+            }
             AgreementChange.Cancel->{
                 val r=requireNotNull(old);require(r.status==AgreementStatus.DRAFT||
                     r.status==AgreementStatus.ACTIVE&&today<r.profile.schedule.firstDueDate&&r.successor==null)
@@ -181,8 +214,22 @@ internal class RecurringPreviewRepository(
         }
         val event=AgreementRevision(next,operationId,actor,today,reason,change)
         current[key]=next;revisions.getOrPut(key){mutableListOf()}.add(event)
+        linked?.let { successor ->
+            current[successor.key]=successor
+            revisions[successor.key]=mutableListOf(AgreementRevision(successor,operationId,actor,today,reason,change))
+        }
         operations[opKey]=Operation(key,expected,actor,reason,change,event)
         event
+    }
+    /** Historical/contract forecast only. Never a payable or posting. Cancelled contracts have no occurrences. */
+    fun forecast(key:RecurringKey,from:LocalDate,through:LocalDate,limit:Int=100,afterSlot:Long?=null):AgreementForecastPage=synchronized(vendors){
+        scope(key.scope)
+        val r=requireNotNull(current[key])
+        val page=RecurringForecast.page(key,r.profile.schedule,r.terms.map{it.amountTerm()},from,through,limit,afterSlot,r.stopFrom)
+        if(r.status==AgreementStatus.CANCELLED) AgreementForecastPage(r.status,emptyList(),null)
+        else AgreementForecastPage(r.status,page.rows.map{row->
+            AgreementForecastRow(row,r.terms.last{it.effectiveDate<=row.dueDate}.tax.amountBasis)
+        },page.nextAfterSlot)
     }
     fun page(s:CatalogueScope,query:String="",status:AgreementStatus?=null,type:String?=null,after:String?=null,limit:Int=20):AgreementPage=synchronized(vendors){
         scope(s);RecurringTermsPolicy.text(query,100);require(limit in 1..100);after?.let{RecurringKey(s,it)}

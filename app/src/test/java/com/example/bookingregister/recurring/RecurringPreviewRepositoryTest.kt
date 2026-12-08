@@ -85,4 +85,71 @@ class RecurringPreviewRepositoryTest {
             assertFalse(w.agreements.get(key)?.status==AgreementStatus.ACTIVE&&w.vendors.get(vendor)!!.archived)
         } finally {pool.shutdownNow()}
     }
+
+    @Test fun successorIsAtomicAndBothVendorDependenciesArePreserved() {
+        val w=workspace(); val old=profile()
+        save(w,0,AgreementChange.SaveDraft(old));save(w,1,AgreementChange.Activate())
+        val nextVendor=VendorKey(a,"vendor_next")
+        w.vendors.save(nextVendor,"create-next",0,"",VendorMutation.Save(VendorProfile("Demo replacement",typeCodes=setOf(code))))
+        val nextKey=RecurringKey(a,"recurring_next")
+        val cutoff=d("2027-03-31")
+        val p=old.copy(name="Replacement contract",vendorId=nextVendor.id,
+            schedule=old.schedule.copy(startDate=cutoff,firstDueDate=cutoff),
+            initial=old.initial.copy(effectiveDate=cutoff,amountPaise=200))
+        val change=AgreementChange.LinkSuccessor(nextKey,p,cutoff)
+        invalid{save(w,2,change.copy(profile=p.copy(schedule=p.schedule.copy(startDate=cutoff.minusDays(1)))))}
+        assertNull(w.agreements.get(nextKey));assertNull(w.agreements.get(key)?.stopFrom)
+        val linked=save(w,2,change)
+        assertEquals(linked,save(w,2,change))
+        assertEquals(key,w.agreements.get(nextKey)?.predecessor)
+        assertEquals(nextKey,linked.record.successor)
+        assertEquals(1,w.agreements.history(nextKey).rows.size)
+        invalid{w.vendors.save(vendor,"archive-old",1,"Archive vendor",VendorMutation.Archive(true))}
+        invalid{w.vendors.save(nextVendor,"archive-next",1,"Archive vendor",VendorMutation.Archive(true))}
+        assertEquals(listOf(d("2027-01-31"),d("2027-02-28")),
+            w.agreements.forecast(key,today,d("2027-04-30")).rows.map{it.occurrence.dueDate})
+        assertEquals(listOf(200L,200L),w.agreements.forecast(nextKey,today,d("2027-04-30")).rows.map{it.occurrence.amountPaise})
+        save(w,3,AgreementChange.FinalizeClose,day=cutoff)
+        w.vendors.save(vendor,"archive-old",1,"Archive vendor",VendorMutation.Archive(true))
+        assertEquals(2,w.agreements.forecast(key,today,d("2027-04-30")).rows.size)
+        invalid{save(w,4,change.copy(key=RecurringKey(b,"recurring_foreign")))}
+    }
+    @Test fun renewalDoesNotReopenClosedAgreementAndCancelledForecastIsEmpty() {
+        val w=workspace();val p=profile()
+        save(w,0,AgreementChange.SaveDraft(p));save(w,1,AgreementChange.Activate())
+        val cutoff=d("2027-02-28")
+        save(w,2,AgreementChange.ScheduleStop(cutoff))
+        save(w,3,AgreementChange.FinalizeClose,day=cutoff)
+        val nextKey=RecurringKey(a,"recurring_renew")
+        val next=p.copy(schedule=p.schedule.copy(startDate=cutoff,firstDueDate=cutoff),initial=p.initial.copy(effectiveDate=cutoff))
+        save(w,4,AgreementChange.LinkSuccessor(nextKey,next,null),day=cutoff)
+        assertEquals(AgreementStatus.CLOSED,w.agreements.get(key)?.status)
+        assertEquals(AgreementStatus.ACTIVE,w.agreements.get(nextKey)?.status)
+        invalid{save(w,5,AgreementChange.Activate(),day=cutoff)}
+        val draftKey=RecurringKey(a,"recurring_cancel")
+        val draft=next.copy(name="Separate future draft",schedule=next.schedule.copy(startDate=d("2027-04-30"),firstDueDate=d("2027-04-30")),
+            initial=next.initial.copy(effectiveDate=d("2027-04-30")))
+        val review=AgreementReview(w.agreements.candidates(draftKey,draft),"Separate agreement")
+        w.agreements.save(draftKey,"draft",0,"demo-actor",cutoff,"Draft agreement",AgreementChange.SaveDraft(draft,review))
+        w.agreements.save(draftKey,"cancel",1,"demo-actor",cutoff,"Cancel draft",AgreementChange.Cancel)
+        assertTrue(w.agreements.forecast(draftKey,cutoff,d("2027-04-30")).rows.isEmpty())
+        assertEquals(2,w.agreements.history(draftKey).rows.size)
+    }
+    @Test fun forecastUsesEffectiveAmountBasisWithoutChangingOccurrenceIdentity() {
+        val w=workspace();save(w,0,AgreementChange.SaveDraft(profile()));save(w,1,AgreementChange.Activate())
+        val through=d("2027-04-30")
+        val before=w.agreements.forecast(key,today,through)
+        val revised=RecurringTerms(d("2027-03-31"),200,RecurringTaxDeclaration(RecurringTaxTreatment.FORWARD_CHARGE,RecurringAmountBasis.EXCLUSIVE,1800),"New terms")
+        save(w,2,AgreementChange.Revise(revised))
+        val after=w.agreements.forecast(key,today,through)
+        assertEquals(before.rows.map{it.occurrence.key},after.rows.map{it.occurrence.key})
+        assertEquals(listOf(100L,100L,200L,200L),after.rows.map{it.occurrence.amountPaise})
+        assertEquals(listOf(RecurringAmountBasis.UNKNOWN,RecurringAmountBasis.UNKNOWN,RecurringAmountBasis.EXCLUSIVE,RecurringAmountBasis.EXCLUSIVE),after.rows.map{it.amountBasis})
+        val first=w.agreements.forecast(key,today,through,1)
+        assertEquals(0L,first.nextAfterSlot)
+        assertEquals(after.rows.drop(1),w.agreements.forecast(key,today,through,100,first.nextAfterSlot).rows)
+        save(w,3,AgreementChange.CancelRevision)
+        assertEquals(before,w.agreements.forecast(key,today,through))
+        assertEquals(4,w.agreements.history(key).rows.size)
+    }
 }
