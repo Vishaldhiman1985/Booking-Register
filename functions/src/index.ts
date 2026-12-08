@@ -3108,3 +3108,5 @@ export const reserveInvoiceNumber = onCall({ invoker: "public" }, async (request
 export { demoCatalogueCategory } from "./catalogue/demoCatalogueCategory";
 
 export { demoCatalogueCustom } from "./catalogue/demoCatalogueCustom";
+
+export { demoCataloguePreference } from "./catalogue/demoCataloguePreference";

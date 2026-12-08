@@ -56,7 +56,7 @@ function parse(raw: unknown): Command {
     invalid();
   }
 }
-async function authorize(tx: Transaction, s: Scope, uid: string, permission: "READ" | "CONFIGURE") {
+export async function authorizeProperty(tx: Transaction, s: { hotelId: string; propertyId: string }, uid: string, permission: "READ" | "CONFIGURE") {
   const db = getFirestore();
   const account = db.doc("hotelAccounts/" + s.hotelId);
   const [a, m, p, g] = await tx.getAll(account, account.collection("members").doc(uid),
@@ -98,7 +98,7 @@ export const demoCatalogueCategory = onCall(async request => {
   const target = hotel.collection("catalogueProperties").doc(c.propertyId)
     .collection("records").doc("CATEGORY_" + c.categoryId);
   return db.runTransaction(async tx => {
-    await authorize(tx, c, uid, c.action === "READ" ? "READ" : "CONFIGURE");
+    await authorizeProperty(tx, c, uid, c.action === "READ" ? "READ" : "CONFIGURE");
     const current = await tx.get(target);
     const scope = { hotelId: c.hotelId, propertyId: c.propertyId, categoryId: c.categoryId };
     const existing = current.exists ? stored(current, c) : null;

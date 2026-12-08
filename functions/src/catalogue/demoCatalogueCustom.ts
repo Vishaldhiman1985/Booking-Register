@@ -88,7 +88,7 @@ async function authorize(tx: Transaction, hotelId: string, uid: string) {
     !g.exists || g.get("uid")!==uid || g.get("hotelId")!==hotelId || g.get("active")!==true ||
     !valid(g.get("expiresAt")) || !Array.isArray(g.get("permissions")) || !g.get("permissions").includes("MANAGE")) deny();
 }
-function stored(doc:DocumentSnapshot,s:Scope):Row {
+export function storedCustom(doc:DocumentSnapshot,s:Scope):Row {
   const v=doc.data();
   if(!v || v.hotelId!==s.hotelId || v.customId!==s.customId || v.seedVersion!==VERSION ||
     !Number.isSafeInteger(v.revision) || v.revision<1) corrupt();
@@ -116,7 +116,7 @@ export const demoCatalogueCustom = onCall(async request=>{
   const scope={hotelId:c.hotelId,customId:c.customId};
   return db.runTransaction(async tx=>{
     await authorize(tx,c.hotelId,uid);
-    const current=await tx.get(target), old=current.exists?stored(current,scope):null;
+    const current=await tx.get(target), old=current.exists?storedCustom(current,scope):null;
     if(c.action==="READ") return {record:old};
     const revision=c.expectedRevision+1, v=c.value;
     const op=hotel.collection("catalogueOperations").doc(c.operationId);
@@ -127,7 +127,7 @@ export const demoCatalogueCustom = onCall(async request=>{
     if(operation.exists) {
       if(operation.get("fingerprint")!==fingerprint || operation.get("targetId")!==c.customId ||
         operation.get("propertyId")!==null || operation.get("revision")!==revision) conflict();
-      const previous=stored(history,scope);
+      const previous=storedCustom(history,scope);
       if(!old || old.revision<revision || previous.revision!==revision ||
         previous.operationId!==c.operationId || previous.actorId!==uid || previous.reason!==c.reason ||
         sha(previous.value)!==sha(v)) corrupt();
@@ -144,7 +144,7 @@ export const demoCatalogueCustom = onCall(async request=>{
     if(v.kind==="CUSTOM_ITEM" && !master().groups.some(g=>g.id===v.groupId)) {
       const group=await tx.get(records.doc(v.groupId));
       if(!group.exists) invalid();
-      const parent=stored(group,{hotelId:c.hotelId,customId:v.groupId});
+      const parent=storedCustom(group,{hotelId:c.hotelId,customId:v.groupId});
       if(parent.value.kind!=="CUSTOM_GROUP" || (v.active && !parent.value.active)) invalid();
     }
     const record:Row={...scope,revision,operationId:c.operationId,actorId:uid,reason:c.reason,value:v};

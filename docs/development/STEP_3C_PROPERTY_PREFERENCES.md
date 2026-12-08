@@ -1,0 +1,7 @@
+# Step 3C — property group and item preferences
+
+Demo-only callable demoCataloguePreference; reuses category property authorization and custom-record validation. Scope concrete hotel/property, GROUP or ITEM, stable target ID. READ/SAVE use separate READ/CONFIGURE grants, owner or manager. No operational writes or deploy.
+
+Current record path matches category namespace: hotels/{hotelId}/catalogueProperties/{propertyId}/records/{kind}_{targetId}; immutable revisions/{revision}, shared org catalogueOperations. No copy of seed. Group preference activation only; item preference activation, purchaseUnit, stockOwner. Immutable identity/unit read from seed or organization custom record, not client. Revision zero returns default without persisting. Read returns effectiveActive and for items physicalSelectable/unitReview. Explicit OFF or archived parent wins over item ON; no history mutation. Seven known seed unit conflicts remain review-only; service items not physical. New preferences cannot mix service and physical units. Stock owner defaults ported from approved Kotlin rules; unknown custom owner review. No conversion factors inferred. Replay precedes mutable parent checks but follows fresh authorization.
+
+Type/classification/stockable configuration (including fuel-specific selection), bounded overview/history, full cross-language parity and operational rollout are not implemented by this increment. Five new emulator tests authored, CI pending. No rules, financial, Android, production or Firebase changes.

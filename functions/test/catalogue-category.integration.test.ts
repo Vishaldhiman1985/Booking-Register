@@ -188,3 +188,63 @@ test("direct custom record, revision, uniqueness guard and organization grant ac
     await expect(setDoc(doc(fs,p),{active:true})).rejects.toMatchObject({code:"permission-denied"});
   }
 },30000);
+
+const prefScope={hotelId:"catalogue-fixture",propertyId:"p",kind:"ITEM",targetId:"rice"};
+const prefRead=(extra:object={})=>({...prefScope,action:"READ",...extra});
+const itemPref={activation:"ON",purchaseUnit:"bag",stockOwner:"Kitchen"};
+const prefSave=(extra:object={})=>({...prefScope,action:"SAVE",operationId:"pref-op",expectedRevision:0,
+  reason:"Demo review",preference:itemPref,...extra});
+test("property item defaults, exact revisions and sibling property isolation",async()=>{
+  const c=await client("MANAGER"),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  expect(await call(prefRead())).toMatchObject({record:{revision:0,preference:{activation:"DEFAULT",purchaseUnit:"kg",stockOwner:"Kitchen"}},physicalSelectable:true});
+  expect(await call(prefSave())).toMatchObject({record:{revision:1,preference:itemPref},replay:false});
+  expect(await call(prefSave())).toMatchObject({record:{revision:1},replay:true});
+  await expect(call(prefSave({preference:{...itemPref,activation:"OFF"}}))).rejects.toMatchObject({code:"functions/already-exists"});
+  await expect(call(prefRead({propertyId:"q"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  await db.doc("hotelAccounts/catalogue-fixture/catalogueGrants/"+c.uid+"/properties/q")
+    .set({uid:c.uid,hotelId:"catalogue-fixture",propertyId:"q",active:true,expiresAt:until(),permissions:["READ"]});
+  expect(await call(prefRead({propertyId:"q"}))).toMatchObject({record:{revision:0,preference:{purchaseUnit:"kg"}}});
+  await expect(call(prefSave({propertyId:"q",operationId:"other"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("property group OFF masks explicit item ON without deleting item history",async()=>{
+  const c=await client(),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  await call(prefSave());
+  await call(prefSave({kind:"GROUP",targetId:"grocery",operationId:"group-off",preference:{activation:"OFF"}}));
+  expect(await call(prefRead())).toMatchObject({record:{revision:1,preference:{activation:"ON"}},effectiveActive:false,physicalSelectable:false});
+  await call(prefSave({kind:"GROUP",targetId:"grocery",operationId:"group-default",expectedRevision:1,preference:{activation:"DEFAULT"}}));
+  expect(await call(prefRead())).toMatchObject({physicalSelectable:true});
+});
+test("service cannot become physical and exact legacy unit conflicts remain quarantined",async()=>{
+  const c=await client(),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  const seed=JSON.parse(readFileSync(resolve(__dirname,"../../app/src/main/assets/catalogue/purchase-master.json"),"utf8"));
+  const service=seed.items.find((i:{unit:string})=>i.unit==="service").id;
+  expect(await call(prefRead({targetId:service}))).toMatchObject({physicalSelectable:false});
+  await expect(call(prefSave({targetId:service}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  expect(await call(prefRead({targetId:"master_0942"}))).toMatchObject({unitReview:true,physicalSelectable:false});
+  await expect(call(prefSave({targetId:"master_0942"}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(call(prefSave({preference:{...itemPref,purchaseUnit:"service"}}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await expect(call(prefRead({targetId:"not-found"}))).rejects.toMatchObject({code:"functions/not-found"});
+});
+test("archived custom group masks active item; property override cannot revive parent",async()=>{
+  const c=await manage(),custom=(v:unknown)=>c.call(v,"demoCatalogueCustom"),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  await custom(customSave());
+  await custom(customSave({customId:"custom_item",operationId:"custom-item",value:itemValue}));
+  await call(prefSave({targetId:"custom_item"}));
+  expect(await call(prefRead({targetId:"custom_item"}))).toMatchObject({physicalSelectable:true});
+  await custom(customSave({operationId:"archive-parent",expectedRevision:1,value:{...groupValue,active:false}}));
+  await call(prefSave({kind:"GROUP",targetId:"custom_group",operationId:"parent-on",preference:{activation:"ON"}}));
+  expect(await call(prefRead({targetId:"custom_item"}))).toMatchObject({effectiveActive:false,physicalSelectable:false});
+  expect(await call(prefSave({targetId:"custom_item"}))).toMatchObject({replay:true});
+});
+test("preference operations share org guard and direct records remain inaccessible",async()=>{
+  const c=await client(),call=(v:unknown)=>c.call(v,"demoCataloguePreference");
+  await c.call(save());
+  await expect(call(prefSave({operationId:"op"}))).rejects.toMatchObject({code:"functions/already-exists"});
+  await call(prefSave());
+  const fs=clientFirestore(c.app);connectFirestoreEmulator(fs,"127.0.0.1",8080);
+  const p="hotels/catalogue-fixture/catalogueProperties/p/records/ITEM_rice";
+  for(const target of [p,p+"/revisions/1"]){
+    await expect(getDoc(doc(fs,target))).rejects.toMatchObject({code:"permission-denied"});
+    await expect(setDoc(doc(fs,target),{active:true})).rejects.toMatchObject({code:"permission-denied"});
+  }
+});
