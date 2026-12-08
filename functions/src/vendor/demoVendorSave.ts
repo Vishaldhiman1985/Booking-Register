@@ -137,3 +137,73 @@ export const demoVendorSave=onCall(async request=>{
     return {candidates:await candidates(tx,c)};
   });
 });
+
+
+// Separate lifecycle command, sharing the same revision/operation/index contract.
+// Until Step 5 wires both directions transactionally, only an explicit synthetic
+// dependency witness is accepted. Missing, malformed or active dependency denies archive.
+type Lifecycle=VendorScope & {vendorId:string;action:"ARCHIVE"|"RESTORE";expectedRevision:number;operationId:string;reason:string};
+function parseLifecycle(raw:unknown):Lifecycle {
+  try {
+    const v=object(raw);
+    exactKeys(v,["hotelId","propertyId","vendorId","action","expectedRevision","operationId","reason"]);
+    check(v.action==="ARCHIVE" || v.action==="RESTORE","INVALID_ACTION");
+    return {hotelId:id(v.hotelId),propertyId:id(v.propertyId),vendorId:vendorId(v.vendorId),
+      action:v.action,expectedRevision:rev(v.expectedRevision,1),operationId:id(v.operationId),reason:reason(v.reason,5)};
+  }catch{throw new HttpsError("invalid-argument","Invalid vendor lifecycle request.");}
+}
+async function requireArchiveClearance(tx:Transaction,s:VendorScope,targetId:string) {
+  const witness=await tx.get(vendorCollection(s).doc(targetId).collection("dependencyGuards").doc("recurring"));
+  const v=witness.data();
+  if(!v || v.version!=="demo-recurring-guard-v1" || v.hotelId!==s.hotelId ||
+    v.propertyId!==s.propertyId || v.vendorId!==targetId || v.activeCount!==0)
+    throw new HttpsError("failed-precondition","Recurring dependency clearance required.");
+}
+export const demoVendorLifecycle=onCall(async request=>{
+  demoOnly();
+  if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
+  let uid:string;try{uid=id(request.auth.uid);}catch{denyVendor();}
+  const c=parseLifecycle(request.data),s={hotelId:c.hotelId,propertyId:c.propertyId},db=getFirestore();
+  const registry=db.doc("hotels/"+s.hotelId+"/vendorProperties/"+s.propertyId);
+  const target=vendorCollection(s).doc(c.vendorId),next=c.expectedRevision+1;
+  const historyRef=target.collection("revisions").doc(String(next));
+  const op=db.doc("hotels/"+s.hotelId+"/vendorOperations/"+c.operationId);
+  const archived=c.action==="ARCHIVE",fingerprint=sha([VENDOR_VERSION,c,uid]);
+  return db.runTransaction(async tx=>{
+    // The lifecycle does not accept or expose unrestricted tax profile data.
+    const access=await authorizeVendor(tx,s,uid,["READ","MANAGE"]);
+    const [guard,current,operation,history]=await tx.getAll(registry,target,op,historyRef);
+    if(!current.exists)throw new HttpsError("not-found","Vendor not found.");
+    const g=guard.data();
+    if(!g || g.version!==VENDOR_VERSION || g.hotelId!==s.hotelId || g.propertyId!==s.propertyId ||
+      !Number.isSafeInteger(g.generation) || g.generation<1 || g.generation>=Number.MAX_SAFE_INTEGER)corrupt();
+    const old=indexed(current,s);
+    if(operation.exists){
+      if(operation.get("fingerprint")!==fingerprint || operation.get("propertyId")!==s.propertyId ||
+        operation.get("vendorId")!==c.vendorId || operation.get("revision")!==next ||
+        operation.get("actorId")!==uid)
+        throw new HttpsError("already-exists","Operation conflict.");
+      const prior=indexed(history,s,c.vendorId);
+      if(old.revision<next || prior.revision!==next || prior.archived!==archived ||
+        history.get("fingerprint")!==fingerprint || history.get("operationId")!==c.operationId ||
+        history.get("actorId")!==uid || history.get("reason")!==c.reason ||
+        history.get("duplicateReview")!==null)corrupt();
+      return {record:vendorView(prior,access.tax),replay:true};
+    }
+    if(old.revision!==c.expectedRevision)conflict();
+    if(history.exists)corrupt();
+    if(old.archived===archived)throw new HttpsError("failed-precondition","Vendor lifecycle unchanged.");
+    if(archived)await requireArchiveClearance(tx,s,c.vendorId);
+    // Restore keeps the existing identity, profile and historical assignments.
+    // No new classification or duplicate identity is introduced.
+    const record:VendorRecord={...old,revision:next,archived};
+    const persisted={...record,version:VENDOR_VERSION,duplicateKeys:duplicateKeys(record.profile),
+      operationId:c.operationId,actorId:uid,reason:c.reason,duplicateReview:null,fingerprint,
+      changedAt:FieldValue.serverTimestamp()};
+    tx.set(registry,{...s,version:VENDOR_VERSION,generation:g.generation+1});
+    tx.set(target,persisted);tx.create(historyRef,persisted);
+    tx.create(op,{fingerprint,propertyId:s.propertyId,vendorId:c.vendorId,revision:next,actorId:uid,
+      changedAt:FieldValue.serverTimestamp()});
+    return {record:vendorView(record,access.tax),replay:false};
+  });
+});

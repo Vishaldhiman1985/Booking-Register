@@ -3121,3 +3121,6 @@ export { demoVendorSave } from "./vendor/demoVendorSave";
 
 // Step 4C: bounded demo vendor list and history.
 export { demoVendorPage } from "./vendor/demoVendorPage";
+
+// Step 4C: isolated demo-only vendor lifecycle.
+export { demoVendorLifecycle } from "./vendor/demoVendorSave";

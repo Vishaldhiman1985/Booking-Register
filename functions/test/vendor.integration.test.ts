@@ -35,7 +35,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
   const f=getFunctions(app,"asia-south1");connectFunctionsEmulator(f,"127.0.0.1",5001);
   return {uid,app,call:async(extra:object={})=>(await httpsCallable(f,"demoVendorRead")({...scope,...extra})).data,
     save:async(data:object)=>(await httpsCallable(f,"demoVendorSave")(data)).data,
-    page:async(data:object)=>(await httpsCallable(f,"demoVendorPage")(data)).data};
+    page:async(data:object)=>(await httpsCallable(f,"demoVendorPage")(data)).data,
+    lifecycle:async(data:object)=>(await httpsCallable(f,"demoVendorLifecycle")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -218,4 +219,64 @@ test("vendor pages reauthorize on each request and reject foreign scope and inva
   await grant(writer.uid).delete();
   await expect(writer.page(listPage())).rejects.toMatchObject({code:"functions/permission-denied"});
   await expect(writer.page(historyPage())).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+
+const lifecycle=(extra:object={})=>({...scope,action:"ARCHIVE",expectedRevision:1,operationId:"archive",
+  reason:"Synthetic archive reason",...extra});
+const witnessPath=path+"/dependencyGuards/recurring";
+const clearWitness=()=>db.doc(witnessPath).set({...scope,version:"demo-recurring-guard-v1",activeCount:0});
+test("vendor archive fails closed on unknown malformed or active recurring dependency",async()=>{
+  const c=await mutationClient();
+  await c.save(command());
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await clearWitness();
+  await db.doc(witnessPath).update({propertyId:"q"});
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await db.doc(witnessPath).update({propertyId:"p",activeCount:1});
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect((await db.doc(path).get()).get("revision")).toBe(1);
+  await clearWitness();
+  expect(await c.lifecycle(lifecycle())).toMatchObject({record:{revision:2,archived:true},replay:false});
+});
+test("archive and restore preserve profile and audit snapshots with exact replay",async()=>{
+  const c=await mutationClient();
+  await c.save(command());
+  await clearWitness();
+  expect(await c.lifecycle(lifecycle())).toMatchObject({record:{revision:2,archived:true,profile},replay:false});
+  await expect(c.save(command({expectedRevision:2,operationId:"edit",reason:"Edit archived"})))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect(await c.page(listPage({archived:true}))).toMatchObject({records:[{archived:true}],next:null});
+  const restore=lifecycle({action:"RESTORE",expectedRevision:2,operationId:"restore",reason:"Restore vendor"});
+  expect(await c.lifecycle(restore)).toMatchObject({record:{revision:3,archived:false,profile},replay:false});
+  expect(await c.lifecycle(lifecycle())).toMatchObject({record:{revision:2,archived:true},replay:true});
+  await expect(c.lifecycle(lifecycle({reason:"Changed reason"}))).rejects.toMatchObject({code:"functions/already-exists"});
+  await expect(c.lifecycle(lifecycle({operationId:"stale"}))).rejects.toMatchObject({code:"functions/aborted"});
+  expect((await db.doc(path+"/revisions/1").get()).get("archived")).toBe(false);
+  expect((await db.doc(path+"/revisions/2").get()).get("archived")).toBe(true);
+  expect((await db.doc(path+"/revisions/3").get()).get("archived")).toBe(false);
+});
+test("vendor lifecycle is grant scoped redacted and denies revoked replay",async()=>{
+  const c=await mutationClient();
+  await c.save(command());
+  await clearWitness();
+  const reader=await client("MANAGER",["READ"]),manager=await client("MANAGER",["READ","MANAGE"]);
+  await expect(reader.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(manager.lifecycle(lifecycle({propertyId:"q"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  const result=await manager.lifecycle(lifecycle()) as {record:{profile:object}};
+  expect(result.record.profile).not.toHaveProperty("gstin");
+  expect(result).toMatchObject({record:{archived:true,taxRestricted:true}});
+  await grant(manager.uid).delete();
+  await expect(manager.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/permission-denied"});
+  const fs=clientFirestore(c.app);connectFirestoreEmulator(fs,"127.0.0.1",8080);
+  await expect(setDoc(doc(fs,witnessPath),{activeCount:0})).rejects.toMatchObject({code:"permission-denied"});
+});
+test("archive revision changes invalidate stale duplicate review",async()=>{
+  const c=await mutationClient();
+  await c.save(command());
+  const candidates=(await c.save(candidateCheck("vendor_two")) as {candidates:unknown[]}).candidates;
+  await clearWitness();
+  await c.lifecycle(lifecycle());
+  const second=command({vendorId:"vendor_two",operationId:"second",review:{candidates,reason:"Reviewed vendor"}});
+  await expect(c.save(second)).rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect(await c.save(candidateCheck("vendor_two"))).toEqual({candidates:[{vendorId:"vendor_one",revision:2,archived:true}]});
 });
