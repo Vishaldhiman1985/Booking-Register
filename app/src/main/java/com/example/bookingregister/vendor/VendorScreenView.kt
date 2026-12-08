@@ -21,7 +21,8 @@ internal class VendorScreenViewModel(private val worker: CoroutineDispatcher=Dis
         val app=context.applicationContext
         job=viewModelScope.launch {
             try {
-                session.value=withContext(worker) { VendorScreenSession(CatalogueSeed.load(app),settings) }
+                val seed=withContext(worker) { CatalogueSeed.load(app) }
+                session.value=VendorScreenSession(seed,settings)
             } catch(e: CancellationException) { throw e }
             catch(_: Exception) { error.value=true }
         }
@@ -51,9 +52,16 @@ internal class VendorScreenView(private val host: AppCompatActivity,
         vm.error.observe(host) { if(it==true)render() }
     }
     fun open() { vm.open(host,catalogue::vendorSettings); render() }
+    fun hide() { activeDialog?.dismiss(); activeDialog=null; visibility=GONE }
+    fun backWithin(): Boolean {
+        val s=vm.session.value ?: return false
+        if(s.editor==null && s.openingEditor==null && s.detail()==null)return false
+        activeDialog?.dismiss(); activeDialog=null
+        perform { s.back() }; return true
+    }
     private fun line(parent:LinearLayout,value:String) = TextView(host).apply { text=value; setPadding(0,dp(4),0,dp(4)); parent.addView(this) }
     private fun button(parent:LinearLayout,label:String,enabled:Boolean=true,action:()->Unit) {
-        parent.addView(Button(host).apply { text=label; minimumHeight=dp(48); isEnabled=enabled; setOnClickListener { action() } })
+        parent.addView(Button(host).apply { text=label; minimumHeight=dp(48); isEnabled=enabled; setOnClickListener { if(isEnabled && isShown)action() } })
     }
     private fun input(parent:LinearLayout,label:String,value:String,max:Int,change:(String)->Unit):EditText {
         val field=EditText(host).apply { hint=label; contentDescription=label; isSingleLine=true
@@ -124,7 +132,7 @@ internal class VendorScreenView(private val host: AppCompatActivity,
                 perform { s.select(r.key) }
             }
         }
-        val pager=LinearLayout(host).apply { orientation=HORIZONTAL }
+        val pager=LinearLayout(host).apply { orientation=VERTICAL }
         button(pager,"Previous",s.hasPrevious()){perform{s.previous()}}
         button(pager,"Next page",s.hasNext()){perform{s.next()}}
         body.addView(pager)
@@ -194,8 +202,8 @@ internal class VendorScreenView(private val host: AppCompatActivity,
     private fun showOpening(s:VendorScreenSession,e:OpeningEditor) {
         button(body,"Cancel"){perform{s.back()}}
         line(body,"Opening preparation — no ledger posting. Blank amount means unknown; 0 means confirmed zero.")
-        input(body,"Opening payable (₹)",e.payable,24){e.payable=it}
-        input(body,"Opening advance (₹)",e.advance,24){e.advance=it}
+        input(body,"Opening payable (₹)",e.payable,24){e.payable=it}.inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        input(body,"Opening advance (₹)",e.advance,24){e.advance=it}.inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
         input(body,"Effective date (YYYY-MM-DD)",e.date,10){e.date=it}
         input(body,"Evidence reference",e.reference,200){e.reference=it}
         input(body,"Audit reason",e.reason,300){e.reason=it.trim()}

@@ -47,6 +47,8 @@ internal class VendorScreenSession(
     private var after: String? = null
     private val prior = mutableListOf<Pair<Int,String?>>()
     var scroll = 0
+    private var listScroll = 0
+    private var detailScroll = 0
     var selected: VendorKey? = null
         private set
     var editor: VendorEditor? = null
@@ -69,7 +71,7 @@ internal class VendorScreenSession(
     val editable get() = scopeIndex < scopes.size
     private fun reset() {
         propertyIndex = if (editable) scopeIndex else 0
-        after = null; prior.clear(); scroll = 0; selected = null; editor = null; openingEditor = null; historyAfter = 0
+        after = null; prior.clear(); scroll = 0; listScroll=0; detailScroll=0; selected = null; editor = null; openingEditor = null; historyAfter = 0
     }
     fun filters(scope: Int = scopeIndex, text: String = query, visible: VendorVisibility = visibility, type: String? = typeCode) {
         require(scope in 0..scopes.size && text.length <= 100)
@@ -85,29 +87,35 @@ internal class VendorScreenSession(
         if (next == null && (editable || propertyIndex == scopes.lastIndex)) return
         prior.add(propertyIndex to after)
         if (next != null) after=next else { propertyIndex++; after=null }
-        scroll=0; selected=null
+        scroll=0; listScroll=0; detailScroll=0; selected=null
     }
     fun previous() {
         if (prior.isEmpty()) return
-        val (p,a)=prior.removeAt(prior.lastIndex); propertyIndex=p; after=a; scroll=0; selected=null
+        val (p,a)=prior.removeAt(prior.lastIndex); propertyIndex=p; after=a; scroll=0; listScroll=0; detailScroll=0; selected=null
     }
     fun select(key: VendorKey) {
         require(page().rows.any { it.key == key })
+        listScroll=scroll; detailScroll=0
         selected=key; editor=null; openingEditor=null; historyAfter=0; scroll=0
     }
     fun detail() = selected?.let(repo::get)
     fun history() = selected?.let { repo.history(it,historyAfter,20) }
     fun moreHistory() { history()?.nextAfterRevision?.let { historyAfter=it } }
     fun back() {
-        if (editor != null || openingEditor != null) { editor=null; openingEditor=null }
-        else selected=null
-        scroll=0
+        if (editor != null || openingEditor != null) {
+            editor=null; openingEditor=null
+            scroll=if(selected==null) listScroll else detailScroll
+        } else {
+            selected=null
+            scroll=listScroll
+        }
     }
     private fun canEdit(key: VendorKey) = editable && key.scope == scopes[scopeIndex]
     fun startEdit(record: VendorRecord? = detail()) {
         require(editable && (record == null || canEdit(record.key) && !record.archived))
         if (record == null) require(repo.page(scopes[scopeIndex],visibility=VendorVisibility.ALL,limit=100).rows.size < 100) { "Demo limit reached" }
         val key=record?.key ?: VendorKey(scopes[scopeIndex],"vendor_"+UUID.randomUUID())
+        if(record==null)listScroll=scroll else detailScroll=scroll
         editor=VendorEditor(key,record?.revision?:0,record?.profile?:VendorProfile(""))
         openingEditor=null; scroll=0
     }
@@ -141,6 +149,7 @@ internal class VendorScreenSession(
     fun opening() = selected?.let { opening[it]?.lastOrNull() }
     fun startOpening() {
         val r=requireNotNull(detail()); require(canEdit(r.key) && !r.archived)
+        detailScroll=scroll
         openingEditor=OpeningEditor(r.key,r.revision,opening())
         editor=null; scroll=0
     }
@@ -153,7 +162,7 @@ internal class VendorScreenSession(
         val d=VendorOpeningPreview(e.revision+1,e.vendorRevision,VendorOpeningPreviewPolicy.amount(e.payable),
             VendorOpeningPreviewPolicy.amount(e.advance),e.date,e.reference,e.reason)
         VendorOpeningPreviewPolicy.validate(d)
-        list.add(d); openingEditor=null; scroll=0
+        list.add(d); openingEditor=null; scroll=detailScroll
     }
 }
 internal class VendorEditor(val key: VendorKey,val revision: Long,p: VendorProfile) {

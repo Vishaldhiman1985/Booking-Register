@@ -103,7 +103,7 @@ internal class PmsShellController(
             }
             screen.visibility = View.VISIBLE
             screen.open()
-        } else vendors?.visibility = View.GONE
+        } else vendors?.hide()
         ViewCompat.setAccessibilityPaneTitle(empty, if (state.vendorsOpen) "Vendor Master — DEMO"
             else if (state.catalogueOpen) "Master Catalogue — DEMO"
             else footer.menu.findItem(ids[state.destination.ordinal])?.title)
@@ -150,6 +150,7 @@ internal class PmsShellController(
     }
 
     fun returnToBooking(): Boolean {
+        if (state.vendorsOpen && vendors?.backWithin() == true) return true
         if (state.closeDemo()) { renderDestination(); renderProperty(); return true }
         if (state.destination == PmsDestination.BOOKING) return false
         footer.selectedItemId = R.id.pmsNavBooking
