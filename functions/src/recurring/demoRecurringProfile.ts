@@ -83,3 +83,13 @@ export function overlappingDraft(a:AgreementProfile,b:AgreementProfile,stopFrom:
       normalizedVendorName(a.name)===normalizedVendorName(b.name)||
       a.vendorId===b.vendorId&&a.initial.reference!==""&&normalizedVendorName(a.initial.reference)===normalizedVendorName(b.initial.reference));
 }
+
+
+/** Compare every validated agreement field, independent of top-level insertion order.
+ * Nested profiles/terms are already normalized by their strict parsers.
+ * Do not use for unvalidated Firestore documents or request payloads.
+ */
+export function agreementSnapshotHash(r:AgreementRecord):string{
+  return hash([r.hotelId,r.propertyId,r.agreementId,r.revision,r.status,r.profile,
+    r.stopFrom,r.terms,r.predecessorId,r.successorId]);
+}

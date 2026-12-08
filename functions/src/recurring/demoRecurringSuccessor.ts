@@ -8,7 +8,7 @@ import { authorizeVendor,vendorCollection } from "../vendor/demoVendorAccess";
 import { storedVendor } from "../vendor/demoVendorProfile";
 import { authorizeRecurring,denyRecurring,recurringRegistry } from "./demoRecurringAccess";
 import { AgreementRecord,AgreementProfile,Review,agreementProfile,agreementReview,recurringRevision,storedAgreement,
-  recurringView,overlappingDraft,corruptRecurring,RECURRING_CAP,RECURRING_VERSION } from "./demoRecurringProfile";
+  recurringView,overlappingDraft,corruptRecurring,RECURRING_CAP,RECURRING_VERSION,agreementSnapshotHash } from "./demoRecurringProfile";
 import { loadRecurringRegistry,readDependency,writeDependency,membersFor } from "./demoRecurringGuard";
 import { boundary,recurringKey,RecurringKey } from "./recurringSchedule";
 import { recurringText } from "./recurringTerms";
@@ -75,9 +75,10 @@ export const demoRecurringSuccessor=onCall(async request=>{
         const a=storedAgreement(prior,s,c.agreementId),b=storedAgreement(newPrior,s,c.successorId);
         const previous=storedAgreement(await tx.get(target.collection("revisions").doc(String(c.expectedRevision))),s,c.agreementId);
         const expected=successorTransition(previous,c.successorId,c.profile,c.cutoff,date(operation.get("businessDate")));
-        if(!existing.exists||old.revision<revision||old.successorId!==c.successorId||
-          storedAgreement(existing,s).predecessorId!==c.agreementId||hash(a)!==hash(expected.predecessor)||
-          hash(b)!==hash(expected.successor))corruptRecurring();
+        if(!existing.exists||previous.revision!==c.expectedRevision||old.revision<revision||old.successorId!==c.successorId||
+          storedAgreement(existing,s).predecessorId!==c.agreementId||
+          agreementSnapshotHash(a)!==agreementSnapshotHash(expected.predecessor)||
+          agreementSnapshotHash(b)!==agreementSnapshotHash(expected.successor))corruptRecurring();
         for(const h of [prior,newPrior])if(h.get("fingerprint")!==fingerprint||h.get("operationId")!==c.operationId||
           h.get("actorId")!==uid||h.get("reason")!==c.reason||hash(agreementReview(h.get("review"),s))!==hash(c.review))corruptRecurring();
         return {predecessor:recurringView(a,true),successor:recurringView(b,true),replay:true};

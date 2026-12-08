@@ -1,6 +1,6 @@
 import { test,expect } from "vitest";
 import { lifecycleTransition } from "../src/recurring/demoRecurringLifecycle";
-import { AgreementRecord,agreementProfile } from "../src/recurring/demoRecurringProfile";
+import { AgreementRecord,agreementProfile,agreementSnapshotHash } from "../src/recurring/demoRecurringProfile";
 const base={hotelId:"demo-hotel",propertyId:"demo-a",agreementId:"recurring_one",revision:1,status:"DRAFT" as const,stopFrom:null,predecessorId:null,successorId:null,
   profile:agreementProfile({name:"Demo lease",vendorId:"vendor_one",typeCode:"HE0503",department:"Rooms",
     schedule:{startDate:"2027-01-01",firstDueDate:"2027-01-31",endDate:"2027-06-30",frequency:"MONTHLY",anchorDay:31,endOfMonth:false},
@@ -40,4 +40,14 @@ test("terms revisions cannot cross stop, rewrite past or overlap pending terms",
 test("linked active predecessor cannot be cancelled even before first due",()=>{
   const active=lifecycleTransition(record,"ACTIVATE","2027-01-01",null);
   expect(()=>lifecycleTransition({...active,successorId:"recurring_two",stopFrom:"2027-03-31"},"CANCEL","2027-01-02",null)).toThrow();
+});
+
+test("validated agreement snapshot hash ignores insertion order but preserves all fields",()=>{
+  const {terms,stopFrom,...rest}=record;
+  const first={...rest,terms,stopFrom},second={...rest,stopFrom,terms};
+  expect(JSON.stringify(first)).not.toBe(JSON.stringify(second));
+  expect(agreementSnapshotHash(first)).toBe(agreementSnapshotHash(second));
+  expect(agreementSnapshotHash(first)).not.toBe(agreementSnapshotHash({...second,successorId:"recurring_two"}));
+  expect(agreementSnapshotHash(first)).not.toBe(agreementSnapshotHash({...second,revision:2}));
+  expect(agreementSnapshotHash(first)).not.toBe(agreementSnapshotHash({...second,terms:[{...terms[0],amountPaise:200}]}));
 });

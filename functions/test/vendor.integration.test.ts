@@ -655,7 +655,13 @@ test("atomic recurring successor protects both vendors, preserves history and ex
   await expect(c.lifecycle(lifecycle({vendorId:"vendor_two",operationId:"archive-second"}))).rejects.toMatchObject({code:"functions/failed-precondition"});
   await expect(c.recurringLifecycle(lifecycleAgreement({action:"CANCEL",expectedRevision:3,operationId:"cancel-linked-old"})))
     .rejects.toMatchObject({code:"functions/failed-precondition"});
+  const beforeRetry=(await db.doc(recurringRoot).get()).data();
+  const beforeOldGuard=(await db.doc(witnessPath).get()).data();
+  const beforeNewGuard=(await db.doc(secondGuard).get()).data();
   expect(await c.recurringSuccessor(link)).toMatchObject({predecessor:{revision:3},successor:{revision:1},replay:true});
+  expect((await db.doc(recurringRoot).get()).data()).toEqual(beforeRetry);
+  expect((await db.doc(witnessPath).get()).data()).toEqual(beforeOldGuard);
+  expect((await db.doc(secondGuard).get()).data()).toEqual(beforeNewGuard);
   await expect(c.recurringSuccessor({...link,reason:"Different operation"})).rejects.toMatchObject({code:"functions/already-exists"});
   expect((await db.doc(agreementPath+"/revisions/2").get()).get("successorId")).toBeNull();
   expect((await db.doc(successorPath+"/revisions/1").get()).get("predecessorId")).toBe("recurring_one");
@@ -685,4 +691,20 @@ test("successor and new vendor archive race cannot leave an active archived supp
   expect(result.filter(r=>r.status==="fulfilled")).toHaveLength(1);
   const vendor=(await db.doc(secondPath).get()).data(),successor=(await db.doc(successorPath).get()).data();
   expect(vendor?.archived===true&&successor?.status==="ACTIVE").toBe(false);
+},30000);
+
+test("successor replay rejects valid-shaped but altered historical snapshot",async()=>{
+  const {c,link,successorPath,secondGuard}=await successorFixture();
+  await c.recurringSuccessor(link);
+  const history=db.doc(successorPath+"/revisions/1");
+  const original=(await history.get()).data()!;
+  const before=(await db.doc(recurringRoot).get()).data();
+  const guard=(await db.doc(secondGuard).get()).data();
+  const altered={...link.profile.initial,amountPaise:link.profile.initial.amountPaise+1};
+  await history.update({"profile.initial":altered,terms:[altered]});
+  await expect(c.recurringSuccessor(link)).rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect((await db.doc(recurringRoot).get()).data()).toEqual(before);
+  expect((await db.doc(secondGuard).get()).data()).toEqual(guard);
+  await history.set(original);
+  expect(await c.recurringSuccessor(link)).toMatchObject({predecessor:{revision:3},successor:{revision:1},replay:true});
 },30000);
