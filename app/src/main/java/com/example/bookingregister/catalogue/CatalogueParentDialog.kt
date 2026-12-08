@@ -6,7 +6,21 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
+internal data class CatalogueParentDraft(
+    val detail: CatalogueParentDetail,
+    val selection: Activation,
+    val reason: String,
+    val scrollY: Int
+)
+
 internal object CatalogueParentDialog {
+    fun restore(host: AppCompatActivity, vm: CatalogueScreenViewModel) {
+        val draft = vm.parentDraft ?: return
+        if (vm.parentDetail(draft.detail.option.id) == draft.detail)
+            edit(host,vm,draft.detail,draft)
+        else vm.parentDraft = null
+    }
+
     fun show(host: AppCompatActivity, vm: CatalogueScreenViewModel) {
         val snapshot = vm.filters
         val parents = vm.parentOptions()
@@ -45,9 +59,12 @@ internal object CatalogueParentDialog {
             .setNegativeButton(android.R.string.cancel,null).show()
     }
 
-    private fun edit(host: AppCompatActivity,vm: CatalogueScreenViewModel,detail: CatalogueParentDetail) {
+    internal fun edit(host: AppCompatActivity,vm: CatalogueScreenViewModel,detail: CatalogueParentDetail,
+                      draft: CatalogueParentDraft? = null) {
+        require(draft == null || draft.detail == detail)
+        val filters = vm.filters
         val values = Activation.values()
-        var selection = detail.activation
+        var selection = draft?.selection ?: detail.activation
         val body = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val padding = (16 * resources.displayMetrics.density).toInt()
@@ -75,19 +92,30 @@ internal object CatalogueParentDialog {
         val reason = EditText(host).apply {
             hint = "Reason for change"
             filters = arrayOf(android.text.InputFilter.LengthFilter(300))
+            setText(draft?.reason.orEmpty())
         }
         body.addView(reason)
         val error = TextView(host)
         body.addView(error)
+        val scroll = android.widget.ScrollView(host).apply { addView(body) }
         val dialog = MaterialAlertDialogBuilder(host).setTitle(detail.option.name)
-            .setView(android.widget.ScrollView(host).apply { addView(body) })
+            .setView(scroll)
             .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Save demo",null).create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val problem = vm.saveParent(host,detail,selection,reason.text.toString().trim())
-                if (problem == null) dialog.dismiss() else error.text = problem
+                val auditReason = reason.text.toString().trim()
+                if (auditReason.isBlank()) {
+                    reason.error = "Enter a reason for the change"
+                    return@setOnClickListener
+                }
+                val problem = vm.saveParent(host,detail,selection,auditReason)
+                if (problem == null) { vm.parentDraft = null; dialog.dismiss() } else error.text = problem
             }
         }
         dialog.show()
+        retainCatalogueDialog(host,dialog,{
+            if (vm.filters == filters) vm.parentDraft = CatalogueParentDraft(detail,selection,reason.text.toString(),scroll.scrollY)
+        },{ vm.parentDraft = null })
+        if (draft != null) scroll.post { scroll.scrollTo(0,draft.scrollY) }
     }
 }

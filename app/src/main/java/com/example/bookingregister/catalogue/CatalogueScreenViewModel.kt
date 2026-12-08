@@ -32,6 +32,8 @@ internal class CatalogueScreenViewModel(private val workerDispatcher: CoroutineD
     var scrollOffset = 0
     var scrollRowId: String? = null
     var detailDraft: CatalogueDetailDraft? = null
+    var parentDraft: CatalogueParentDraft? = null
+    var customDraft: CatalogueCustomDraft? = null
     private var projection: CatalogueScreenProjection? = null
     private val loadMutex = Mutex()
     private var job: Job? = null
@@ -47,6 +49,8 @@ internal class CatalogueScreenViewModel(private val workerDispatcher: CoroutineD
             scrollOffset = 0
             scrollRowId = null
             detailDraft = null
+            parentDraft = null
+            customDraft = null
         }
         filters = next
         job?.cancel()

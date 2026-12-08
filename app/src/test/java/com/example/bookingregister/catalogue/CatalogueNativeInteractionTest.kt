@@ -188,6 +188,80 @@ class CatalogueNativeInteractionTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun parentActivationDraftRetainsScopeAndReasonAcrossRecreation() {
+        val controller = Robolectric.buildActivity(CatalogueHarnessActivity::class.java).setup()
+        try {
+            var a = controller.get()
+            layout(a)
+            val detail = requireNotNull(a.model.parentDetail("HC02"))
+            CatalogueParentDialog.edit(a,a.model,detail)
+            shadowOf(Looper.getMainLooper()).idle()
+            var d = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            var views = requireNotNull(d.window).decorView.descendants().toList()
+            views.filterIsInstance<android.widget.RadioButton>().single { it.text.toString() == "Disabled" }.performClick()
+            views.filterIsInstance<EditText>().single().setText("Rotate category")
+            controller.recreate()
+            a = controller.get()
+            layout(a)
+            d = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            assertTrue(d.isShowing)
+            views = requireNotNull(d.window).decorView.descendants().toList()
+            assertTrue(views.filterIsInstance<android.widget.RadioButton>().single { it.text.toString()=="Disabled" }.isChecked)
+            assertEquals("Rotate category",views.filterIsInstance<EditText>().single().text.toString())
+            assertEquals(0L,a.model.parentDetail("HC02")?.revision)
+            d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            layout(a)
+            val saved = requireNotNull(a.model.parentDetail("HC02"))
+            assertEquals(1L,saved.revision)
+            assertEquals(Activation.OFF,saved.activation)
+            assertNull(a.model.parentDraft)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun customItemDraftRestoresFieldsAndSavesOnlyOnConfirmation() {
+        val controller = Robolectric.buildActivity(CatalogueHarnessActivity::class.java).setup()
+        try {
+            var a = controller.get()
+            layout(a)
+            CatalogueCustomDialog.edit(a,a.model,requireNotNull(a.model.customOverview()),null,true)
+            shadowOf(Looper.getMainLooper()).idle()
+            var d = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            var views = requireNotNull(d.window).decorView.descendants().toList()
+            fun field(hint:String) = views.filterIsInstance<EditText>().single { it.hint.toString()==hint }
+            fun spinner(label:String) = views.filterIsInstance<Spinner>().single { it.contentDescription==label }
+            field("Item name").setText("Rotation QA unique item")
+            field("Aliases, separated by commas").setText("Alias one, Alias two")
+            field("Reason for change").setText("Rotate item")
+            spinner("Item group").setSelection(1)
+            val stock = spinner("Stock unit (immutable)")
+            val unit = FinancePurchaseUnitPolicy.units.indexOf("piece")
+            stock.setSelection(unit)
+            spinner("Default purchase unit").setSelection(unit)
+            controller.recreate()
+            a = controller.get()
+            layout(a)
+            d = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+            assertTrue(d.isShowing)
+            views = requireNotNull(d.window).decorView.descendants().toList()
+            assertEquals("Rotation QA unique item",field("Item name").text.toString())
+            assertEquals("Alias one, Alias two",field("Aliases, separated by commas").text.toString())
+            assertEquals("Rotate item",field("Reason for change").text.toString())
+            assertEquals(1,spinner("Item group").selectedItemPosition)
+            assertEquals(unit,spinner("Stock unit (immutable)").selectedItemPosition)
+            assertEquals(unit,spinner("Default purchase unit").selectedItemPosition)
+            assertTrue(requireNotNull(a.model.customOverview()).records.isEmpty())
+            d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+            layout(a)
+            val record = requireNotNull(a.model.customOverview()).records.single()
+            assertEquals(1L,record.revision)
+            val saved = record.change as CatalogueChange.CustomItem
+            assertEquals("Rotation QA unique item",saved.value.item.name)
+            assertEquals("piece",saved.value.item.unit)
+            assertEquals(listOf("Alias one","Alias two"),saved.value.item.synonyms)
+            assertNull(a.model.customDraft)
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun legacyUnitConflictDialogHasNoMutationControls() {
         val controller = Robolectric.buildActivity(CatalogueHarnessActivity::class.java).setup()
         try {

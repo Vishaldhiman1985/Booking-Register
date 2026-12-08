@@ -39,6 +39,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity,
     private val more = Button(host)
     private val manager = LinearLayoutManager(host)
     private var detailDialog: androidx.appcompat.app.AlertDialog? = null
+    private var restoredOtherEditors = false
     private val adapter = CatalogueRows { row -> openDetail(row) }
 
     internal fun openDetail(row: CatalogueScreenRow) {
@@ -127,13 +128,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity,
         addView(filter)
         custom.text = "Custom groups and items"
         custom.isEnabled = false
-        custom.setOnClickListener {
-            vm.customOverview()?.let { overview ->
-                CatalogueCustomDialog.show(host,overview) { revision,change,reason ->
-                    vm.saveCustom(host,overview.scope,revision,change,reason)
-                }
-            }
-        }
+        custom.setOnClickListener { CatalogueCustomDialog.show(host,vm) }
         more.text = "More filters"
         more.isEnabled = false
         more.setOnClickListener { CatalogueParentDialog.show(host,vm) }
@@ -250,6 +245,13 @@ internal class CatalogueScreenView(private val host: AppCompatActivity,
                 if (!p.editingAllowed) message.append(" · All demo properties: read only")
                 previous.isEnabled = p.filters.offset > 0
                 next.isEnabled = p.nextOffset != null
+                if (!restoredOtherEditors) {
+                    restoredOtherEditors = true
+                    if (vm.detailDraft == null) {
+                        if (vm.parentDraft != null) CatalogueParentDialog.restore(host,vm)
+                        else if (vm.customDraft != null) CatalogueCustomDialog.restore(host,vm)
+                    }
+                }
                 restoreDetail(p)
             }
         }

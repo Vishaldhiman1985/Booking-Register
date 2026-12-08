@@ -10,13 +10,37 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.UUID
 
+/** Raw inputs, captured organization record revision and original demo scope. */
+internal data class CatalogueCustomDraft(
+    val scope: DemoCatalogueScope,
+    val existing: DemoCustomRecord?,
+    val item: Boolean,
+    val newId: String,
+    val activeGroups: List<Pair<String,String>>,
+    val fields: Map<String,String>,
+    val selections: Map<String,Int>,
+    val scrollY: Int
+)
+
 /** Organization-wide demo management; no real permissions or operational storage. */
 internal object CatalogueCustomDialog {
-    fun show(host: AppCompatActivity, overview: DemoCustomOverview,
-             save: (Long,CatalogueChange,String) -> String?) = showPage(host,overview,0,save)
+    fun show(host: AppCompatActivity, vm: CatalogueScreenViewModel) {
+        vm.customOverview()?.let { showPage(host,vm,it,0) }
+    }
 
-    private fun showPage(host: AppCompatActivity, overview: DemoCustomOverview, offset: Int,
-                         save: (Long,CatalogueChange,String) -> String?) {
+    fun restore(host: AppCompatActivity, vm: CatalogueScreenViewModel) {
+        val draft = vm.customDraft ?: return
+        val overview = vm.customOverview()
+        val matches = overview != null && overview.scope == draft.scope &&
+            overview.activeGroups == draft.activeGroups &&
+            (draft.existing?.let { it in overview.records }
+                ?: overview.records.none { it.change.id == draft.newId })
+        if (matches && overview != null)
+            edit(host,vm,overview,draft.existing,draft.item,draft)
+        else vm.customDraft = null
+    }
+
+    private fun showPage(host: AppCompatActivity, vm: CatalogueScreenViewModel, overview: DemoCustomOverview, offset: Int) {
         val page = overview.page(offset)
         val entries = listOf("Create custom group","Create custom item") + page.rows.map {
             when (val c = it.change) {
@@ -29,20 +53,24 @@ internal object CatalogueCustomDialog {
             if (page.rows.isEmpty()) "No custom records" else "${page.offset + 1}–${page.offset + page.rows.size} of ${overview.records.size}")
             .setItems(entries.toTypedArray()) { _, index ->
                 when (index) {
-                    0 -> edit(host,overview,null,false,save)
-                    1 -> edit(host,overview,null,true,save)
-                    else -> edit(host,overview,page.rows[index-2],false,save)
+                    0 -> edit(host,vm,overview,null,false)
+                    1 -> edit(host,vm,overview,null,true)
+                    else -> edit(host,vm,overview,page.rows[index-2],false)
                 }
             }.setNegativeButton(android.R.string.cancel,null)
         if (page.offset > 0) builder.setNeutralButton("Previous") { _,_ ->
-            showPage(host,overview,page.offset - DemoCustomOverview.PAGE_SIZE,save)
+            showPage(host,vm,overview,page.offset - DemoCustomOverview.PAGE_SIZE)
         }
-        page.nextOffset?.let { next -> builder.setPositiveButton("Next") { _,_ -> showPage(host,overview,next,save) } }
+        page.nextOffset?.let { next -> builder.setPositiveButton("Next") { _,_ -> showPage(host,vm,overview,next) } }
         builder.show()
     }
 
-    private fun edit(host: AppCompatActivity, overview: DemoCustomOverview, existing: DemoCustomRecord?,
-                     item: Boolean, save: (Long,CatalogueChange,String) -> String?) {
+    internal fun edit(host: AppCompatActivity, vm: CatalogueScreenViewModel, overview: DemoCustomOverview,
+                      existing: DemoCustomRecord?, item: Boolean, draft: CatalogueCustomDraft? = null) {
+        require(draft == null || (draft.scope == overview.scope && draft.existing == existing && draft.item == item))
+        val filters = vm.filters
+        val fields = linkedMapOf<String,EditText>()
+        val selections = linkedMapOf<String,Spinner>()
         val body = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             val p = (16 * resources.displayMetrics.density).toInt()
@@ -52,6 +80,8 @@ internal object CatalogueCustomDialog {
         fun field(hintText: String, max: Int) = EditText(host).apply {
             hint = hintText
             filters = arrayOf(android.text.InputFilter.LengthFilter(max))
+            setText(draft?.fields?.get(hintText).orEmpty())
+            fields[hintText] = this
             body.addView(this)
         }
         fun choice(title: String, values: List<String>) = Spinner(host).apply {
@@ -59,10 +89,13 @@ internal object CatalogueCustomDialog {
             contentDescription = title
             minimumHeight = (48 * resources.displayMetrics.density).toInt()
             adapter = ArrayAdapter(host,android.R.layout.simple_spinner_dropdown_item,values)
+            val index = draft?.selections?.get(title) ?: 0
+            if (index in values.indices) setSelection(index)
+            selections[title] = this
             body.addView(this)
         }
         label("DEMO only · shared by both demo properties · no live hotel changes.")
-        val newId = "custom_" + UUID.randomUUID().toString()
+        val newId = draft?.newId ?: ("custom_" + UUID.randomUUID().toString())
         val build: () -> CatalogueChange
         val title: String
         val old = existing?.change
@@ -105,15 +138,28 @@ internal object CatalogueCustomDialog {
         val reason = field("Reason for change",300)
         val error = TextView(host)
         body.addView(error)
+        val scroll = ScrollView(host).apply { addView(body) }
         val dialog = MaterialAlertDialogBuilder(host).setTitle(title)
-            .setView(ScrollView(host).apply { addView(body) })
+            .setView(scroll)
             .setNegativeButton(android.R.string.cancel,null).setPositiveButton("Save demo",null).create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val problem = save(existing?.revision ?: 0,build(),reason.text.toString().trim())
-                if (problem == null) dialog.dismiss() else error.text = problem
+                val auditReason = reason.text.toString().trim()
+                if (auditReason.isBlank()) {
+                    reason.error = "Enter a reason for the change"
+                    return@setOnClickListener
+                }
+                val problem = vm.saveCustom(host,overview.scope,existing?.revision ?: 0,build(),auditReason)
+                if (problem == null) { vm.customDraft = null; dialog.dismiss() } else error.text = problem
             }
         }
         dialog.show()
+        retainCatalogueDialog(host,dialog,{
+            if (vm.filters == filters) vm.customDraft = CatalogueCustomDraft(
+                overview.scope,existing,item,newId,overview.activeGroups,
+                fields.mapValues { it.value.text.toString() },
+                selections.mapValues { it.value.selectedItemPosition },scroll.scrollY)
+        },{ vm.customDraft = null })
+        if (draft != null) scroll.post { scroll.scrollTo(0,draft.scrollY) }
     }
 }
