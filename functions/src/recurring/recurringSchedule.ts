@@ -53,7 +53,7 @@ function seek(s:Schedule,from:string):number{
   const candidate=slotDate(s,approx);
   return candidate!==null&&candidate<from?approx+1:approx;
 }
-function boundary(s:Schedule,d:string):boolean{return slotDate(s,seek(s,d))===d;}
+export function boundary(s:Schedule,d:string):boolean{return slotDate(s,seek(s,d))===d;}
 export function forecast(rawKey:unknown,rawSchedule:unknown,rawTerms:unknown,rawFrom:unknown,rawThrough:unknown,
   limit=100,afterSlot:number|null=null,rawCutoff:unknown=null):{rows:Occurrence[];nextAfterSlot:number|null}{
   const key=recurringKey(rawKey),s=schedule(rawSchedule),from=date(rawFrom),through=date(rawThrough);
