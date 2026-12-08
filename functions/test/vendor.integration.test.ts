@@ -423,6 +423,9 @@ test("recurring draft saves exact profile immutable history and scoped idempoten
   expect(await c.recurring(draftCommand())).toMatchObject({record:{revision:1},replay:true});
   await expect(c.recurring(draftCommand({profile:{...agreementProfile,name:"Changed"}}))).rejects.toMatchObject({code:"functions/already-exists"});
   await expect(c.recurring(draftCommand({operationId:"stale-draft"}))).rejects.toMatchObject({code:"functions/aborted"});
+  expect((await db.doc(agreementPath).get()).get("revision")).toBe(1);
+  expect((await db.doc(recurringRoot).get()).get("generation")).toBe(1);
+  expect((await db.doc("hotels/"+hotel+"/vendorOperations/stale-draft").get()).exists).toBe(false);
   const changed={...agreementProfile,name:"Updated demo lease"};
   expect(await c.recurring(draftCommand({expectedRevision:1,operationId:"draft-edit",profile:changed}))).toMatchObject({record:{revision:2,profile:changed}});
   expect((await db.doc(agreementPath+"/revisions/1").get()).get("profile.name")).toBe(agreementProfile.name);
@@ -481,4 +484,23 @@ test("recurring rejects malformed command activation and inconsistent registry",
   await expect(c.recurring(draftCommand({expectedRevision:1,operationId:"corrupt-edit"}))).rejects.toMatchObject({code:"functions/failed-precondition"});
   await db.doc(agreementPath).update({propertyId:"q"});
   await expect(c.recurring(readAgreement())).rejects.toMatchObject({code:"functions/failed-precondition"});
+});
+
+
+test("recurring correct revision with occupied next history fails closed and leaves all records unchanged",async()=>{
+  await recurringFixture();const c=await recurringClient();
+  await c.recurring(draftCommand());
+  const currentRef=db.doc(agreementPath),registryRef=db.doc(recurringRoot);
+  const before=(await currentRef.get()).data(),registryBefore=(await registryRef.get()).data();
+  const occupied=currentRef.collection("revisions").doc("2");
+  await occupied.set({sentinel:"Unexpected history"});
+  await expect(c.recurring(draftCommand({expectedRevision:1,operationId:"blocked-history"})))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect((await currentRef.get()).data()).toEqual(before);
+  expect((await registryRef.get()).data()).toEqual(registryBefore);
+  expect((await occupied.get()).data()).toEqual({sentinel:"Unexpected history"});
+  expect((await db.doc("hotels/"+hotel+"/vendorOperations/blocked-history").get()).exists).toBe(false);
+  await occupied.delete();
+  await expect(c.recurring(draftCommand({expectedRevision:1,operationId:"blocked-history"})))
+    .resolves.toMatchObject({record:{revision:2},replay:false});
 });

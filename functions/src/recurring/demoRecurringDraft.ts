@@ -67,6 +67,11 @@ export const demoRecurringDraft=onCall(async request=>{
           hash(history.get("review"))!==hash(c.review))corruptRecurring();
         return {record:recurringView(prior,true),replay:true};
       }
+      // A stale new command can legitimately point to an existing historical revision.
+      // Exact retries were resolved above. Check optimistic concurrency before
+      // treating an occupied next revision as an inconsistent history.
+      if((old?.revision??0)!==c.expectedRevision)
+        throw new HttpsError("aborted","Agreement revision changed.");
       if(history.exists)corruptRecurring();
     }
     if((old?.revision??0)!==c.expectedRevision)throw new HttpsError("aborted","Agreement revision changed.");
