@@ -6,6 +6,7 @@ import android.widget.TextView
 import android.widget.FrameLayout
 import com.example.bookingregister.catalogue.CatalogueScreenView
 import com.example.bookingregister.vendor.VendorScreenView
+import com.example.bookingregister.recurring.RecurringScreenView
 import android.content.res.ColorStateList
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -33,6 +34,7 @@ internal class PmsShellController(
     private val empty: FrameLayout = activity.findViewById(R.id.pmsEmptyDestination)
     private var catalogue: CatalogueScreenView? = null
     private var vendors: VendorScreenView? = null
+    private var recurring: RecurringScreenView? = null
     val catalogueAvailable: Boolean get() = activity.packageName == "com.bookingregister.app.staging"
     private val summaryScope: TextView = activity.findViewById(R.id.pmsSummaryScope)
     private val propertyButton: MaterialButton = activity.findViewById(R.id.pmsPropertySelector)
@@ -69,6 +71,9 @@ internal class PmsShellController(
         if (matchesOwner(saved, hotelId, userId) && saved?.getBoolean("pms.vendors") == true) {
             state.openVendors(catalogueAvailable)
         }
+        if (matchesOwner(saved, hotelId, userId) && saved?.getBoolean("pms.recurring") == true) {
+            state.openRecurring(catalogueAvailable)
+        }
         propertyButton.setOnClickListener { chooseProperty() }
         renderDestination()
         renderProperty()
@@ -104,7 +109,16 @@ internal class PmsShellController(
             screen.visibility = View.VISIBLE
             screen.open()
         } else vendors?.hide()
-        ViewCompat.setAccessibilityPaneTitle(empty, if (state.vendorsOpen) "Vendor Master — DEMO"
+        if (state.recurringOpen) {
+            val screen = recurring ?: RecurringScreenView(activity).also {
+                empty.addView(it, FrameLayout.LayoutParams(-1,-1))
+                recurring = it
+            }
+            screen.visibility = View.VISIBLE
+            screen.open()
+        } else recurring?.hide()
+        ViewCompat.setAccessibilityPaneTitle(empty, if (state.recurringOpen) "Recurring Expense Master — DEMO"
+            else if (state.vendorsOpen) "Vendor Master — DEMO"
             else if (state.catalogueOpen) "Master Catalogue — DEMO"
             else footer.menu.findItem(ids[state.destination.ordinal])?.title)
     }
@@ -118,6 +132,13 @@ internal class PmsShellController(
 
     fun openVendors() {
         if (state.openVendors(catalogueAvailable)) {
+            renderDestination()
+            renderProperty()
+        }
+    }
+
+    fun openRecurring() {
+        if (state.openRecurring(catalogueAvailable)) {
             renderDestination()
             renderProperty()
         }
@@ -150,6 +171,7 @@ internal class PmsShellController(
     }
 
     fun returnToBooking(): Boolean {
+        if (state.recurringOpen && recurring?.backWithin() == true) return true
         if (state.vendorsOpen && vendors?.backWithin() == true) return true
         if (state.closeDemo()) { renderDestination(); renderProperty(); return true }
         if (state.destination == PmsDestination.BOOKING) return false
@@ -163,6 +185,7 @@ internal class PmsShellController(
         out.putString("pms.destination", state.destination.name)
         out.putBoolean("pms.catalogue", state.catalogueOpen)
         out.putBoolean("pms.vendors", state.vendorsOpen)
+        out.putBoolean("pms.recurring", state.recurringOpen)
         out.putString("pms.property", state.propertyId)
     }
 

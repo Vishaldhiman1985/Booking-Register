@@ -17,10 +17,24 @@ internal class PmsShellState(
 
     var vendorsOpen = false
         private set
-    val demoOpen: Boolean get() = catalogueOpen || vendorsOpen
+    var recurringOpen = false
+        private set
+    val demoOpen: Boolean get() = catalogueOpen || vendorsOpen || recurringOpen
+    fun openRecurring(staging: Boolean): Boolean {
+        if (!staging) return false
+        closeDemo()
+        recurringOpen = true
+        return true
+    }
+    fun closeRecurring(): Boolean {
+        if (!recurringOpen) return false
+        recurringOpen = false
+        return true
+    }
     fun openVendors(staging: Boolean): Boolean {
         if (!staging) return false
         catalogueOpen = false
+        recurringOpen = false
         vendorsOpen = true
         return true
     }
@@ -29,11 +43,12 @@ internal class PmsShellState(
         vendorsOpen = false
         return true
     }
-    fun closeDemo(): Boolean = closeCatalogue() || closeVendors()
+    fun closeDemo(): Boolean = closeCatalogue() || closeVendors() || closeRecurring()
 
     fun openCatalogue(staging: Boolean): Boolean {
         if (!staging) return false
         vendorsOpen = false
+        recurringOpen = false
         catalogueOpen = true
         return true
     }
@@ -47,6 +62,7 @@ internal class PmsShellState(
     fun navigate(destination: PmsDestination) {
         catalogueOpen = false
         vendorsOpen = false
+        recurringOpen = false
         this.destination = destination
     }
 
