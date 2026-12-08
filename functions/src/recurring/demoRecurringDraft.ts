@@ -7,7 +7,7 @@ import { check,exactKeys,hash,id,object } from "../finance/financeContract";
 import { authorizeVendor,vendorCollection } from "../vendor/demoVendorAccess";
 import { storedVendor } from "../vendor/demoVendorProfile";
 import { authorizeRecurring,denyRecurring,recurringRegistry } from "./demoRecurringAccess";
-import { agreementProfile,agreementReview,AgreementProfile,Review,DraftRecord,storedDraft,recurringRevision,
+import { agreementProfile,agreementReview,AgreementProfile,Review,AgreementRecord,storedAgreement,recurringRevision,
   recurringView,overlappingDraft,corruptRecurring,RECURRING_VERSION,RECURRING_CAP } from "./demoRecurringProfile";
 import { recurringKey,RecurringKey } from "./recurringSchedule";
 import { recurringText } from "./recurringTerms";
@@ -35,11 +35,11 @@ export const demoRecurringDraft=onCall(async request=>{
     const access=await authorizeRecurring(tx,s,uid,c.action==="READ"?["READ"]:["READ","MANAGE","TAX"]);
     if(c.action==="READ"){
       const doc=await tx.get(target);
-      return {record:doc.exists?recurringView(storedDraft(doc,s),access.tax):null};
+      return {record:doc.exists?recurringView(storedAgreement(doc,s),access.tax):null};
     }
     await authorizeVendor(tx,s,uid,["READ"]);
     const [guard,current]=await tx.getAll(registry,target);
-    const old=current.exists?storedDraft(current,s):null;
+    const old=current.exists?storedAgreement(current,s):null;
     let generation=0,count=0;
     if(guard.exists){
       const g=guard.data();
@@ -60,11 +60,11 @@ export const demoRecurringDraft=onCall(async request=>{
           operation.get("propertyId")!==s.propertyId||operation.get("agreementId")!==c.agreementId||
           operation.get("actorId")!==uid||operation.get("revision")!==next)
           throw new HttpsError("already-exists","Operation conflict.");
-        const prior=storedDraft(history,s,c.agreementId);
+        const prior=storedAgreement(history,s,c.agreementId);
         if(!old||old.revision<next||prior.revision!==next||hash(prior.profile)!==hash(c.profile)||
           history.get("fingerprint")!==fingerprint||history.get("actorId")!==uid||
           history.get("operationId")!==c.operationId||history.get("reason")!==c.reason||
-          hash(history.get("review"))!==hash(c.review))corruptRecurring();
+          prior.status!=="DRAFT"||hash(history.get("review"))!==hash(c.review))corruptRecurring();
         return {record:recurringView(prior,true),replay:true};
       }
       // A stale new command can legitimately point to an existing historical revision.
@@ -75,6 +75,7 @@ export const demoRecurringDraft=onCall(async request=>{
       if(history.exists)corruptRecurring();
     }
     if((old?.revision??0)!==c.expectedRevision)throw new HttpsError("aborted","Agreement revision changed.");
+    if(old&&old.status!=="DRAFT")throw new HttpsError("failed-precondition","Only drafts can be edited.");
     const vendor=await tx.get(vendorCollection(s).doc(c.profile.vendorId));
     if(!vendor.exists)throw new HttpsError("failed-precondition","Vendor unavailable.");
     const v=storedVendor(vendor,s);
@@ -84,13 +85,13 @@ export const demoRecurringDraft=onCall(async request=>{
     // Demo registry is deliberately bounded; fail closed on missing or extra rows.
     const rows=await tx.get(collection.limit(RECURRING_CAP+1));
     if(rows.size!==count||rows.size>RECURRING_CAP)corruptRecurring();
-    const matches=rows.docs.map(d=>storedDraft(d,s)).filter(r=>r.agreementId!==c.agreementId&&overlappingDraft(c.profile,r.profile))
+    const matches=rows.docs.map(d=>storedAgreement(d,s)).filter(r=>r.agreementId!==c.agreementId&&(r.status==="DRAFT"||r.status==="ACTIVE")&&overlappingDraft(c.profile,r.profile,r.stopFrom))
       .map(r=>({agreementId:r.agreementId,revision:r.revision})).sort((a,b)=>a.agreementId<b.agreementId?-1:a.agreementId>b.agreementId?1:0);
     if(c.action==="CHECK")return {candidates:matches};
     if(matches.length? !c.review||hash(matches)!==hash(c.review.candidates):c.review!==null)
       throw new HttpsError("failed-precondition","Review current duplicate candidates.");
     if(!old&&count>=RECURRING_CAP)throw new HttpsError("failed-precondition","Demo agreement limit reached.");
-    const record:DraftRecord={...s,agreementId:c.agreementId,revision:next,status:"DRAFT",profile:c.profile};
+    const record:AgreementRecord={...s,agreementId:c.agreementId,revision:next,status:"DRAFT",profile:c.profile,stopFrom:null};
     const persisted={...record,version:RECURRING_VERSION,operationId:c.operationId,actorId:uid,
       reason:c.reason,review:c.review,fingerprint,changedAt:FieldValue.serverTimestamp()};
     tx.set(registry,{...s,version:RECURRING_VERSION,generation:generation+1,count:count+(old?0:1)});

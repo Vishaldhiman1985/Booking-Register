@@ -3133,3 +3133,6 @@ export { demoVendorOpening } from "./vendor/demoVendorOpening";
 
 // Step 5D: isolated recurring draft preparation.
 export { demoRecurringDraft } from "./recurring/demoRecurringDraft";
+
+// Step 5D: isolated recurring lifecycle and dependency guard.
+export { demoRecurringLifecycle } from "./recurring/demoRecurringLifecycle";

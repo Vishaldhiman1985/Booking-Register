@@ -39,7 +39,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
     lifecycle:async(data:object)=>(await httpsCallable(f,"demoVendorLifecycle")(data)).data,
     search:async(data:object)=>(await httpsCallable(f,"demoVendorSearch")(data)).data,
     opening:async(data:object)=>(await httpsCallable(f,"demoVendorOpening")(data)).data,
-    recurring:async(data:object)=>(await httpsCallable(f,"demoRecurringDraft")(data)).data};
+    recurring:async(data:object)=>(await httpsCallable(f,"demoRecurringDraft")(data)).data,
+    recurringLifecycle:async(data:object)=>(await httpsCallable(f,"demoRecurringLifecycle")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -227,10 +228,14 @@ test("vendor pages reauthorize on each request and reject foreign scope and inva
 const lifecycle=(extra:object={})=>({...scope,action:"ARCHIVE",expectedRevision:1,operationId:"archive",
   reason:"Synthetic archive reason",...extra});
 const witnessPath=path+"/dependencyGuards/recurring";
-const clearWitness=()=>db.doc(witnessPath).set({...scope,version:"demo-recurring-guard-v1",activeCount:0});
+const clearWitness=()=>db.doc(witnessPath).set({...scope,version:"demo-recurring-guard-v2",activeCount:0,members:[]});
 test("vendor archive fails closed on unknown malformed or active recurring dependency",async()=>{
   const c=await mutationClient();
   await c.save(command());
+  expect((await db.doc(witnessPath).get()).data()).toEqual({...scope,version:"demo-recurring-guard-v2",activeCount:0,members:[]});
+  await db.doc(witnessPath).delete();
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await db.doc(witnessPath).set({...scope,version:"demo-recurring-guard-v1",activeCount:0});
   await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
   await clearWitness();
   await db.doc(witnessPath).update({propertyId:"q"});
@@ -503,4 +508,73 @@ test("recurring correct revision with occupied next history fails closed and lea
   await occupied.delete();
   await expect(c.recurring(draftCommand({expectedRevision:1,operationId:"blocked-history"})))
     .resolves.toMatchObject({record:{revision:2},replay:false});
+});
+
+
+const lifecycleAgreement=(extra:object={})=>({...agreementScope,action:"ACTIVATE",expectedRevision:1,
+  operationId:"activate-agreement",reason:"Activate demo agreement",review:null,cutoff:null,...extra});
+async function linkedRecurringFixture(){
+  await recurringFixture();
+  await db.doc(path).delete();
+  const c=await recurringClient(["READ","MANAGE","TAX"],["READ","MANAGE","TAX"]);
+  await c.save(command({profile:{...profile,typeCodes:["HE0503"]}}));
+  const year=Number(new Date().toISOString().slice(0,4))+1;
+  const first=year+"-01-31";
+  const p={...agreementProfile,schedule:{...agreementProfile.schedule,startDate:year+"-01-01",firstDueDate:first},
+    initial:{...agreementProfile.initial,effectiveDate:first}};
+  await c.recurring(draftCommand({profile:p}));
+  return {c,p,year};
+}
+test("active recurring membership protects vendor and type removal, exact replay and explicit cancellation",async()=>{
+  const {c,p,year}=await linkedRecurringFixture();
+  await c.recurringLifecycle(lifecycleAgreement());
+  const guard=(await db.doc(witnessPath).get()).data();
+  expect(guard).toMatchObject({version:"demo-recurring-guard-v2",activeCount:1,
+    members:[{agreementId:"recurring_one",typeCode:"HE0503",revision:2}]});
+  expect(await c.recurringLifecycle(lifecycleAgreement())).toMatchObject({record:{revision:2,status:"ACTIVE"},replay:true});
+  expect((await db.doc(witnessPath).get()).data()).toEqual(guard);
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.save(command({profile:{...profile,typeCodes:[]},expectedRevision:1,operationId:"remove-type",reason:"Remove lease type"})))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.recurring(draftCommand({expectedRevision:2,operationId:"active-edit",profile:p})))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  const stop=lifecycleAgreement({action:"SCHEDULE_STOP",expectedRevision:2,operationId:"stop-agreement",cutoff:year+"-03-31"});
+  await c.recurringLifecycle(stop);
+  expect((await db.doc(witnessPath).get()).get("members")).toEqual([{agreementId:"recurring_one",typeCode:"HE0503",revision:3}]);
+  await expect(c.recurringLifecycle(lifecycleAgreement({action:"FINALIZE_CLOSE",expectedRevision:3,operationId:"early-close"})))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  const cancel=lifecycleAgreement({action:"CANCEL",expectedRevision:3,operationId:"cancel-agreement"});
+  await c.recurringLifecycle(cancel);
+  expect(await c.recurringLifecycle(cancel)).toMatchObject({record:{revision:4,status:"CANCELLED"},replay:true});
+  expect((await db.doc(witnessPath).get()).get("members")).toEqual([]);
+  expect(await c.lifecycle(lifecycle())).toMatchObject({record:{archived:true}});
+  expect((await db.doc(agreementPath+"/revisions/2").get()).get("status")).toBe("ACTIVE");
+  expect((await db.doc(agreementPath+"/revisions/4").get()).get("status")).toBe("CANCELLED");
+},30000);
+test("recurring activation and vendor archive race cannot produce dangling active membership",async()=>{
+  const {c}=await linkedRecurringFixture();
+  const result=await Promise.allSettled([c.lifecycle(lifecycle()),c.recurringLifecycle(lifecycleAgreement())]);
+  expect(result.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+  const vendor=(await db.doc(path).get()).data(),agreement=(await db.doc(agreementPath).get()).data();
+  expect(vendor?.archived===true&&agreement?.status==="ACTIVE").toBe(false);
+  expect((await db.doc(witnessPath).get()).get("activeCount")).toBe(agreement?.status==="ACTIVE"?1:0);
+},30000);
+test("recurring guard rejects v1 and forged membership; activation rechecks grants and eligibility",async()=>{
+  const {c}=await linkedRecurringFixture();
+  await db.doc(witnessPath).set({...scope,version:"demo-recurring-guard-v1",activeCount:0});
+  await expect(c.recurringLifecycle(lifecycleAgreement())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await clearWitness();
+  await recurringGrant(c.uid).update({permissions:["READ","MANAGE"]});
+  await expect(c.recurringLifecycle(lifecycleAgreement())).rejects.toMatchObject({code:"functions/permission-denied"});
+  await recurringGrant(c.uid).update({permissions:["READ","MANAGE","TAX"]});
+  await db.doc("hotels/"+hotel+"/catalogueProperties/p/records/TYPE_HE0503").update({"preference.activation":"OFF"});
+  await expect(c.recurringLifecycle(lifecycleAgreement())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await db.doc("hotels/"+hotel+"/catalogueProperties/p/records/TYPE_HE0503").update({"preference.activation":"ON"});
+  await c.recurringLifecycle(lifecycleAgreement());
+  await clearWitness(); // a forged zero count must not authorize archive or type removal
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.recurringLifecycle(lifecycleAgreement({action:"CANCEL",expectedRevision:2,operationId:"bad-guard"})))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect((await db.doc(agreementPath).get()).get("revision")).toBe(2);
 });

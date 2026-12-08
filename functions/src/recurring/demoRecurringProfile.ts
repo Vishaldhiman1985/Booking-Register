@@ -1,10 +1,10 @@
 import { DocumentSnapshot,Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
-import { check,exactKeys,object,paise,id } from "../finance/financeContract";
+import { check,exactKeys,object,paise,id,date } from "../finance/financeContract";
 import { vendorId,VendorScope } from "../vendor/demoVendorAccess";
 import { normalizedVendorName,validVendorType } from "../vendor/demoVendorProfile";
 import { departments } from "../catalogue/demoCatalogueTypePolicy";
-import { recurringKey,RecurringKey,schedule,Schedule } from "./recurringSchedule";
+import { recurringKey,RecurringKey,schedule,Schedule,boundary } from "./recurringSchedule";
 import { recurringTerms,recurringText,Terms } from "./recurringTerms";
 
 export const RECURRING_VERSION="recurring-v1";
@@ -13,7 +13,8 @@ export type AgreementProfile={name:string;vendorId:string;typeCode:string;depart
   initial:Terms;variableReason:string;notes:string};
 export type Candidate={agreementId:string;revision:number};
 export type Review={candidates:Candidate[];reason:string};
-export type DraftRecord=RecurringKey & {revision:number;status:"DRAFT";profile:AgreementProfile};
+export type AgreementStatus="DRAFT"|"ACTIVE"|"CLOSED"|"CANCELLED";
+export type AgreementRecord=RecurringKey & {revision:number;status:AgreementStatus;profile:AgreementProfile;stopFrom:string|null};
 export function corruptRecurring():never {throw new HttpsError("failed-precondition","Recurring record requires review.");}
 export function recurringRevision(v:unknown,min=0):number {
   const n=paise(v);check(n>=min&&n<Number.MAX_SAFE_INTEGER,"INVALID_REVISION");return n;
@@ -38,26 +39,33 @@ export function agreementReview(raw:unknown,s:VendorScope):Review|null{
   check(new Set(candidates.map(c=>c.agreementId)).size===candidates.length,"INVALID_CANDIDATES");
   return {candidates,reason:recurringText(v.reason,300,5)};
 }
-export function storedDraft(doc:DocumentSnapshot,s:VendorScope,expectedId=doc.id):DraftRecord{
+export function storedAgreement(doc:DocumentSnapshot,s:VendorScope,expectedId=doc.id):AgreementRecord{
   try{
-    const v=object(doc.data());exactKeys(v,["hotelId","propertyId","agreementId","revision","status","profile",
-      "version","operationId","actorId","reason","review","fingerprint","changedAt"]);
+    const v=object(doc.data()),keys=["hotelId","propertyId","agreementId","revision","status","profile",
+      "version","operationId","actorId","reason","review","fingerprint","changedAt"];
+    // The verified draft-only schema had no stop field. Only those drafts may omit it.
+    exactKeys(v,v.status==="DRAFT"&&!Object.prototype.hasOwnProperty.call(v,"stopFrom")?keys:[...keys,"stopFrom"]);
     check(v.version===RECURRING_VERSION&&v.hotelId===s.hotelId&&v.propertyId===s.propertyId&&
-      v.agreementId===expectedId&&v.status==="DRAFT"&&v.changedAt instanceof Timestamp&&
+      v.agreementId===expectedId&&(v.status==="DRAFT"||v.status==="ACTIVE"||v.status==="CLOSED"||v.status==="CANCELLED")&&v.changedAt instanceof Timestamp&&
       typeof v.fingerprint==="string"&&/^[0-9a-f]{64}$/.test(v.fingerprint),"INVALID_RECORD");
     id(v.operationId);id(v.actorId);recurringText(v.reason,300,5);agreementReview(v.review,s);
+    const profile=agreementProfile(v.profile),stopFrom=v.stopFrom===null||v.stopFrom===undefined?null:date(v.stopFrom);
+    check(stopFrom===null||boundary(profile.schedule,stopFrom),"INVALID_STOP");
+    check(v.status!=="DRAFT"||stopFrom===null,"INVALID_DRAFT_STOP");
+    check(v.status!=="CLOSED"||stopFrom!==null||profile.schedule.endDate!==null,"INVALID_CLOSE");
     return {...recurringKey({...s,agreementId:v.agreementId}),revision:recurringRevision(v.revision,1),
-      status:"DRAFT",profile:agreementProfile(v.profile)};
+      status:v.status,profile,stopFrom};
   }catch{corruptRecurring();}
 }
-export function recurringView(record:DraftRecord,tax:boolean){
+export function recurringView(record:AgreementRecord,tax:boolean){
   const {initial,notes,variableReason,...basic}=record.profile;
   const {tax:declaration,...term}=initial;
   return {...record,profile:tax?record.profile:{...basic,initial:term},taxRestricted:!tax,state:"PREPARATION_ONLY"};
 }
-export function overlappingDraft(a:AgreementProfile,b:AgreementProfile):boolean{
+export function overlappingDraft(a:AgreementProfile,b:AgreementProfile,stopFrom:string|null=null):boolean{
   const endA=a.schedule.endDate??"9998-12-31",endB=b.schedule.endDate??"9998-12-31";
   return a.schedule.firstDueDate<=endB&&b.schedule.firstDueDate<=endA&&
+    (stopFrom===null||a.schedule.firstDueDate<stopFrom&&b.schedule.firstDueDate<stopFrom)&&
     (a.vendorId===b.vendorId&&a.typeCode===b.typeCode||
       normalizedVendorName(a.name)===normalizedVendorName(b.name)||
       a.vendorId===b.vendorId&&a.initial.reference!==""&&normalizedVendorName(a.initial.reference)===normalizedVendorName(b.initial.reference));

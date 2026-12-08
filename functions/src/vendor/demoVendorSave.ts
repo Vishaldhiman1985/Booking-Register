@@ -4,6 +4,7 @@ import { getFirestore,FieldValue,Transaction,DocumentSnapshot } from "firebase-a
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
 import { validateVendorAssignment } from "../catalogue/demoCataloguePreference";
+import { prepareNewVendorGuard,requireVendorDependencyClear,writeDependency } from "../recurring/demoRecurringGuard";
 import { id,object,exactKeys,check } from "../finance/financeContract";
 import { authorizeVendor,denyVendor,vendorCollection,vendorId,VendorScope } from "./demoVendorAccess";
 import { vendorProfile,VendorProfile,VendorRecord,storedVendor,vendorView,VENDOR_VERSION,
@@ -117,6 +118,9 @@ export const demoVendorSave=onCall(async request=>{
       if(history.exists)corrupt();
       if(old?.archived)throw new HttpsError("failed-precondition","Restore archived vendor before editing.");
       await validateVendorAssignment(tx,s,c.profile.typeCodes.filter(code=>!old?.profile.typeCodes.includes(code)));
+      const removed=old?.profile.typeCodes.filter(code=>!c.profile.typeCodes.includes(code))??[];
+      if(removed.length)await requireVendorDependencyClear(tx,s,c.vendorId,removed);
+      if(!old)await prepareNewVendorGuard(tx,s,c.vendorId);
       const matches=await candidates(tx,c);
       if(matches.length ? !c.review || !equal(matches,c.review.candidates) : c.review!==null)
         throw new HttpsError("failed-precondition","Review current duplicate candidates.");
@@ -127,6 +131,7 @@ export const demoVendorSave=onCall(async request=>{
       // Shared property write guard serializes different vendor IDs, including duplicate candidates.
       tx.set(registry,{...s,version:VENDOR_VERSION,generation:generation+1});
       tx.set(target,persisted);tx.create(historyRef,persisted);
+      if(!old)writeDependency(tx,s,c.vendorId,[]);
       tx.create(op,{fingerprint,propertyId:s.propertyId,vendorId:c.vendorId,revision:next,actorId:uid,
         changedAt:FieldValue.serverTimestamp()});
       return {record:vendorView(record,true),replay:false};
@@ -134,14 +139,15 @@ export const demoVendorSave=onCall(async request=>{
     if((old?.revision??0)!==c.expectedRevision)conflict();
     if(old?.archived)throw new HttpsError("failed-precondition","Restore archived vendor before editing.");
     await validateVendorAssignment(tx,s,c.profile.typeCodes.filter(code=>!old?.profile.typeCodes.includes(code)));
+    const removed=old?.profile.typeCodes.filter(code=>!c.profile.typeCodes.includes(code))??[];
+    if(removed.length)await requireVendorDependencyClear(tx,s,c.vendorId,removed);
     return {candidates:await candidates(tx,c)};
   });
 });
 
 
 // Separate lifecycle command, sharing the same revision/operation/index contract.
-// Until Step 5 wires both directions transactionally, only an explicit synthetic
-// dependency witness is accepted. Missing, malformed or active dependency denies archive.
+// Step 5 uses a trusted recurring membership guard; missing/corrupt/active dependencies deny archive.
 type Lifecycle=VendorScope & {vendorId:string;action:"ARCHIVE"|"RESTORE";expectedRevision:number;operationId:string;reason:string};
 function parseLifecycle(raw:unknown):Lifecycle {
   try {
@@ -151,13 +157,6 @@ function parseLifecycle(raw:unknown):Lifecycle {
     return {hotelId:id(v.hotelId),propertyId:id(v.propertyId),vendorId:vendorId(v.vendorId),
       action:v.action,expectedRevision:rev(v.expectedRevision,1),operationId:id(v.operationId),reason:reason(v.reason,5)};
   }catch{throw new HttpsError("invalid-argument","Invalid vendor lifecycle request.");}
-}
-async function requireArchiveClearance(tx:Transaction,s:VendorScope,targetId:string) {
-  const witness=await tx.get(vendorCollection(s).doc(targetId).collection("dependencyGuards").doc("recurring"));
-  const v=witness.data();
-  if(!v || v.version!=="demo-recurring-guard-v1" || v.hotelId!==s.hotelId ||
-    v.propertyId!==s.propertyId || v.vendorId!==targetId || v.activeCount!==0)
-    throw new HttpsError("failed-precondition","Recurring dependency clearance required.");
 }
 export const demoVendorLifecycle=onCall(async request=>{
   demoOnly();
@@ -193,7 +192,7 @@ export const demoVendorLifecycle=onCall(async request=>{
     if(old.revision!==c.expectedRevision)conflict();
     if(history.exists)corrupt();
     if(old.archived===archived)throw new HttpsError("failed-precondition","Vendor lifecycle unchanged.");
-    if(archived)await requireArchiveClearance(tx,s,c.vendorId);
+    if(archived)await requireVendorDependencyClear(tx,s,c.vendorId);
     // Restore keeps the existing identity, profile and historical assignments.
     // No new classification or duplicate identity is introduced.
     const record:VendorRecord={...old,revision:next,archived};
