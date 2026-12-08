@@ -639,7 +639,8 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         showPropertyMenuDialog(
             title = "Menu",
             subtitle = "Manage your hotel",
-            actions = listOf(
+            actions = listOfNotNull(
+                if (pmsShell.catalogueAvailable) PropertyMenuAction("Master Catalogue", "DEMO reference data") { pmsShell.openCatalogue() } else null,
                 PropertyMenuAction("Organization", "Hotel name and contact") { showHotelDialog() },
                 PropertyMenuAction("Properties", "Rooms, billing and settings") { showPropertiesDialog() },
                 PropertyMenuAction("Manage orders", "Restaurant orders") {

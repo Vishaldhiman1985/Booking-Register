@@ -12,8 +12,23 @@ internal class PmsShellState(
     var propertyId = initialProperty
         private set
     private var available = emptySet<String>()
+    var catalogueOpen = false
+        private set
+
+    fun openCatalogue(staging: Boolean): Boolean {
+        if (!staging) return false
+        catalogueOpen = true
+        return true
+    }
+
+    fun closeCatalogue(): Boolean {
+        if (!catalogueOpen) return false
+        catalogueOpen = false
+        return true
+    }
 
     fun navigate(destination: PmsDestination) {
+        catalogueOpen = false
         this.destination = destination
     }
 

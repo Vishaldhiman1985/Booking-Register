@@ -3,6 +3,8 @@ package com.example.bookingregister.ui.shell
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
+import android.widget.FrameLayout
+import com.example.bookingregister.catalogue.CatalogueScreenView
 import android.content.res.ColorStateList
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -27,7 +29,9 @@ internal class PmsShellController(
         saved?.getString("pms.property")
     )
     private val booking: View = activity.findViewById(R.id.pmsBookingDestination)
-    private val empty: View = activity.findViewById(R.id.pmsEmptyDestination)
+    private val empty: FrameLayout = activity.findViewById(R.id.pmsEmptyDestination)
+    private var catalogue: CatalogueScreenView? = null
+    val catalogueAvailable: Boolean get() = activity.packageName == "com.bookingregister.app.staging"
     private val summaryScope: TextView = activity.findViewById(R.id.pmsSummaryScope)
     private val propertyButton: MaterialButton = activity.findViewById(R.id.pmsPropertySelector)
     private val footer: BottomNavigationView = activity.findViewById(R.id.pmsFooter)
@@ -49,10 +53,17 @@ internal class PmsShellController(
             if (index < 0) false else {
                 state.navigate(PmsDestination.values()[index])
                 renderDestination()
+                renderProperty()
                 true
             }
         }
         footer.selectedItemId = ids[state.destination.ordinal]
+        footer.setOnItemReselectedListener {
+            if (state.closeCatalogue()) { renderDestination(); renderProperty() }
+        }
+        if (matchesOwner(saved, hotelId, userId) && saved?.getBoolean("pms.catalogue") == true) {
+            state.openCatalogue(catalogueAvailable)
+        }
         propertyButton.setOnClickListener { chooseProperty() }
         renderDestination()
         renderProperty()
@@ -69,22 +80,38 @@ internal class PmsShellController(
     }
 
     private fun renderDestination() {
-        val showBooking = state.destination == PmsDestination.BOOKING
+        val showBooking = !state.catalogueOpen && state.destination == PmsDestination.BOOKING
         booking.visibility = if (showBooking) View.VISIBLE else View.INVISIBLE
         empty.visibility = if (showBooking) View.GONE else View.VISIBLE
-        ViewCompat.setAccessibilityPaneTitle(empty, footer.menu.findItem(ids[state.destination.ordinal])?.title)
+        if (state.catalogueOpen) {
+            val screen = catalogue ?: CatalogueScreenView(activity).also {
+                empty.addView(it, FrameLayout.LayoutParams(-1, -1))
+                catalogue = it
+            }
+            screen.visibility = View.VISIBLE
+            screen.open()
+        } else catalogue?.visibility = View.GONE
+        ViewCompat.setAccessibilityPaneTitle(empty, if (state.catalogueOpen) "Master Catalogue — DEMO"
+            else footer.menu.findItem(ids[state.destination.ordinal])?.title)
+    }
+
+    fun openCatalogue() {
+        if (state.openCatalogue(catalogueAvailable)) {
+            renderDestination()
+            renderProperty()
+        }
     }
 
     private fun renderProperty() {
-        propertyButton.text = if (!loaded) activity.getString(R.string.pms_loading)
+        propertyButton.text = if (state.catalogueOpen) "DEMO scope below" else if (!loaded) activity.getString(R.string.pms_loading)
             else properties.firstOrNull { it.remoteId == state.propertyId }?.propertyName
                 ?: activity.getString(R.string.pms_all_properties)
-        propertyButton.isEnabled = loaded
+        propertyButton.isEnabled = loaded && !state.catalogueOpen
         summaryScope.visibility = if (state.propertyId == null) View.GONE else View.VISIBLE
     }
 
     private fun chooseProperty() {
-        if (!loaded) return
+        if (!loaded || state.catalogueOpen) return
         val snapshot = properties.toList()
         val propertyIds = listOf<String?>(null) + snapshot.map { it.remoteId }
         val labels = listOf(activity.getString(R.string.pms_all_properties)) + snapshot.map { it.propertyName }
@@ -102,6 +129,7 @@ internal class PmsShellController(
     }
 
     fun returnToBooking(): Boolean {
+        if (state.closeCatalogue()) { renderDestination(); renderProperty(); return true }
         if (state.destination == PmsDestination.BOOKING) return false
         footer.selectedItemId = R.id.pmsNavBooking
         return true
@@ -111,6 +139,7 @@ internal class PmsShellController(
         out.putString("pms.hotel", hotelId)
         out.putString("pms.user", userId)
         out.putString("pms.destination", state.destination.name)
+        out.putBoolean("pms.catalogue", state.catalogueOpen)
         out.putString("pms.property", state.propertyId)
     }
 
