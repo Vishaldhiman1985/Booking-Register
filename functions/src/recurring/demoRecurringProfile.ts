@@ -15,7 +15,7 @@ export type AgreementProfile={name:string;vendorId:string;typeCode:string;depart
 export type Candidate={agreementId:string;revision:number};
 export type Review={candidates:Candidate[];reason:string};
 export type AgreementStatus="DRAFT"|"ACTIVE"|"CLOSED"|"CANCELLED";
-export type AgreementRecord=RecurringKey & {revision:number;status:AgreementStatus;profile:AgreementProfile;stopFrom:string|null;terms:Terms[]};
+export type AgreementRecord=RecurringKey & {revision:number;status:AgreementStatus;profile:AgreementProfile;stopFrom:string|null;terms:Terms[];predecessorId:string|null;successorId:string|null};
 export function corruptRecurring():never {throw new HttpsError("failed-precondition","Recurring record requires review.");}
 export function recurringRevision(v:unknown,min=0):number {
   const n=paise(v);check(n>=min&&n<Number.MAX_SAFE_INTEGER,"INVALID_REVISION");return n;
@@ -43,7 +43,7 @@ export function agreementReview(raw:unknown,s:VendorScope):Review|null{
 export function storedAgreement(doc:DocumentSnapshot,s:VendorScope,expectedId=doc.id):AgreementRecord{
   try{
     const v=object(doc.data()),keys=["hotelId","propertyId","agreementId","revision","status","profile",
-      "version","operationId","actorId","reason","review","fingerprint","changedAt","stopFrom","terms"];
+      "version","operationId","actorId","reason","review","fingerprint","changedAt","stopFrom","terms","predecessorId","successorId"];
     // No deployed data migration in the isolated demo. Missing timeline fails closed.
     exactKeys(v,keys);
     check(v.version===RECURRING_VERSION&&v.hotelId===s.hotelId&&v.propertyId===s.propertyId&&
@@ -59,8 +59,13 @@ export function storedAgreement(doc:DocumentSnapshot,s:VendorScope,expectedId=do
     check(stopFrom===null||boundary(profile.schedule,stopFrom),"INVALID_STOP");
     check(v.status!=="DRAFT"||stopFrom===null,"INVALID_DRAFT_STOP");
     check(v.status!=="CLOSED"||stopFrom!==null||profile.schedule.endDate!==null,"INVALID_CLOSE");
+    const link=(raw:unknown)=>raw===null?null:recurringKey({...s,agreementId:raw}).agreementId;
+    const predecessorId=link(v.predecessorId),successorId=link(v.successorId);
+    check(predecessorId!==expectedId&&successorId!==expectedId&&(predecessorId===null||predecessorId!==successorId),"INVALID_LINK");
+    check(v.status!=="DRAFT"||predecessorId===null&&successorId===null,"INVALID_DRAFT_LINK");
+    check(v.status!=="ACTIVE"||successorId===null||stopFrom!==null,"INVALID_ACTIVE_LINK");
     return {...recurringKey({...s,agreementId:v.agreementId}),revision:recurringRevision(v.revision,1),
-      status:v.status,profile,stopFrom,terms};
+      status:v.status,profile,stopFrom,terms,predecessorId,successorId};
   }catch{corruptRecurring();}
 }
 export function recurringView(record:AgreementRecord,tax:boolean){

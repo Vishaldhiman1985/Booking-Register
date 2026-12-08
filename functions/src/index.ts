@@ -3136,3 +3136,5 @@ export { demoRecurringDraft } from "./recurring/demoRecurringDraft";
 
 // Step 5D: isolated recurring lifecycle and dependency guard.
 export { demoRecurringLifecycle } from "./recurring/demoRecurringLifecycle";
+
+export { demoRecurringSuccessor } from "./recurring/demoRecurringSuccessor";

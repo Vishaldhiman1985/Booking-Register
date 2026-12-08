@@ -22,7 +22,22 @@ export async function loadRecurringRegistry(tx:Transaction,s:VendorScope):Promis
     }catch{corruptRecurring();}
   }
   if(rows.size!==count||rows.size>RECURRING_CAP)corruptRecurring();
-  return {generation,count,rows:rows.docs.map(d=>storedAgreement(d,s))};
+  const records=rows.docs.map(d=>storedAgreement(d,s)),byId=new Map(records.map(r=>[r.agreementId,r]));
+  for(const r of records){
+    if(r.predecessorId!==null&&byId.get(r.predecessorId)?.successorId!==r.agreementId)corruptRecurring();
+    if(r.successorId!==null){
+      const successor=byId.get(r.successorId);
+      if(!successor||successor.predecessorId!==r.agreementId||
+        (r.stopFrom!==null&&successor.profile.schedule.startDate<r.stopFrom)||
+        (r.status==="CLOSED"&&r.stopFrom===null&&
+          (r.profile.schedule.endDate===null||successor.profile.schedule.startDate<=r.profile.schedule.endDate)))corruptRecurring();
+    }
+    // Reject cycles, with traversal bounded by registry capacity.
+    const seen=new Set<string>();let next:AgreementRecord|undefined=r;
+    while(next){if(seen.has(next.agreementId))corruptRecurring();seen.add(next.agreementId);
+      next=next.successorId===null?undefined:byId.get(next.successorId);}
+  }
+  return {generation,count,rows:records};
 }
 export function membersFor(rows:AgreementRecord[],vendorId:string):Member[]{
   return rows.filter(r=>r.status==="ACTIVE"&&r.profile.vendorId===vendorId)

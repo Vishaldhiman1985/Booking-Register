@@ -45,7 +45,7 @@ export function lifecycleTransition(old:AgreementRecord,action:Action,today:stri
       if(old.status!=="ACTIVE"||!(old.stopFrom!==null&&today>=old.stopFrom||s.endDate!==null&&today>s.endDate))blocked();
       return {...next,status:"CLOSED"};
     case "CANCEL":
-      if(old.status!=="DRAFT"&&!(old.status==="ACTIVE"&&today<s.firstDueDate))blocked();
+      if(old.status!=="DRAFT"&&!(old.status==="ACTIVE"&&today<s.firstDueDate&&old.successorId===null))blocked();
       return {...next,status:"CANCELLED"};
     case "REVISE_TERMS":
       if(old.status!=="ACTIVE"||!replacement||old.terms.length>=DEMO_TERM_CAP)blocked();

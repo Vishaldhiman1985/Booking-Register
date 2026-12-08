@@ -1,7 +1,7 @@
 import { test,expect } from "vitest";
 import { lifecycleTransition } from "../src/recurring/demoRecurringLifecycle";
 import { AgreementRecord,agreementProfile } from "../src/recurring/demoRecurringProfile";
-const base={hotelId:"demo-hotel",propertyId:"demo-a",agreementId:"recurring_one",revision:1,status:"DRAFT" as const,stopFrom:null,
+const base={hotelId:"demo-hotel",propertyId:"demo-a",agreementId:"recurring_one",revision:1,status:"DRAFT" as const,stopFrom:null,predecessorId:null,successorId:null,
   profile:agreementProfile({name:"Demo lease",vendorId:"vendor_one",typeCode:"HE0503",department:"Rooms",
     schedule:{startDate:"2027-01-01",firstDueDate:"2027-01-31",endDate:"2027-06-30",frequency:"MONTHLY",anchorDay:31,endOfMonth:false},
     initial:{effectiveDate:"2027-01-31",amountPaise:100,tax:{treatment:"UNKNOWN",amountBasis:"UNKNOWN",declaredRateBps:null,sacHsn:"",reviewNote:""},reference:""},
@@ -35,4 +35,9 @@ test("terms revisions cannot cross stop, rewrite past or overlap pending terms",
   expect(cancelled.terms).toEqual(active.terms);
   expect(revised.terms).toHaveLength(2);
   expect(()=>lifecycleTransition(active,"REVISE_TERMS","2027-02-01",null,{...amended,effectiveDate:"2027-01-31"},"Rent amendment")).toThrow();
+});
+
+test("linked active predecessor cannot be cancelled even before first due",()=>{
+  const active=lifecycleTransition(record,"ACTIVATE","2027-01-01",null);
+  expect(()=>lifecycleTransition({...active,successorId:"recurring_two",stopFrom:"2027-03-31"},"CANCEL","2027-01-02",null)).toThrow();
 });

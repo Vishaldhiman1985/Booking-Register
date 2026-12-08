@@ -40,7 +40,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
     search:async(data:object)=>(await httpsCallable(f,"demoVendorSearch")(data)).data,
     opening:async(data:object)=>(await httpsCallable(f,"demoVendorOpening")(data)).data,
     recurring:async(data:object)=>(await httpsCallable(f,"demoRecurringDraft")(data)).data,
-    recurringLifecycle:async(data:object)=>(await httpsCallable(f,"demoRecurringLifecycle")(data)).data};
+    recurringLifecycle:async(data:object)=>(await httpsCallable(f,"demoRecurringLifecycle")(data)).data,
+    recurringSuccessor:async(data:object)=>(await httpsCallable(f,"demoRecurringSuccessor")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -626,3 +627,62 @@ test("recurring revision fails closed on invalid timeline and stale classificati
   await db.doc(agreementPath).update({terms:[p.initial]});
   expect(await c.recurringLifecycle(revise)).toMatchObject({record:{revision:3},replay:false});
 });
+
+
+async function successorFixture(){
+  const {c,p,year}=await linkedRecurringFixture();
+  await c.recurringLifecycle(lifecycleAgreement());
+  const secondVendor="vendor_two";
+  await c.save(command({vendorId:secondVendor,operationId:"create-second-vendor",profile:{...profile,name:"Second synthetic supplier",
+    gstStatus:"UNREGISTERED",gstin:"",pan:"",typeCodes:["HE0503"]}}));
+  const cutoff=year+"-03-31",newProfile={...p,vendorId:secondVendor,name:"New demo lease",
+    schedule:{...p.schedule,startDate:cutoff,firstDueDate:cutoff},initial:{...p.initial,effectiveDate:cutoff}};
+  const base={...agreementScope,expectedRevision:2,successorId:"recurring_two",profile:newProfile,cutoff};
+  const link={...base,action:"LINK",operationId:"link-successor",reason:"Replace supplier contract",review:null};
+  const secondPath=path.replace(/vendor_one$/,"vendor_two"),secondGuard=secondPath+"/dependencyGuards/recurring";
+  const successorPath=agreementPath.replace(/recurring_one$/,"recurring_two");
+  return {c,p,year,base,link,secondPath,secondGuard,successorPath};
+}
+test("atomic recurring successor protects both vendors, preserves history and exact retry",async()=>{
+  const {c,base,link,secondGuard,successorPath,year}=await successorFixture();
+  expect(await c.recurringSuccessor({...base,action:"CHECK"})).toEqual({candidates:[]});
+  const result=await c.recurringSuccessor(link);
+  expect(result).toMatchObject({predecessor:{revision:3,status:"ACTIVE",successorId:"recurring_two",stopFrom:year+"-03-31"},
+    successor:{revision:1,status:"ACTIVE",predecessorId:"recurring_one"},replay:false});
+  expect((await db.doc(witnessPath).get()).get("members")).toEqual([{agreementId:"recurring_one",typeCode:"HE0503",revision:3}]);
+  expect((await db.doc(secondGuard).get()).get("members")).toEqual([{agreementId:"recurring_two",typeCode:"HE0503",revision:1}]);
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.lifecycle(lifecycle({vendorId:"vendor_two",operationId:"archive-second"}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.recurringLifecycle(lifecycleAgreement({action:"CANCEL",expectedRevision:3,operationId:"cancel-linked-old"})))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect(await c.recurringSuccessor(link)).toMatchObject({predecessor:{revision:3},successor:{revision:1},replay:true});
+  await expect(c.recurringSuccessor({...link,reason:"Different operation"})).rejects.toMatchObject({code:"functions/already-exists"});
+  expect((await db.doc(agreementPath+"/revisions/2").get()).get("successorId")).toBeNull();
+  expect((await db.doc(successorPath+"/revisions/1").get()).get("predecessorId")).toBe("recurring_one");
+  expect((await db.doc(recurringRoot).get()).get("count")).toBe(2);
+},30000);
+test("successor rejects overlap and forged dependency; no partial records on failure",async()=>{
+  const {c,link,secondGuard,successorPath,year}=await successorFixture();
+  const before=(await db.doc(agreementPath).get()).data(),oldGuard=(await db.doc(witnessPath).get()).data();
+  await expect(c.recurringSuccessor({...link,profile:{...link.profile,schedule:{...link.profile.schedule,startDate:year+"-03-01"}}}))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  const original=(await db.doc(secondGuard).get()).data()!;
+  await db.doc(secondGuard).update({activeCount:1});
+  await expect(c.recurringSuccessor(link)).rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect((await db.doc(agreementPath).get()).data()).toEqual(before);
+  expect((await db.doc(witnessPath).get()).data()).toEqual(oldGuard);
+  expect((await db.doc(successorPath).get()).exists).toBe(false);
+  expect((await db.doc(agreementPath+"/revisions/3").get()).exists).toBe(false);
+  await db.doc(secondGuard).set(original);
+  await c.recurringSuccessor(link);
+  await recurringGrant(c.uid).delete();
+  await expect(c.recurringSuccessor(link)).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("successor and new vendor archive race cannot leave an active archived supplier",async()=>{
+  const {c,link,secondPath,successorPath}=await successorFixture();
+  const result=await Promise.allSettled([c.recurringSuccessor(link),
+    c.lifecycle(lifecycle({vendorId:"vendor_two",operationId:"archive-second"}))]);
+  expect(result.filter(r=>r.status==="fulfilled")).toHaveLength(1);
+  const vendor=(await db.doc(secondPath).get()).data(),successor=(await db.doc(successorPath).get()).data();
+  expect(vendor?.archived===true&&successor?.status==="ACTIVE").toBe(false);
+},30000);
