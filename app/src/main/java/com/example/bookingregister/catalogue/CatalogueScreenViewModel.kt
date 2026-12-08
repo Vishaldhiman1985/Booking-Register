@@ -98,5 +98,29 @@ internal class CatalogueScreenViewModel : ViewModel() {
         }
     }
 
+    fun parentOptions(): List<CatalogueParentOption> {
+        val ready = mutable.value as? CatalogueScreenState.Ready ?: return emptyList()
+        if (ready.page.filters != filters) return emptyList()
+        return projection?.parentOptions(filters.tab).orEmpty()
+    }
+
+    fun parentDetail(id: String): CatalogueParentDetail? {
+        val ready = mutable.value as? CatalogueScreenState.Ready ?: return null
+        if (!ready.page.editingAllowed || ready.page.filters != filters) return null
+        return projection?.parentDetail(filters.scope,filters.tab,id)
+    }
+
+    fun saveParent(context: Context, detail: CatalogueParentDetail, activation: Activation, reason: String): String? {
+        if (mutable.value !is CatalogueScreenState.Ready) return "Catalogue unavailable; reopen editor."
+        val current = projection ?: return "Catalogue unavailable."
+        return try {
+            current.saveParent(filters.scope,filters.tab,detail,activation,"parent-edit-" + java.util.UUID.randomUUID(),reason)
+            load(context,filters.copy(offset = 0))
+            null
+        } catch (e: IllegalArgumentException) {
+            e.message ?: "Invalid activation or outdated revision."
+        }
+    }
+
     fun retry(context: Context) = load(context, filters)
 }

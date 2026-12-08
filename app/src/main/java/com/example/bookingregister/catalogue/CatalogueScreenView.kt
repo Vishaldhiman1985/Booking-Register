@@ -35,6 +35,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
     private val next = Button(host)
     private val retry = Button(host)
     private val custom = Button(host)
+    private val more = Button(host)
     private val manager = LinearLayoutManager(host)
     private val adapter = CatalogueRows { row ->
         val state = vm.state.value as? CatalogueScreenState.Ready
@@ -109,7 +110,13 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
                 }
             }
         }
-        addView(custom)
+        more.text = "More filters"
+        more.isEnabled = false
+        more.setOnClickListener { CatalogueParentDialog.show(host,vm) }
+        val tools = LinearLayout(host).apply { orientation = HORIZONTAL }
+        tools.addView(more,LayoutParams(0,-2,1f))
+        tools.addView(custom,LayoutParams(0,-2,1f))
+        addView(tools)
         addView(message)
         retry.text = "Retry"
         retry.visibility = GONE
@@ -170,6 +177,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
         next.isEnabled = false
         retry.visibility = GONE
         custom.isEnabled = false
+        more.isEnabled = false
         when (state) {
             CatalogueScreenState.Idle -> message.text = "Open catalogue to load"
             is CatalogueScreenState.Loading -> {
@@ -186,6 +194,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
             is CatalogueScreenState.Ready -> {
                 val p = state.page
                 custom.isEnabled = p.editingAllowed
+                more.isEnabled = true
                 val scroll = vm.scrollPosition
                 val current = p.filters
                 rendered = current
@@ -196,6 +205,10 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
                 message.text = if (p.rows.isEmpty()) "No matching records" else
                     "Showing " + (p.filters.offset + 1) + "–" + (p.filters.offset + p.rows.size) +
                         " of " + p.totalMatches + if (p.ambiguous) " · Choose manually: multiple meanings" else ""
+                p.filters.parentId?.let { id ->
+                    message.append(" · " + (vm.parentOptions().firstOrNull { it.id == id }?.name ?: id))
+                }
+                p.filters.costClass?.let { message.append(" · " + it.name.replace('_',' ')) }
                 if (!p.editingAllowed) message.append(" · All demo properties: read only")
                 previous.isEnabled = p.filters.offset > 0
                 next.isEnabled = p.nextOffset != null
