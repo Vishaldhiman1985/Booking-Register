@@ -3118,3 +3118,6 @@ export { demoVendorRead } from "./vendor/demoVendorRead";
 
 // Step 4C: isolated demo-only vendor create/edit and duplicate review.
 export { demoVendorSave } from "./vendor/demoVendorSave";
+
+// Step 4C: bounded demo vendor list and history.
+export { demoVendorPage } from "./vendor/demoVendorPage";

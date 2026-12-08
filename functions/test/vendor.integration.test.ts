@@ -34,7 +34,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
   }
   const f=getFunctions(app,"asia-south1");connectFunctionsEmulator(f,"127.0.0.1",5001);
   return {uid,app,call:async(extra:object={})=>(await httpsCallable(f,"demoVendorRead")({...scope,...extra})).data,
-    save:async(data:object)=>(await httpsCallable(f,"demoVendorSave")(data)).data};
+    save:async(data:object)=>(await httpsCallable(f,"demoVendorSave")(data)).data,
+    page:async(data:object)=>(await httpsCallable(f,"demoVendorPage")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -174,4 +175,47 @@ test("unindexed preexisting records block implicit initialization; foreign write
   await expect(c.save(command({vendorId:"vendor_two"}))).rejects.toMatchObject({code:"functions/failed-precondition"});
   await expect(c.save(command({propertyId:"q"}))).rejects.toMatchObject({code:"functions/permission-denied"});
   await expect(c.save(command({actorId:"forged"}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+});
+
+const listPage=(extra:object={})=>({hotelId:hotel,propertyId:property,action:"LIST",limit:1,after:null,archived:null,...extra});
+const historyPage=(extra:object={})=>({...scope,action:"HISTORY",limit:1,before:null,...extra});
+test("vendor list is bounded deterministic and redacts restricted fields",async()=>{
+  const writer=await mutationClient();
+  await writer.save(command());
+  await writer.save(command({vendorId:"vendor_two",operationId:"second",
+    profile:{...profile,name:"Another supplier",gstStatus:"UNKNOWN",gstin:"",pan:""}}));
+  const reader=await client("MANAGER",["READ"]);
+  const page=await reader.page(listPage()) as {records:{vendorId:string;profile:object}[];next:string};
+  expect(page.records).toHaveLength(1);
+  expect(page.records[0].vendorId).toBe("vendor_one");
+  expect(page.records[0].profile).not.toHaveProperty("gstin");
+  expect(page.next).toBe("vendor_one");
+  expect(await reader.page(listPage({after:page.next}))).toMatchObject({records:[{vendorId:"vendor_two"}],next:null});
+  expect(await reader.page(listPage({archived:true}))).toEqual({records:[],next:null});
+  await expect(reader.page(listPage({limit:101}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+});
+test("vendor history pages preserve descending immutable snapshots and redact audit text",async()=>{
+  const writer=await mutationClient();
+  await writer.save(command());
+  await writer.save(command({expectedRevision:1,operationId:"edit",reason:"Synthetic audit reason",
+    profile:{...profile,name:"Renamed supplier"}}));
+  const latest=await writer.page(historyPage()) as {next:number};
+  expect(latest).toMatchObject({records:[{record:{revision:2,profile:{name:"Renamed supplier"}},reason:"Synthetic audit reason"}],next:2});
+  const reader=await client("MANAGER",["READ"]);
+  const earlier=await reader.page(historyPage({before:latest.next})) as {records:object[];next:null};
+  expect(earlier).toMatchObject({records:[{record:{revision:1,profile:{name:profile.name},taxRestricted:true}}],next:null});
+  expect(earlier.records[0]).not.toHaveProperty("reason");
+  expect(JSON.stringify(earlier)).not.toContain(profile.gstin);
+  await db.doc(path+"/revisions/1").delete();
+  await expect(reader.page(historyPage({before:2}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+});
+test("vendor pages reauthorize on each request and reject foreign scope and invalid cursor",async()=>{
+  const writer=await mutationClient();
+  await writer.save(command());
+  await expect(writer.page(historyPage({before:2}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await expect(writer.page(listPage({propertyId:"q"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(writer.page(listPage({propertyId:"ALL"}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await grant(writer.uid).delete();
+  await expect(writer.page(listPage())).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(writer.page(historyPage())).rejects.toMatchObject({code:"functions/permission-denied"});
 });
