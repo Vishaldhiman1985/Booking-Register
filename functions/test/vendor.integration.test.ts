@@ -578,3 +578,51 @@ test("recurring guard rejects v1 and forged membership; activation rechecks gran
     .rejects.toMatchObject({code:"functions/failed-precondition"});
   expect((await db.doc(agreementPath).get()).get("revision")).toBe(2);
 });
+
+
+test("recurring terms revision updates guard atomically, redacts terms, retains audit and cancels pending revision",async()=>{
+  const {c,p,year}=await linkedRecurringFixture();
+  await c.recurringLifecycle(lifecycleAgreement());
+  const revised={...p.initial,effectiveDate:year+"-03-31",amountPaise:250000,
+    tax:{...p.initial.tax,reviewNote:"Sensitive amendment note"}};
+  const revise=lifecycleAgreement({action:"REVISE_TERMS",expectedRevision:2,operationId:"revise-terms",
+    reason:"Increase agreed rent",replacement:revised});
+  expect(await c.recurringLifecycle(revise)).toMatchObject({record:{revision:3,terms:[p.initial,revised]},replay:false});
+  expect((await db.doc(witnessPath).get()).get("members")).toEqual([{agreementId:"recurring_one",typeCode:"HE0503",revision:3}]);
+  expect(await c.recurringLifecycle(revise)).toMatchObject({record:{revision:3},replay:true});
+  await expect(c.recurringLifecycle({...revise,replacement:{...revised,amountPaise:260000}})).rejects.toMatchObject({code:"functions/already-exists"});
+  await expect(c.recurringLifecycle({...revise,expectedRevision:3,operationId:"overlap-revision",
+    replacement:{...revised,effectiveDate:year+"-04-30"}})).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.recurringLifecycle(lifecycleAgreement({action:"SCHEDULE_STOP",expectedRevision:3,
+    operationId:"conflicting-stop",cutoff:year+"-03-31"}))).rejects.toMatchObject({code:"functions/failed-precondition"});
+  const reader=await recurringClient(["READ"],[]);
+  const visible=await reader.recurring(readAgreement());
+  expect(visible).toMatchObject({record:{terms:[{amountPaise:p.initial.amountPaise},{amountPaise:250000}],taxRestricted:true}});
+  expect(JSON.stringify(visible)).not.toContain("Sensitive amendment note");
+  expect(JSON.stringify(visible)).not.toContain("declaredRateBps");
+  await expect(reader.recurringLifecycle(revise)).rejects.toMatchObject({code:"functions/permission-denied"});
+  const cancel=lifecycleAgreement({action:"CANCEL_REVISION",expectedRevision:3,operationId:"cancel-revision",reason:"Cancel pending amendment"});
+  expect(await c.recurringLifecycle(cancel)).toMatchObject({record:{revision:4,terms:[p.initial]},replay:false});
+  expect(await c.recurringLifecycle(cancel)).toMatchObject({record:{revision:4},replay:true});
+  expect(await c.recurringLifecycle(revise)).toMatchObject({record:{revision:3,terms:[p.initial,revised]},replay:true});
+  expect((await db.doc(agreementPath+"/revisions/3").get()).get("terms")).toEqual([p.initial,revised]);
+  expect((await db.doc(witnessPath).get()).get("members")).toEqual([{agreementId:"recurring_one",typeCode:"HE0503",revision:4}]);
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+},30000);
+test("recurring revision fails closed on invalid timeline and stale classification without mutating guard",async()=>{
+  const {c,p,year}=await linkedRecurringFixture();
+  await c.recurringLifecycle(lifecycleAgreement());
+  const revise=lifecycleAgreement({action:"REVISE_TERMS",expectedRevision:2,operationId:"revise-terms",
+    replacement:{...p.initial,effectiveDate:year+"-03-31",amountPaise:250000}});
+  const guard=(await db.doc(witnessPath).get()).data();
+  await db.doc("hotels/"+hotel+"/catalogueProperties/p/records/TYPE_HE0503").update({"preference.activation":"OFF"});
+  await expect(c.recurringLifecycle(revise)).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await db.doc("hotels/"+hotel+"/catalogueProperties/p/records/TYPE_HE0503").update({"preference.activation":"ON"});
+  await db.doc(agreementPath).update({terms:[]});
+  await expect(c.recurringLifecycle(revise)).rejects.toMatchObject({code:"functions/failed-precondition"});
+  await expect(c.recurring(readAgreement())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect((await db.doc(witnessPath).get()).data()).toEqual(guard);
+  expect((await db.doc(agreementPath+"/revisions/3").get()).exists).toBe(false);
+  await db.doc(agreementPath).update({terms:[p.initial]});
+  expect(await c.recurringLifecycle(revise)).toMatchObject({record:{revision:3},replay:false});
+});

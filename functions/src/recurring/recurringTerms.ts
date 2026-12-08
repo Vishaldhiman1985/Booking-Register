@@ -27,24 +27,24 @@ export function recurringTerms(raw:unknown):Terms{
   const v=object(raw);exactKeys(v,["effectiveDate","amountPaise","tax","reference"]);
   return {effectiveDate:date(v.effectiveDate),amountPaise:positive(v.amountPaise),tax:taxDeclaration(v.tax),reference:recurringText(v.reference,200)};
 }
-function validated(s:Schedule,raw:unknown):Terms[]{
+export function validateTerms(s:Schedule,raw:unknown):Terms[]{
   check(Array.isArray(raw)&&raw.length>=1&&raw.length<=1000,"INVALID_TERMS");
   const terms=raw.map(recurringTerms);
   check(terms[0].effectiveDate===s.firstDueDate&&terms.every((t,i)=>boundary(s,t.effectiveDate)&&(i===0||terms[i-1].effectiveDate<t.effectiveDate)),"INVALID_TERMS");
   return terms;
 }
 export function reviseTerms(rawSchedule:unknown,rawTerms:unknown,rawReplacement:unknown,rawToday:unknown,reason:unknown,rawStop:unknown=null):Terms[]{
-  const s=schedule(rawSchedule),terms=validated(s,rawTerms),replacement=recurringTerms(rawReplacement),today=date(rawToday);
+  const s=schedule(rawSchedule),terms=validateTerms(s,rawTerms),replacement=recurringTerms(rawReplacement),today=date(rawToday);
   recurringText(reason,300,5);
   const stop=rawStop===null?null:date(rawStop);
   check(stop===null||boundary(s,stop),"INVALID_CUTOFF");
   const last=terms[terms.length-1];
   check(terms.length<1000&&(terms.length===1||last.effectiveDate<=today),"PENDING_REVISION");
   check(replacement.effectiveDate>today&&replacement.effectiveDate>last.effectiveDate&&(stop===null||replacement.effectiveDate<stop),"INVALID_EFFECTIVE_DATE");
-  return validated(s,[...terms,replacement]);
+  return validateTerms(s,[...terms,replacement]);
 }
 export function cancelPendingTerms(rawSchedule:unknown,rawTerms:unknown,rawToday:unknown,reason:unknown):Terms[]{
-  const terms=validated(schedule(rawSchedule),rawTerms),today=date(rawToday);recurringText(reason,300,5);
+  const terms=validateTerms(schedule(rawSchedule),rawTerms),today=date(rawToday);recurringText(reason,300,5);
   check(terms.length>1&&terms[terms.length-1].effectiveDate>today,"NO_PENDING_REVISION");
   return terms.slice(0,-1);
 }

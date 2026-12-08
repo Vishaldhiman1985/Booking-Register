@@ -91,7 +91,7 @@ export const demoRecurringDraft=onCall(async request=>{
     if(matches.length? !c.review||hash(matches)!==hash(c.review.candidates):c.review!==null)
       throw new HttpsError("failed-precondition","Review current duplicate candidates.");
     if(!old&&count>=RECURRING_CAP)throw new HttpsError("failed-precondition","Demo agreement limit reached.");
-    const record:AgreementRecord={...s,agreementId:c.agreementId,revision:next,status:"DRAFT",profile:c.profile,stopFrom:null};
+    const record:AgreementRecord={...s,agreementId:c.agreementId,revision:next,status:"DRAFT",profile:c.profile,stopFrom:null,terms:[c.profile.initial]};
     const persisted={...record,version:RECURRING_VERSION,operationId:c.operationId,actorId:uid,
       reason:c.reason,review:c.review,fingerprint,changedAt:FieldValue.serverTimestamp()};
     tx.set(registry,{...s,version:RECURRING_VERSION,generation:generation+1,count:count+(old?0:1)});
