@@ -10,6 +10,7 @@ import { loadRecurringRegistry } from "./demoRecurringGuard";
 import { AgreementStatus,storedAgreement,recurringView,corruptRecurring,recurringRevision,agreementSnapshotHash } from "./demoRecurringProfile";
 import { recurringKey,RecurringKey,forecast } from "./recurringSchedule";
 import { recurringText } from "./recurringTerms";
+import { recurringReviewRequired } from "./demoRecurringEligibility";
 
 type Cursor={propertyId:string;after:string|null};
 type Search={action:"SEARCH";hotelId:string;propertyIds:string[];limit:number;cursor:Cursor|null;
@@ -77,12 +78,14 @@ export const demoRecurringPage=onCall(async request=>{
         const docs=await tx.getAll(...ids.map(v=>vendorCollection(s).doc(v)));
         for(const doc of docs){if(!doc.exists)corruptRecurring();names.set(doc.id,storedVendor(doc,s).profile.name);}
       }
-      const records=page.filter(r=>{
+      const matches=page.filter(r=>{
         if(c.status!==null&&r.status!==c.status||c.typeCode!==null&&r.profile.typeCode!==c.typeCode)return false;
         if(c.mode==="NONE")return true;
         const value=c.mode==="NAME"?r.profile.name:c.mode==="REFERENCE"?r.terms[r.terms.length-1].reference:names.get(r.profile.vendorId)??"";
         return normalizedVendorName(value).includes(c.query);
-      }).map(r=>recurringView(r,accesses[n].tax));
+      });
+      const records=await Promise.all(matches.map(async r=>({...recurringView(r,accesses[n].tax),
+        classificationReviewRequired:await recurringReviewRequired(tx,r)})));
       let next:Cursor|null=null;
       if(scanned.length>c.limit)next={propertyId:s.propertyId,after:page[page.length-1].agreementId};
       else if(n+1<scopes.length)next={propertyId:scopes[n+1].propertyId,after:null};
@@ -118,6 +121,7 @@ export const demoRecurringPage=onCall(async request=>{
       return {...row,...(access.tax?{amountBasis:term.tax.amountBasis}:{})};
     });
     return {rows,nextAfterSlot:r.status==="CANCELLED"?null:result.nextAfterSlot,revision:r.revision,
-      status:r.status,taxRestricted:!access.tax,state:"PREPARATION_ONLY"};
+      status:r.status,taxRestricted:!access.tax,state:"PREPARATION_ONLY",
+      classificationReviewRequired:await recurringReviewRequired(tx,r)};
   });
 });

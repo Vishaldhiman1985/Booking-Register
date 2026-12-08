@@ -11,6 +11,7 @@ import { agreementProfile,agreementReview,AgreementProfile,Review,AgreementRecor
   recurringView,overlappingDraft,corruptRecurring,RECURRING_VERSION,RECURRING_CAP } from "./demoRecurringProfile";
 import { recurringKey,RecurringKey } from "./recurringSchedule";
 import { recurringText } from "./recurringTerms";
+import { recurringReviewRequired } from "./demoRecurringEligibility";
 type Base=RecurringKey & {expectedRevision:number;profile:AgreementProfile};
 type Save=Base & {action:"SAVE";operationId:string;reason:string;review:Review|null};
 type Command=(RecurringKey & {action:"READ"})|(Base & {action:"CHECK"})|Save;
@@ -35,7 +36,9 @@ export const demoRecurringDraft=onCall(async request=>{
     const access=await authorizeRecurring(tx,s,uid,c.action==="READ"?["READ"]:["READ","MANAGE","TAX"]);
     if(c.action==="READ"){
       const doc=await tx.get(target);
-      return {record:doc.exists?recurringView(storedAgreement(doc,s),access.tax):null};
+      if(!doc.exists)return {record:null};
+      const record=storedAgreement(doc,s);
+      return {record:{...recurringView(record,access.tax),classificationReviewRequired:await recurringReviewRequired(tx,record)}};
     }
     await authorizeVendor(tx,s,uid,["READ"]);
     const [guard,current]=await tx.getAll(registry,target);

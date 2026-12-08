@@ -767,3 +767,61 @@ test("recurring forecast uses exact revised amounts, cutoff and stable occurrenc
   expect(await c.recurringPage(recurringForecast(year,{expectedRevision:5}))).toMatchObject({rows:[],nextAfterSlot:null,status:"CANCELLED"});
   await expect(c.recurringPage(recurringForecast(year,{expectedRevision:5,through:(year+1)+"-04-30"}))).rejects.toMatchObject({code:"functions/invalid-argument"});
 },30000);
+
+
+test("open recurring agreement exposes derived review flag without changing history or leaking vendor details",async()=>{
+  const {c,p,year}=await linkedRecurringFixture();
+  await c.recurringLifecycle(lifecycleAgreement());
+  const reader=await recurringClient(["READ"],[]);
+  const before=(await db.doc(agreementPath).get()).data();
+  const guard=(await db.doc(witnessPath).get()).data();
+  expect(await reader.recurring(readAgreement())).toMatchObject({record:{classificationReviewRequired:false}});
+  const preference=db.doc("hotels/"+hotel+"/catalogueProperties/p/records/TYPE_HE0503");
+  await preference.update({"preference.activation":"OFF"});
+  const response=await reader.recurring(readAgreement());
+  expect(response).toMatchObject({record:{revision:2,classificationReviewRequired:true,taxRestricted:true}});
+  expect(JSON.stringify(response)).not.toContain(profile.gstin);
+  expect(JSON.stringify(response)).not.toContain("Restricted review");
+  expect(await reader.recurringPage(recurringSearch())).toMatchObject({records:[{classificationReviewRequired:true}]});
+  expect(await reader.recurringPage(recurringForecast(year))).toMatchObject({classificationReviewRequired:true,rows:[{amountPaise:p.initial.amountPaise}]});
+  expect((await db.doc(agreementPath).get()).data()).toEqual(before);
+  expect((await db.doc(witnessPath).get()).data()).toEqual(guard);
+  await preference.update({"preference.activation":"ON"});
+  expect(await reader.recurring(readAgreement())).toMatchObject({record:{classificationReviewRequired:false}});
+  expect((await db.doc(agreementPath+"/revisions/3").get()).exists).toBe(false);
+},30000);
+
+test("historically ended active agreement closes transactionally and renews with a separate identity",async()=>{
+  // Explicit emulator-only historical fixture: no override of the server business clock.
+  const {c,p,year}=await linkedRecurringFixture();
+  const past=year-2,first=past+"-01-31",end=past+"-03-31";
+  const historical={...p,schedule:{...p.schedule,startDate:past+"-01-01",firstDueDate:first,endDate:end},
+    initial:{...p.initial,effectiveDate:first}};
+  await c.recurring(draftCommand({expectedRevision:1,operationId:"historical-draft",profile:historical}));
+  const draft=(await db.doc(agreementPath).get()).data()!;
+  const active={...draft,status:"ACTIVE",revision:3,operationId:"fixture-historical-activation",reason:"Historical emulator fixture"};
+  const batch=db.batch();
+  batch.set(db.doc(agreementPath),active);
+  batch.set(db.doc(agreementPath+"/revisions/3"),active);
+  batch.update(db.doc(recurringRoot),{generation:3});
+  batch.update(db.doc(witnessPath),{activeCount:1,members:[{agreementId:"recurring_one",typeCode:"HE0503",revision:3}]});
+  await batch.commit();
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  const close=lifecycleAgreement({action:"FINALIZE_CLOSE",expectedRevision:3,operationId:"close-historical",reason:"Finalize expired agreement"});
+  expect(await c.recurringLifecycle(close)).toMatchObject({record:{revision:4,status:"CLOSED"},replay:false});
+  expect(await c.recurringLifecycle(close)).toMatchObject({record:{revision:4,status:"CLOSED"},replay:true});
+  expect((await db.doc(witnessPath).get()).get("members")).toEqual([]);
+  expect(await c.recurringPage(recurringForecast(past,{expectedRevision:4,limit:100}))).toMatchObject({
+    status:"CLOSED",classificationReviewRequired:null,rows:[{dueDate:first},{dueDate:past+"-02-"+(new Date(Date.UTC(past,2,0)).getUTCDate())},{dueDate:end}]});
+  // Same vendor is eligible again; renewed agreement has a new ID and reserves the guard.
+  const renewal={...agreementScope,action:"LINK",expectedRevision:4,successorId:"recurring_renewed",profile:p,cutoff:null,
+    operationId:"renew-closed",reason:"Renew expired agreement",review:null};
+  expect(await c.recurringSuccessor(renewal)).toMatchObject({predecessor:{status:"CLOSED",revision:5,successorId:"recurring_renewed"},
+    successor:{status:"ACTIVE",revision:1,predecessorId:"recurring_one"},replay:false});
+  expect(await c.recurringSuccessor(renewal)).toMatchObject({replay:true});
+  expect((await db.doc(witnessPath).get()).get("members")).toEqual([{agreementId:"recurring_renewed",typeCode:"HE0503",revision:1}]);
+  await expect(c.lifecycle(lifecycle())).rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect((await db.doc(agreementPath+"/revisions/3").get()).get("status")).toBe("ACTIVE");
+  expect((await db.doc(agreementPath+"/revisions/4").get()).get("status")).toBe("CLOSED");
+  expect((await db.doc(agreementPath+"/revisions/4").get()).get("successorId")).toBeNull();
+},30000);
