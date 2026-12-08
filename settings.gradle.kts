@@ -11,9 +11,9 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-plugins {
-    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
-}
+// The daemon JDK is pinned in gradle/gradle-daemon-jvm.properties.
+// Existing JDK installation/provisioning is sufficient; no settings-level
+// auto-provisioning resolver plugin is required for this Android build.
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
