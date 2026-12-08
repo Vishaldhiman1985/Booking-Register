@@ -37,7 +37,8 @@ async function client(role:string|null="OWNER",permissions=["READ","TAX"]){
     save:async(data:object)=>(await httpsCallable(f,"demoVendorSave")(data)).data,
     page:async(data:object)=>(await httpsCallable(f,"demoVendorPage")(data)).data,
     lifecycle:async(data:object)=>(await httpsCallable(f,"demoVendorLifecycle")(data)).data,
-    search:async(data:object)=>(await httpsCallable(f,"demoVendorSearch")(data)).data};
+    search:async(data:object)=>(await httpsCallable(f,"demoVendorSearch")(data)).data,
+    opening:async(data:object)=>(await httpsCallable(f,"demoVendorOpening")(data)).data};
 }
 beforeAll(()=>{safety();admin=adminInit({projectId:PROJECT},"vendor-step4c");db=getFirestore(admin);});
 beforeEach(async()=>{
@@ -323,4 +324,68 @@ test("GST search requires tax grant for every requested property and rejects mal
   for(const input of [{propertyIds:["ALL"]},{propertyIds:["p","p"]},{limit:101},
     {cursor:{propertyId:"q",after:null}},{typeCode:"HE0101"},{mode:"MOBILE",query:"12"}])
     await expect(c.search(searchPage(input))).rejects.toMatchObject({code:"functions/invalid-argument"});
+});
+
+const openingPath=path+"/openingDraft/current";
+const openingDraft={payablePaise:null,advancePaise:0,effectiveDate:"2026-12-01",
+  reference:"Synthetic source reference",reason:"Prepare opening evidence"};
+const openingSave=(extra:object={})=>({...scope,action:"SAVE",expectedRevision:0,expectedVendorRevision:1,
+  operationId:"opening_one",draft:openingDraft,...extra});
+const openingRead=(extra:object={})=>({...scope,action:"READ",revision:null,...extra});
+test("opening preparation distinguishes missing unknown zero and separate exact amounts without posting",async()=>{
+  const c=await client("MANAGER",["READ","OPENING_PREPARE"]);
+  const before=(await db.doc(path).get()).data();
+  expect(await c.opening(openingRead())).toEqual({record:null,state:"PREPARATION_ONLY"});
+  expect(await c.opening(openingSave())).toMatchObject({record:{revision:1,draft:openingDraft},state:"PREPARATION_ONLY",replay:false});
+  const next={...openingDraft,payablePaise:9007199254740991,advancePaise:12345};
+  expect(await c.opening(openingSave({expectedRevision:1,operationId:"opening_two",draft:next})))
+    .toMatchObject({record:{revision:2,draft:next},replay:false});
+  expect(await c.opening(openingRead())).toMatchObject({record:{revision:2,draft:next}});
+  expect(await c.opening(openingRead({revision:1}))).toMatchObject({record:{revision:1,draft:openingDraft}});
+  expect((await db.doc(path).get()).data()).toEqual(before);
+  expect((await db.doc(path).listCollections()).map(x=>x.id)).toEqual(["openingDraft"]);
+  expect((await db.doc("hotels/"+hotel).listCollections()).map(x=>x.id).sort())
+    .toEqual(["managedProperties","vendorOperations","vendorProperties"]);
+});
+test("opening preparation rejects malformed money date scope and posting fields",async()=>{
+  const c=await client("OWNER",["READ","OPENING_PREPARE"]);
+  for(const draft of [{...openingDraft,payablePaise:-1},{...openingDraft,advancePaise:1.5},
+    {...openingDraft,payablePaise:9007199254740992},{...openingDraft,payablePaise:"0"},
+    {...openingDraft,effectiveDate:"2026-02-30"},{...openingDraft,reference:""},
+    {...openingDraft,reason:"no"},{...openingDraft,post:true}])
+    await expect(c.opening(openingSave({draft}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await expect(c.opening(openingSave({propertyId:"ALL"}))).rejects.toMatchObject({code:"functions/invalid-argument"});
+  await expect(c.opening(openingSave({vendorId:"vendor_missing"}))).rejects.toMatchObject({code:"functions/not-found"});
+  expect((await db.doc(openingPath).get()).exists).toBe(false);
+});
+test("opening preparation is separate grant scoped and denied for direct clients and revoked replay",async()=>{
+  const manager=await client("MANAGER",["READ","MANAGE","TAX"]),c=await client("OWNER",["READ","OPENING_PREPARE"]);
+  await expect(manager.opening(openingRead())).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(manager.opening(openingSave())).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(c.opening(openingRead({propertyId:"q"}))).rejects.toMatchObject({code:"functions/permission-denied"});
+  await c.opening(openingSave());
+  const fs=clientFirestore(c.app);connectFirestoreEmulator(fs,"127.0.0.1",8080);
+  await expect(getDoc(doc(fs,openingPath))).rejects.toMatchObject({code:"permission-denied"});
+  await expect(setDoc(doc(fs,openingPath),{payablePaise:0})).rejects.toMatchObject({code:"permission-denied"});
+  await grant(c.uid).delete();
+  await expect(c.opening(openingSave())).rejects.toMatchObject({code:"functions/permission-denied"});
+  await expect(c.opening(openingRead())).rejects.toMatchObject({code:"functions/permission-denied"});
+});
+test("opening preparation preserves history on replay conflicts and archive",async()=>{
+  const c=await mutationClient();
+  await grant(c.uid).update({permissions:["READ","MANAGE","TAX","OPENING_PREPARE"]});
+  await c.save(command());
+  await c.opening(openingSave());
+  expect(await c.opening(openingSave())).toMatchObject({record:{revision:1},replay:true});
+  await expect(c.opening(openingSave({draft:{...openingDraft,advancePaise:1}})))
+    .rejects.toMatchObject({code:"functions/already-exists"});
+  await expect(c.opening(openingSave({operationId:"stale_opening"}))).rejects.toMatchObject({code:"functions/aborted"});
+  await clearWitness();
+  await c.lifecycle(lifecycle());
+  await expect(c.opening(openingSave({expectedRevision:1,expectedVendorRevision:2,operationId:"archived_opening"})))
+    .rejects.toMatchObject({code:"functions/failed-precondition"});
+  expect(await c.opening(openingRead())).toMatchObject({record:{revision:1}});
+  expect(await c.opening(openingSave())).toMatchObject({record:{revision:1},replay:true});
+  await db.doc(openingPath+"/revisions/1").delete();
+  await expect(c.opening(openingRead({revision:1}))).rejects.toMatchObject({code:"functions/failed-precondition"});
 });
