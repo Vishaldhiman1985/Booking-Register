@@ -16,6 +16,8 @@ jobs:
     if: github.ref == 'refs/heads/codex/pms-native-rebuild-v2' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      PMS_CI_CENTRAL_MIRROR: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,6 +47,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            **/gradle-wrapper.properties
+            gradle/libs.versions.toml
+            gradle/gradle-daemon-jvm.properties
+            gradle.properties
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
