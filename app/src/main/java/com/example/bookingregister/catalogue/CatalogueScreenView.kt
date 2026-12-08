@@ -34,6 +34,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
     private val previous = Button(host)
     private val next = Button(host)
     private val retry = Button(host)
+    private val custom = Button(host)
     private val manager = LinearLayoutManager(host)
     private val adapter = CatalogueRows { row ->
         val state = vm.state.value as? CatalogueScreenState.Ready
@@ -99,6 +100,16 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
             if (changed != old.copy(offset = 0)) vm.load(host, changed)
         }
         addView(filter)
+        custom.text = "Custom groups and items"
+        custom.isEnabled = false
+        custom.setOnClickListener {
+            vm.customOverview()?.let { overview ->
+                CatalogueCustomDialog.show(host,overview) { revision,change,reason ->
+                    vm.saveCustom(host,overview.scope,revision,change,reason)
+                }
+            }
+        }
+        addView(custom)
         addView(message)
         retry.text = "Retry"
         retry.visibility = GONE
@@ -158,6 +169,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
         previous.isEnabled = false
         next.isEnabled = false
         retry.visibility = GONE
+        custom.isEnabled = false
         when (state) {
             CatalogueScreenState.Idle -> message.text = "Open catalogue to load"
             is CatalogueScreenState.Loading -> {
@@ -173,6 +185,7 @@ internal class CatalogueScreenView(private val host: AppCompatActivity) : Linear
             }
             is CatalogueScreenState.Ready -> {
                 val p = state.page
+                custom.isEnabled = p.editingAllowed
                 val scroll = vm.scrollPosition
                 val current = p.filters
                 rendered = current

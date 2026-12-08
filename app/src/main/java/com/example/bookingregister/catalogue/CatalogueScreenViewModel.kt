@@ -79,5 +79,24 @@ internal class CatalogueScreenViewModel : ViewModel() {
         }
     }
 
+    fun customOverview(): DemoCustomOverview? {
+        val ready = mutable.value as? CatalogueScreenState.Ready ?: return null
+        if (!ready.page.editingAllowed || ready.page.filters != filters) return null
+        return projection?.customOverview(filters.scope)
+    }
+
+    fun saveCustom(context: Context, captured: DemoCatalogueScope, revision: Long,
+                   change: CatalogueChange, reason: String): String? {
+        if (mutable.value !is CatalogueScreenState.Ready) return "Catalogue unavailable; reopen editor."
+        val current = projection ?: return "Catalogue unavailable."
+        return try {
+            current.saveCustom(filters.scope,captured,revision,change,"custom-edit-" + java.util.UUID.randomUUID(),reason)
+            load(context,filters.copy(offset = 0))
+            null
+        } catch (e: IllegalArgumentException) {
+            e.message ?: "Invalid custom record. Check identity, group, units and revision."
+        }
+    }
+
     fun retry(context: Context) = load(context, filters)
 }

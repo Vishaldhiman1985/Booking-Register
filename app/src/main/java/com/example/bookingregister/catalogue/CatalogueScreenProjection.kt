@@ -30,6 +30,10 @@ internal data class CatalogueScreenPage(
 )
 internal class CatalogueScreenProjection(private val seed: CatalogueSeed, private val repo: CataloguePreviewRepository) {
     private val editor = CatalogueDetailEditor(seed,repo)
+    private val custom = CatalogueCustomEditor(seed,repo)
+    fun customOverview(scope: DemoCatalogueScope) = custom.overview(scope)
+    fun saveCustom(current: DemoCatalogueScope, captured: DemoCatalogueScope, revision: Long, change: CatalogueChange, operationId: String, reason: String) =
+        custom.save(current,captured,revision,change,operationId,reason)
     fun detail(scope: DemoCatalogueScope, tab: CatalogueTab, id: String) = editor.detail(scope,tab,id)
     fun save(scope: DemoCatalogueScope, detail: CatalogueDetail, change: CatalogueChange, operationId: String, reason: String) =
         editor.save(scope,detail,change,operationId,reason)
