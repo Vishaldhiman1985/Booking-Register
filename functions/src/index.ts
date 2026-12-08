@@ -3103,3 +3103,6 @@ export const reserveInvoiceNumber = onCall({ invoker: "public" }, async (request
   logger.info("Invoice number reserved", { hotelId, billNumber: result.billNumber });
   return result;
 });
+
+// Step 3C: isolated demo-only callable; handler fails closed outside emulators.
+export { demoCatalogueCategory } from "./catalogue/demoCatalogueCategory";
