@@ -111,6 +111,11 @@ internal class CatalogueScreenViewModel(private val workerDispatcher: CoroutineD
         }
     }
 
+    fun vendorSettings(scope: CatalogueScope): ScopedCatalogueSettings {
+        require(scope.propertyId in CataloguePreviewRepository.PROPERTIES)
+        return projection?.vendorSettings(scope.propertyId)?.copy(scope = scope) ?: ScopedCatalogueSettings(scope)
+    }
+
     fun parentOptions(): List<CatalogueParentOption> {
         val ready = mutable.value as? CatalogueScreenState.Ready ?: return emptyList()
         if (ready.page.filters != filters) return emptyList()

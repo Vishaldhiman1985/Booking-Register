@@ -15,8 +15,25 @@ internal class PmsShellState(
     var catalogueOpen = false
         private set
 
+    var vendorsOpen = false
+        private set
+    val demoOpen: Boolean get() = catalogueOpen || vendorsOpen
+    fun openVendors(staging: Boolean): Boolean {
+        if (!staging) return false
+        catalogueOpen = false
+        vendorsOpen = true
+        return true
+    }
+    fun closeVendors(): Boolean {
+        if (!vendorsOpen) return false
+        vendorsOpen = false
+        return true
+    }
+    fun closeDemo(): Boolean = closeCatalogue() || closeVendors()
+
     fun openCatalogue(staging: Boolean): Boolean {
         if (!staging) return false
+        vendorsOpen = false
         catalogueOpen = true
         return true
     }
@@ -29,6 +46,7 @@ internal class PmsShellState(
 
     fun navigate(destination: PmsDestination) {
         catalogueOpen = false
+        vendorsOpen = false
         this.destination = destination
     }
 

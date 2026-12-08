@@ -29,6 +29,7 @@ internal data class CatalogueScreenPage(
     val totalMatches: Int, val ambiguous: Boolean, val editingAllowed: Boolean
 )
 internal class CatalogueScreenProjection(private val seed: CatalogueSeed, private val repo: CataloguePreviewRepository) {
+    fun vendorSettings(property: String) = repo.settings(property)
     private val editor = CatalogueDetailEditor(seed,repo)
     private val parents = CatalogueParentEditor(seed,repo)
     fun parentOptions(tab: CatalogueTab) = parents.options(tab)
