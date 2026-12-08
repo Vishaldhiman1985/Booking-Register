@@ -3112,3 +3112,6 @@ export { demoCatalogueCustom } from "./catalogue/demoCatalogueCustom";
 export { demoCataloguePreference } from "./catalogue/demoCataloguePreference";
 
 export { demoCataloguePage } from "./catalogue/demoCataloguePage";
+
+// Step 4C: isolated demo-only vendor point read.
+export { demoVendorRead } from "./vendor/demoVendorRead";
