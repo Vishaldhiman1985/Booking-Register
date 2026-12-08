@@ -1,6 +1,7 @@
 package com.example.bookingregister.vendor
 
 import com.example.bookingregister.catalogue.*
+import com.example.bookingregister.recurring.RecurringPreviewWorkspace
 import com.example.bookingregister.finance.core.FinanceManagementCalendar
 import java.math.BigDecimal
 import java.util.UUID
@@ -33,7 +34,8 @@ internal class VendorScreenSession(
     private val settings: (CatalogueScope) -> ScopedCatalogueSettings
 ) {
     val scopes = listOf("demo-a","demo-b").map { CatalogueScope("demo-vendor",it) }
-    private val repo = VendorPreviewRepository(seed,scopes.toSet(),settings,{ VendorArchiveDependency.CLEAR })
+    val workspace = RecurringPreviewWorkspace(seed,scopes.toSet(),settings)
+    private val repo = workspace.vendors
     private val opening = mutableMapOf<VendorKey,MutableList<VendorOpeningPreview>>()
     var scopeIndex = 0
         private set

@@ -34,7 +34,8 @@ internal class VendorPreviewRepository(
     private val seed: CatalogueSeed,
     fixtureScopes: Set<CatalogueScope>,
     private val catalogue: (CatalogueScope) -> ScopedCatalogueSettings = { ScopedCatalogueSettings(it) },
-    private val archiveDependency: (VendorKey) -> VendorArchiveDependency = { VendorArchiveDependency.UNKNOWN }
+    private val archiveDependency: (VendorKey) -> VendorArchiveDependency = { VendorArchiveDependency.UNKNOWN },
+    private val classificationRemoval: (VendorKey, Set<String>) -> Boolean = { key, _ -> archiveDependency(key) == VendorArchiveDependency.CLEAR }
 ) {
     private val scopes = fixtureScopes.toSet()
     private val current = mutableMapOf<VendorKey,VendorRecord>()
@@ -94,6 +95,10 @@ internal class VendorPreviewRepository(
                 VendorPolicy.metadata(change.profile)
                 VendorPolicy.validateAssignments(seed,key,catalogue(key.scope),change.profile.typeCodes,
                     old?.profile?.typeCodes.orEmpty())
+                val removed = old?.profile?.typeCodes.orEmpty() - change.profile.typeCodes
+                require(removed.isEmpty() || classificationRemoval(key,removed)) {
+                    "Close dependent recurring agreements before removing classifications"
+                }
                 val matches = duplicates(key,change.profile)
                 review = change.review
                 require(if (matches.isEmpty()) review == null else review != null && review.candidates == matches) {
