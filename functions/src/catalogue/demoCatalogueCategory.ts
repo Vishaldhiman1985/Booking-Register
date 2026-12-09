@@ -1,6 +1,5 @@
 /** Step 3C first slice: authenticated demo-only category activation. Never deploy. */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readCatalogueAsset } from "./packagedCatalogue";
 import { createHash } from "node:crypto";
 import { getFirestore, FieldValue, Timestamp, Transaction, DocumentSnapshot } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
@@ -21,8 +20,7 @@ let seedCategories: Set<string> | undefined;
 function categories(): Set<string> {
   // Use the original packaged asset, not an independently editable second master.
   if (!seedCategories) {
-    const seed = JSON.parse(readFileSync(resolve(__dirname,
-      "../../../app/src/main/assets/catalogue/expense-master.json"), "utf8"));
+    const seed = JSON.parse(readCatalogueAsset("expense-master.json"));
     const codes: unknown[] = seed.categories.map((c: {code: unknown}) => c.code);
     if (codes.length !== 18 || new Set(codes).size !== 18 ||
         !codes.every(c => typeof c === "string" && /^HC\d{2}$/.test(c))) {

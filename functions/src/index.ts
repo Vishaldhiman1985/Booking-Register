@@ -3140,3 +3140,11 @@ export { demoRecurringLifecycle } from "./recurring/demoRecurringLifecycle";
 export { demoRecurringSuccessor } from "./recurring/demoRecurringSuccessor";
 
 export { demoRecurringPage } from "./recurring/demoRecurringPage";
+
+// Operational master callables are fail-closed unless explicitly enabled on the staging project.
+export { stagingVendorRead } from "./vendor/demoVendorRead";
+export { stagingVendorPage } from "./vendor/demoVendorPage";
+export { stagingVendorSearch } from "./vendor/demoVendorSearch";
+export { stagingVendorOpening } from "./vendor/demoVendorOpening";
+export { stagingVendorSave } from "./vendor/demoVendorSave";
+export { stagingVendorLifecycle } from "./vendor/demoVendorSave";

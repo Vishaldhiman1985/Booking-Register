@@ -2,12 +2,13 @@
 import { getFirestore } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { id,object,exactKeys } from "../finance/financeContract";
 import { authorizeVendor,denyVendor,vendorCollection,vendorId } from "./demoVendorAccess";
 import { storedVendor,vendorView } from "./demoVendorProfile";
 
-export const demoVendorRead=onCall(async request=>{
-  demoOnly();
+const vendorReadCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();
   if (!request.auth) throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;
   try { uid=id(request.auth.uid); } catch { denyVendor(); }
@@ -22,3 +23,6 @@ export const demoVendorRead=onCall(async request=>{
     return {record:doc.exists?vendorView(storedVendor(doc,scope),access.tax):null};
   });
 });
+
+export const demoVendorRead=vendorReadCallable(demoOnly);
+export const stagingVendorRead=vendorReadCallable(stagingMasterOnly);

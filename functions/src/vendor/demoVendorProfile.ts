@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readCatalogueAsset } from "../catalogue/packagedCatalogue";
 import { HttpsError } from "firebase-functions/v2/https";
 import { DocumentSnapshot } from "firebase-admin/firestore";
 import { object, exactKeys, check } from "../finance/financeContract";
@@ -16,7 +15,7 @@ export type VendorProfile = {
 let codes: Map<string,string> | undefined;
 function typeCategories() {
   if (!codes) {
-    const seed = JSON.parse(readFileSync(resolve(__dirname,"../../../app/src/main/assets/catalogue/expense-master.json"),"utf8"));
+    const seed = JSON.parse(readCatalogueAsset("expense-master.json"));
     const map = new Map<string,string>();
     for (const c of seed.categories) for (const t of c.types) {
       check(typeof c.code==="string" && /^HC[0-9]{2}$/.test(c.code) &&
@@ -85,4 +84,11 @@ export function vendorView(record:VendorRecord,tax:boolean) {
   const {gstin,pan,notes,...basic}=record.profile;
   // Notes are restricted too: free text could contain a tax identifier.
   return {...record,profile:tax?{...basic,gstin,pan,notes}:basic,taxRestricted:!tax};
+}
+
+/** Operational creation/editing requires explicit registration and a real classification.
+ * Historical records and lifecycle restoration retain their original metadata. */
+export function requireOperationalVendorProfile(profile:VendorProfile):void {
+  if(profile.gstStatus==="UNKNOWN"||profile.typeCodes.length===0)
+    throw new HttpsError("invalid-argument","Select GST registration and at least one expense type.");
 }

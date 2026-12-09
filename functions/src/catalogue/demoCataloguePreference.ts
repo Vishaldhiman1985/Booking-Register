@@ -1,6 +1,5 @@
 /** Demo-only property group/item preferences; immutable seed and custom identity are not edited. */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readCatalogueAsset } from "./packagedCatalogue";
 import { createHash } from "node:crypto";
 import { getFirestore, FieldValue, DocumentSnapshot, Transaction } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
@@ -37,12 +36,11 @@ function corrupt():never {throw new HttpsError("failed-precondition","Catalogue 
 function missing():never {throw new HttpsError("not-found","Catalogue identity not found.");}
 function master():Seed {
   if(!seed) {
-    const dir=resolve(__dirname,"../../../app/src/main/assets/catalogue");
-    const data=JSON.parse(readFileSync(resolve(dir,"purchase-master.json"),"utf8"));
-    const defaults=JSON.parse(readFileSync(resolve(dir,"purchase-unit-defaults.json"),"utf8"));
+    const data=JSON.parse(readCatalogueAsset("purchase-master.json"));
+    const defaults=JSON.parse(readCatalogueAsset("purchase-unit-defaults.json"));
     if(data.version!==VERSION || data.groups.length!==28 || data.items.length!==1318 ||
       Object.keys(defaults).length!==1318) corrupt();
-    const expense=JSON.parse(readFileSync(resolve(dir,"expense-master.json"),"utf8"));
+    const expense=JSON.parse(readCatalogueAsset("expense-master.json"));
     if(expense.categories.length!==18||expense.categories.flatMap((c:ExpenseCategory)=>c.types).length!==175)corrupt();
     seed={groups:data.groups.map((g:Group)=>({...g,active:true})),items:data.items,defaults,categories:expense.categories};
   }

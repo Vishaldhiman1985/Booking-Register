@@ -2,6 +2,7 @@
 import { FieldPath,getFirestore } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { id,object,exactKeys,check } from "../finance/financeContract";
 import { authorizeVendor,denyVendor,vendorCollection,vendorId,VendorPermission } from "./demoVendorAccess";
 import { storedVendor,vendorView,normalizedVendorName,phoneKey,validVendorType } from "./demoVendorProfile";
@@ -51,8 +52,8 @@ function parse(raw:unknown):Search {
   }catch{throw new HttpsError("invalid-argument","Invalid vendor search request.");}
 }
 
-export const demoVendorSearch=onCall(async request=>{
-  demoOnly();
+const vendorSearchCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();
   if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyVendor();}
   const c=parse(request.data);
@@ -84,3 +85,6 @@ export const demoVendorSearch=onCall(async request=>{
     return {records,next,scanned:scanned.length};
   });
 });
+
+export const demoVendorSearch=vendorSearchCallable(demoOnly);
+export const stagingVendorSearch=vendorSearchCallable(stagingMasterOnly);

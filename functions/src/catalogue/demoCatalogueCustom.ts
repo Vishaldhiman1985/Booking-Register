@@ -1,6 +1,5 @@
 /** Demo-only organization reference records; no operational catalogue or finance writes. */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readCatalogueAsset } from "./packagedCatalogue";
 import { createHash } from "node:crypto";
 import { getFirestore, Timestamp, FieldValue, Transaction, DocumentSnapshot } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
@@ -39,7 +38,7 @@ function customId(v: unknown): string {
 }
 function master(): Seed {
   if (!seed) {
-    const s = JSON.parse(readFileSync(resolve(__dirname,"../../../app/src/main/assets/catalogue/purchase-master.json"),"utf8"));
+    const s = JSON.parse(readCatalogueAsset("purchase-master.json"));
     if (s.version !== VERSION || s.groups.length !== 28 || s.items.length !== 1318 ||
         s.historicalItems.length !== 19) corrupt();
     seed = {groups:s.groups,items:s.items,historicalItems:s.historicalItems};

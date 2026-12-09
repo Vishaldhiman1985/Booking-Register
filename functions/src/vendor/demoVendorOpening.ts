@@ -2,6 +2,7 @@
 import { getFirestore,FieldValue,Timestamp,DocumentSnapshot } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { id,object,exactKeys,check,paise,date,hash } from "../finance/financeContract";
 import { authorizeVendor,denyVendor,vendorCollection,vendorId,VendorScope } from "./demoVendorAccess";
 import { storedVendor } from "./demoVendorProfile";
@@ -65,8 +66,8 @@ function view(r:Record){
   return {...publicRecord,state:STATE};
 }
 
-export const demoVendorOpening=onCall(async request=>{
-  demoOnly();
+const vendorOpeningCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();
   if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyVendor();}
   const c=parse(request.data),key={hotelId:c.hotelId,propertyId:c.propertyId,vendorId:c.vendorId};
@@ -118,3 +119,6 @@ export const demoVendorOpening=onCall(async request=>{
     return {record:view(record),state:STATE,replay:false};
   });
 });
+
+export const demoVendorOpening=vendorOpeningCallable(demoOnly);
+export const stagingVendorOpening=vendorOpeningCallable(stagingMasterOnly);

@@ -2,6 +2,7 @@
 import { FieldPath,getFirestore,Timestamp } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { id,object,exactKeys,check } from "../finance/financeContract";
 import { authorizeVendor,denyVendor,vendorCollection,vendorId,VendorScope } from "./demoVendorAccess";
 import { storedVendor,vendorView } from "./demoVendorProfile";
@@ -29,8 +30,8 @@ function parse(raw:unknown):List|History {
 }
 function corrupt():never {throw new HttpsError("failed-precondition","Vendor record requires review.");}
 
-export const demoVendorPage=onCall(async request=>{
-  demoOnly();
+const vendorPageCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();
   if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyVendor();}
   const c=parse(request.data),s={hotelId:c.hotelId,propertyId:c.propertyId};
@@ -68,3 +69,6 @@ export const demoVendorPage=onCall(async request=>{
     return {records,next:highest>count?highest-count+1:null};
   });
 });
+
+export const demoVendorPage=vendorPageCallable(demoOnly);
+export const stagingVendorPage=vendorPageCallable(stagingMasterOnly);

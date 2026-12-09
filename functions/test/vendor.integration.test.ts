@@ -825,3 +825,13 @@ test("historically ended active agreement closes transactionally and renews with
   expect((await db.doc(agreementPath+"/revisions/4").get()).get("status")).toBe("CLOSED");
   expect((await db.doc(agreementPath+"/revisions/4").get()).get("successorId")).toBeNull();
 },30000);
+
+// The real staging API must never operate in the demo project, even for a fully granted owner.
+test("staging vendor endpoints deny demo runtime before reading or writing",async()=>{
+  const c=await client("OWNER",["READ","MANAGE","TAX","OPENING_PREPARE"]);
+  const f=getFunctions(c.app,"asia-south1");
+  for(const name of ["Read","Page","Search","Save","Lifecycle","Opening"]){
+    await expect(httpsCallable(f,"stagingVendor"+name)(scope)).rejects.toMatchObject({code:"functions/failed-precondition"});
+  }
+  expect((await db.doc(path).get()).get("revision")).toBe(1);
+},30000);

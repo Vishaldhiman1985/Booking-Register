@@ -3,12 +3,13 @@ import { createHash } from "node:crypto";
 import { getFirestore,FieldValue,Transaction,DocumentSnapshot } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { validateVendorAssignment } from "../catalogue/demoCataloguePreference";
 import { prepareNewVendorGuard,requireVendorDependencyClear,writeDependency } from "../recurring/demoRecurringGuard";
 import { id,object,exactKeys,check } from "../finance/financeContract";
 import { authorizeVendor,denyVendor,vendorCollection,vendorId,VendorScope } from "./demoVendorAccess";
 import { vendorProfile,VendorProfile,VendorRecord,storedVendor,vendorView,VENDOR_VERSION,
-  normalizedVendorName,phoneKey } from "./demoVendorProfile";
+  normalizedVendorName,phoneKey,requireOperationalVendorProfile } from "./demoVendorProfile";
 
 type Candidate={vendorId:string;revision:number;archived:boolean};
 type Review={candidates:Candidate[];reason:string};
@@ -74,11 +75,12 @@ async function candidates(tx:Transaction,c:Base):Promise<Candidate[]> {
     return {vendorId:r.vendorId,revision:r.revision,archived:r.archived};
   }).sort((a,b)=>a.vendorId<b.vendorId?-1:a.vendorId>b.vendorId?1:0);
 }
-export const demoVendorSave=onCall(async request=>{
-  demoOnly();
+const vendorSaveCallable=(boundary:()=>void, requireClassified=false)=>onCall(async request=>{
+  boundary();
   if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyVendor();}
   const c=parse(request.data),s={hotelId:c.hotelId,propertyId:c.propertyId},db=getFirestore();
+  if(requireClassified) requireOperationalVendorProfile(c.profile);
   const vendors=vendorCollection(s),target=vendors.doc(c.vendorId);
   const registry=db.doc("hotels/"+s.hotelId+"/vendorProperties/"+s.propertyId);
   return db.runTransaction(async tx=>{
@@ -158,8 +160,8 @@ function parseLifecycle(raw:unknown):Lifecycle {
       action:v.action,expectedRevision:rev(v.expectedRevision,1),operationId:id(v.operationId),reason:reason(v.reason,5)};
   }catch{throw new HttpsError("invalid-argument","Invalid vendor lifecycle request.");}
 }
-export const demoVendorLifecycle=onCall(async request=>{
-  demoOnly();
+const vendorLifecycleCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();
   if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyVendor();}
   const c=parseLifecycle(request.data),s={hotelId:c.hotelId,propertyId:c.propertyId},db=getFirestore();
@@ -206,3 +208,8 @@ export const demoVendorLifecycle=onCall(async request=>{
     return {record:vendorView(record,access.tax),replay:false};
   });
 });
+
+export const demoVendorSave=vendorSaveCallable(demoOnly);
+export const stagingVendorSave=vendorSaveCallable(stagingMasterOnly,true);
+export const demoVendorLifecycle=vendorLifecycleCallable(demoOnly);
+export const stagingVendorLifecycle=vendorLifecycleCallable(stagingMasterOnly);
