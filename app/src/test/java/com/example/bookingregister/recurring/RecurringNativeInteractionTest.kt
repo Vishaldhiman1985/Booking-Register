@@ -146,9 +146,18 @@ class RecurringNativeInteractionTest {
             assertEquals(5,footer.menu.size())
             a.shell.openRecurring();layout(a);assertSame(screen,a.screen())
             assertTrue(a.shell.returnToBooking());layout(a)
-            assertEquals(View.VISIBLE,empty.descendants().filterIsInstance<VendorScreenView>().single().visibility)
+            // Activity recreation replaces the view hierarchy. Assert on the current host, not the old FrameLayout.
+            val currentContainer=a.findViewById<FrameLayout>(R.id.pmsEmptyDestination)
+            val currentVendor=currentContainer.descendants().filterIsInstance<VendorScreenView>().single()
+            assertEquals(View.VISIBLE,currentContainer.visibility)
+            assertEquals(View.VISIBLE,currentVendor.visibility)
+            assertEquals(View.GONE,screen.visibility)
+            assertEquals(View.INVISIBLE,a.findViewById<View>(R.id.pmsBookingDestination).visibility)
+            assertEquals("fixture-property",a.shell.selectedPropertyId)
             assertTrue(a.shell.returnToBooking());layout(a)
+            assertEquals(View.GONE,currentVendor.visibility)
             assertEquals(View.VISIBLE,a.findViewById<View>(R.id.pmsBookingDestination).visibility)
+            assertEquals("fixture-property",a.shell.selectedPropertyId)
         }finally{controller.pause().stop().destroy()}
     }
 }
