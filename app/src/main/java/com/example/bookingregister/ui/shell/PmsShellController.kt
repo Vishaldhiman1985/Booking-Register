@@ -13,6 +13,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import com.example.bookingregister.R
+import com.example.bookingregister.masters.MasterScopeBinding
 import com.example.bookingregister.data.entities.ManagedPropertyEntity
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
@@ -43,6 +44,11 @@ internal class PmsShellController(
         R.id.pmsNavManpower, R.id.pmsNavReports)
     private var properties = emptyList<ManagedPropertyEntity>()
     private var loaded = false
+    val masterScope = MasterScopeBinding()
+
+    private fun publishMasterScope() {
+        masterScope.update(hotelId,userId,properties.map { it.remoteId },state.propertyId,loaded)
+    }
 
     val selectedPropertyId: String? get() = state.propertyId
 
@@ -85,6 +91,7 @@ internal class PmsShellController(
             .sortedWith(compareBy<ManagedPropertyEntity> { it.sortOrder }.thenBy { it.propertyName })
         loaded = true
         val changed = state.updateProperties(properties.map { it.remoteId }.toSet())
+        publishMasterScope()
         renderProperty()
         if (changed) onPropertyChanged()
     }
@@ -161,6 +168,7 @@ internal class PmsShellController(
             .setTitle(R.string.pms_select_property)
             .setSingleChoiceItems(labels.toTypedArray(), propertyIds.indexOf(state.propertyId).coerceAtLeast(0)) { dialog, index ->
                 if (state.selectProperty(propertyIds[index])) {
+                    publishMasterScope()
                     renderProperty()
                     onPropertyChanged()
                 }
