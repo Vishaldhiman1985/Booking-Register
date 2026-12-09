@@ -23,6 +23,10 @@ class VendorScreenSessionTest {
         s.startEdit(null); val e=requireNotNull(s.editor)
         e.fields["Name"]="Demo grocery supplier"
         assertThrows(IllegalArgumentException::class.java){s.saveEdit()}
+        e.gstStatus=VendorGstStatus.UNREGISTERED
+        assertThrows(IllegalArgumentException::class.java){s.saveEdit()}
+        e.types=setOf("HE0201")
+        assertThrows(IllegalArgumentException::class.java){s.saveEdit()}
         e.reviewed=s.candidates();e.reviewReason="Different synthetic supplier"
         s.saveEdit(); assertEquals(1L,s.detail()?.revision)
         s.startOpening();val o=requireNotNull(s.openingEditor)

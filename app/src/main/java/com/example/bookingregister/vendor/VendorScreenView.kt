@@ -170,34 +170,93 @@ internal class VendorScreenView(private val host: AppCompatActivity,
     }
     private fun showEditor(s:VendorScreenSession,e:VendorEditor) {
         button(body,"Cancel"){perform{s.back()}}
-        line(body,if(e.revision==0L)"Add demo vendor" else "Edit demo vendor")
-        e.fields.forEach{(label,value)->input(body,label,value,when(label){"Name","Contact person","State"->100;"Mobile","Alternate mobile"->32;"Email"->254;"GSTIN"->15;"PAN"->10;"Credit days"->4;else->500}) {
+        line(body,if(e.revision==0L)"Add vendor" else "Edit vendor")
+        fun field(label:String,max:Int) = input(body,label,e.fields.getValue(label),max) {
             e.fields[label]=it; e.reviewed=emptySet()
-        }}
-        choices(body,"GST status",VendorGstStatus.values().map{it.name},e.gstStatus.ordinal){
-            if(e.gstStatus.ordinal!=it){e.gstStatus=VendorGstStatus.values()[it];e.reviewed=emptySet()}
         }
-        button(body,"Expense classifications ("+e.types.size+")"){
-            val options=s.typeOptions(e);val chosen=e.types.toMutableSet()
-            showDialog(MaterialAlertDialogBuilder(host).setTitle("Expense classifications")
-                .setMultiChoiceItems(options.map{it.second}.toTypedArray(),options.map{it.first in chosen}.toBooleanArray()){_,i,on->
-                    if(on)chosen.add(options[i].first) else chosen.remove(options[i].first)
-                }.setPositiveButton("Apply"){_,_->e.types=chosen.toSet();e.reviewed=emptySet();render()}
-                .setNegativeButton("Cancel",null))
+        line(body,"Vendor name")
+        field("Name",100)
+        line(body,"Mobile (optional)")
+        field("Mobile",32).inputType=android.text.InputType.TYPE_CLASS_PHONE
+        line(body,"GST registration")
+        val gstField=LinearLayout(host).apply { orientation=VERTICAL }
+        choices(body,"GST status",listOf("Select GST status","Non-GST","GST registered"),e.gstStatus.ordinal){
+            if(e.gstStatus.ordinal!=it){
+                e.gstStatus=VendorGstStatus.values()[it];e.reviewed=emptySet()
+                gstField.visibility=if(e.gstStatus==VendorGstStatus.REGISTERED) VISIBLE else GONE
+                if(e.gstStatus!=VendorGstStatus.REGISTERED) {
+                    e.fields["GSTIN"]=""
+                    (gstField.getChildAt(1) as EditText).setText("")
+                }
+            }
         }
-        input(body,"Audit reason",e.reason,300){e.reason=it.trim()}
-        button(body,"Review duplicates"){
+        line(gstField,"GST number")
+        input(gstField,"GSTIN",e.fields.getValue("GSTIN"),15){e.fields["GSTIN"]=it;e.reviewed=emptySet()}
+        gstField.visibility=if(e.gstStatus==VendorGstStatus.REGISTERED) VISIBLE else GONE
+        body.addView(gstField)
+        line(body,"CA Categories and Expense Types")
+        val allowed=s.typeOptions(e).map{it.first}.toSet()
+        s.seed.expense.categories.forEach { category ->
+            val types=category.types.filter{it.code in allowed}
+            if(types.isNotEmpty()) {
+                val children=LinearLayout(host).apply{orientation=VERTICAL}
+                val heading=Button(host).apply {
+                    minimumHeight=dp(48)
+                    text=category.name+"  ›"
+                    setOnClickListener {
+                        val expanded=e.expandedCategories
+                        if(!expanded.add(category.code))expanded.remove(category.code)
+                        children.visibility=if(category.code in expanded) VISIBLE else GONE
+                    }
+                }
+                body.addView(heading)
+                types.forEach{ type ->
+                    children.addView(CheckBox(host).apply{
+                        text=type.name; contentDescription=type.name
+                        minimumHeight=dp(48);isChecked=type.code in e.types
+                        setOnCheckedChangeListener{_,checked->
+                            e.types=if(checked)e.types+type.code else e.types-type.code
+                            e.reviewed=emptySet()
+                        }
+                    })
+                }
+                children.visibility=if(category.code in e.expandedCategories) VISIBLE else GONE
+                body.addView(children)
+            }
+        }
+        if(e.revision!=0L)input(body,"Audit reason",e.reason,300){e.reason=it.trim()}
+        val extras=LinearLayout(host).apply{orientation=VERTICAL;visibility=GONE}
+        button(body,"Additional details (optional)"){
+            extras.visibility=if(extras.visibility==VISIBLE) GONE else VISIBLE
+        }
+        e.fields.filterKeys{it !in setOf("Name","Mobile","GSTIN")}.forEach{(label,value)->
+            input(extras,label,value,when(label){"Contact person","State"->100;"Alternate mobile"->32;"Email"->254;"PAN"->10;"Credit days"->4;else->500}){
+                e.fields[label]=it;e.reviewed=emptySet()
+            }
+        }
+        body.addView(extras)
+        button(body,"Save demo vendor"){
             try {
+                s.validateEditor()
                 val candidates=s.candidates()
-                if(candidates.isEmpty()){e.reviewed=emptySet();message.text="No duplicate candidates"}
-                else showDialog(MaterialAlertDialogBuilder(host).setTitle("Possible duplicate suppliers")
-                    .setMessage(s.candidateLabels(candidates).joinToString("\n")+"\nReview archived vendors before creating a new supplier.")
-                    .setPositiveButton("Acknowledge"){_,_->e.reviewed=candidates;message.text="Reviewed "+candidates.size+" candidates"}
-                    .setNegativeButton("Cancel",null))
-            } catch(ex:Exception){message.text=ex.message?:"Check vendor details"}
+                if(candidates.isEmpty() || candidates==e.reviewed)perform{s.saveEdit()}
+                else {
+                    val panel=LinearLayout(host).apply{orientation=VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+                    line(panel,s.candidateLabels(candidates).joinToString("\n")+"\nReview existing suppliers before saving.")
+                    val reason=EditText(host).apply{hint="Reason for creating a separate vendor";filters=arrayOf(InputFilter.LengthFilter(300))}
+                    panel.addView(reason)
+                    val dialog=MaterialAlertDialogBuilder(host).setTitle("Possible duplicate suppliers")
+                        .setView(panel).setPositiveButton("Save separate vendor",null).setNegativeButton("Cancel",null).create()
+                    activeDialog=dialog;dialog.show()
+                    dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener{
+                        try {
+                            e.reviewed=candidates;e.reviewReason=reason.text.toString().trim()
+                            s.saveEdit();dialog.dismiss();message.text="";render()
+                        }catch(ex:Exception){reason.error=ex.message?:"Check vendor details"}
+                    }
+                }
+            }catch(ex:Exception){message.text=ex.message?:"Check vendor details"}
         }
-        input(body,"Duplicate review reason (if applicable)",e.reviewReason,300){e.reviewReason=it.trim()}
-        button(body,"Save demo vendor"){perform{s.saveEdit()}}
     }
     private fun showOpening(s:VendorScreenSession,e:OpeningEditor) {
         button(body,"Cancel"){perform{s.back()}}

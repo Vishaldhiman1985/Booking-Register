@@ -146,8 +146,17 @@ class VendorNativeInteractionTest {
             a.screen().descendants().filterIsInstance<Spinner>().single{it.contentDescription=="Demo property scope"}.setSelection(0)
             layout(a)
             a.click("Add vendor");a.field("Name").setText("Synthetic rotation supplier")
+            a.screen().descendants().filterIsInstance<Spinner>().single{it.contentDescription=="GST status"}.setSelection(1)
+            layout(a)
+            val category=a.session().seed.typesByCode.getValue("HE0201").first
+            a.click(category.name+"  ›")
+            val type=a.session().seed.typesByCode.getValue("HE0201").second
+            a.screen().descendants().filterIsInstance<android.widget.CheckBox>().single{it.text.toString()==type.name}.performClick()
+            layout(a)
             controller.recreate();a=controller.get();layout(a)
             assertEquals("Synthetic rotation supplier",a.field("Name").text.toString())
+            assertEquals(VendorGstStatus.UNREGISTERED,a.session().editor?.gstStatus)
+            assertEquals(setOf("HE0201"),a.session().editor?.types)
             a.click("Save demo vendor")
             assertEquals("Synthetic rotation supplier",a.session().detail()?.profile?.name)
             assertTrue(a.shell.returnToBooking());layout(a)

@@ -135,7 +135,15 @@ internal class VendorScreenSession(
     fun candidateLabels(candidates: Set<VendorDuplicate>) = candidates.map {
         (repo.get(it.key)?.profile?.name ?: it.key.id) + if (it.archived) " (archived)" else ""
     }.sorted()
+    fun validateEditor() {
+        val e=requireNotNull(editor); require(canEdit(e.key))
+        require(e.gstStatus!=VendorGstStatus.UNKNOWN) { "Select GST or Non-GST" }
+        require(e.types.isNotEmpty()) { "Select at least one expense type" }
+        VendorPolicy.metadata(e.profile())
+        VendorPolicy.auditReason(e.reason,e.revision==0L)
+    }
     fun saveEdit() {
+        validateEditor()
         val e=requireNotNull(editor); require(canEdit(e.key))
         val profile=e.profile()
         val matches=repo.duplicates(e.key,profile)
@@ -174,6 +182,7 @@ internal class VendorEditor(val key: VendorKey,val revision: Long,p: VendorProfi
         "GSTIN" to p.gstin,"PAN" to p.pan,"Credit days" to (p.creditDays?.toString()?:""),"Notes" to p.notes)
     var gstStatus=p.gstStatus
     var types=p.typeCodes.toSet()
+    val expandedCategories=mutableSetOf<String>()
     var reason=""
     var reviewed=emptySet<VendorDuplicate>()
     var reviewReason=""
