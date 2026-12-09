@@ -8,9 +8,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.bookingregister.R
-import com.example.bookingregister.catalogue.CatalogueScreenView
-import com.example.bookingregister.catalogue.CatalogueScreenViewModel
-import com.example.bookingregister.catalogue.CatalogueScreenState
+import com.example.bookingregister.catalogue.GlobalCatalogueScreenView
+import com.example.bookingregister.catalogue.GlobalCatalogueViewModel
 import com.example.bookingregister.data.entities.ManagedPropertyEntity
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
@@ -27,7 +26,7 @@ import android.os.Looper
 
 /** Inflate the actual Booking shell layout, without starting Booking Activity or its repositories. */
 class CatalogueShellHarnessActivity : AppCompatActivity() {
-    internal lateinit var model: CatalogueScreenViewModel
+    internal lateinit var model: GlobalCatalogueViewModel
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_BookingRegister)
         super.onCreate(savedInstanceState)
@@ -35,8 +34,8 @@ class CatalogueShellHarnessActivity : AppCompatActivity() {
         model = ViewModelProvider(this,object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                CatalogueScreenViewModel(Dispatchers.Main.immediate) as T
-        })[CatalogueScreenViewModel::class.java]
+                GlobalCatalogueViewModel(Dispatchers.Main.immediate) as T
+        })[GlobalCatalogueViewModel::class.java]
     }
 }
 
@@ -78,7 +77,7 @@ class CatalogueShellInteractionTest {
             val footer = a.findViewById<BottomNavigationView>(R.id.pmsFooter)
             assertEquals(View.VISIBLE,booking.visibility)
             assertEquals(0,empty.childCount)
-            assertEquals(CatalogueScreenState.Idle,a.model.state.value)
+            assertNull(a.model.page.value)
             assertEquals("fixture-a",shell.selectedPropertyId)
             assertTrue(selector.isEnabled)
             assertEquals(5,footer.menu.size())
@@ -87,10 +86,11 @@ class CatalogueShellInteractionTest {
             layout(a)
             assertEquals(View.INVISIBLE,booking.visibility)
             assertEquals(View.VISIBLE,empty.visibility)
-            assertFalse(selector.isEnabled)
+            assertTrue(selector.isEnabled)
             assertEquals(1,empty.childCount)
-            assertTrue(empty.getChildAt(0) is CatalogueScreenView)
-            assertTrue(a.model.state.value is CatalogueScreenState.Ready)
+            assertTrue(empty.getChildAt(0) is GlobalCatalogueScreenView)
+            assertEquals("CA Categories",a.model.page.value?.title)
+            assertEquals(18,a.model.page.value?.rows?.size)
             assertEquals("fixture-a",shell.selectedPropertyId)
             val catalogue = empty.getChildAt(0)
             assertTrue(shell.returnToBooking())

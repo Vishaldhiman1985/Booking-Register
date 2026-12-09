@@ -4,7 +4,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import android.widget.FrameLayout
-import com.example.bookingregister.catalogue.CatalogueScreenView
+import com.example.bookingregister.catalogue.GlobalCatalogueScreenView
 import com.example.bookingregister.vendor.VendorScreenView
 import com.example.bookingregister.recurring.RecurringScreenView
 import android.content.res.ColorStateList
@@ -32,7 +32,7 @@ internal class PmsShellController(
     )
     private val booking: View = activity.findViewById(R.id.pmsBookingDestination)
     private val empty: FrameLayout = activity.findViewById(R.id.pmsEmptyDestination)
-    private var catalogue: CatalogueScreenView? = null
+    private var catalogue: GlobalCatalogueScreenView? = null
     private var vendors: VendorScreenView? = null
     private var recurring: RecurringScreenView? = null
     val catalogueAvailable: Boolean get() = activity.packageName == "com.bookingregister.app.staging"
@@ -94,7 +94,7 @@ internal class PmsShellController(
         booking.visibility = if (showBooking) View.VISIBLE else View.INVISIBLE
         empty.visibility = if (showBooking) View.GONE else View.VISIBLE
         if (state.catalogueOpen) {
-            val screen = catalogue ?: CatalogueScreenView(activity).also {
+            val screen = catalogue ?: GlobalCatalogueScreenView(activity).also {
                 empty.addView(it, FrameLayout.LayoutParams(-1, -1))
                 catalogue = it
             }
@@ -119,7 +119,7 @@ internal class PmsShellController(
         } else recurring?.hide()
         ViewCompat.setAccessibilityPaneTitle(empty, if (state.recurringOpen) "Recurring Expense Master — DEMO"
             else if (state.vendorsOpen) "Vendor Master — DEMO"
-            else if (state.catalogueOpen) "Master Catalogue — DEMO"
+            else if (state.catalogueOpen) "Global Catalog"
             else footer.menu.findItem(ids[state.destination.ordinal])?.title)
     }
 
@@ -145,15 +145,15 @@ internal class PmsShellController(
     }
 
     private fun renderProperty() {
-        propertyButton.text = if (state.demoOpen) "DEMO scope below" else if (!loaded) activity.getString(R.string.pms_loading)
+        propertyButton.text = if (state.vendorsOpen || state.recurringOpen) "DEMO scope below" else if (!loaded) activity.getString(R.string.pms_loading)
             else properties.firstOrNull { it.remoteId == state.propertyId }?.propertyName
                 ?: activity.getString(R.string.pms_all_properties)
-        propertyButton.isEnabled = loaded && !state.demoOpen
+        propertyButton.isEnabled = loaded && !state.vendorsOpen && !state.recurringOpen
         summaryScope.visibility = if (state.propertyId == null) View.GONE else View.VISIBLE
     }
 
     private fun chooseProperty() {
-        if (!loaded || state.demoOpen) return
+        if (!loaded || state.vendorsOpen || state.recurringOpen) return
         val snapshot = properties.toList()
         val propertyIds = listOf<String?>(null) + snapshot.map { it.remoteId }
         val labels = listOf(activity.getString(R.string.pms_all_properties)) + snapshot.map { it.propertyName }
@@ -171,6 +171,7 @@ internal class PmsShellController(
     }
 
     fun returnToBooking(): Boolean {
+        if (state.catalogueOpen && catalogue?.backWithin() == true) return true
         if (state.recurringOpen && recurring?.backWithin() == true) return true
         if (state.vendorsOpen && vendors?.backWithin() == true) return true
         if (state.closeDemo()) { renderDestination(); renderProperty(); return true }
