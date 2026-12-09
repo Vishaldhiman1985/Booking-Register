@@ -75,4 +75,23 @@ class OperationalVendorRepositoryTest {
         f.result=mapOf("record" to wire(rev=1.25))
         assertThrows(ArithmeticException::class.java){runBlocking{repo.read(lease(),key)}}
     }
+    @Test fun historyAndOpeningKeepScopeAndUnknownDistinctFromZero(){
+        select();val l=lease();val f=Fake();val repo=OperationalVendorRepository(MasterGateway(binding,f))
+        f.result=mapOf("records" to listOf(mapOf("record" to wire(),"changedAtMillis" to 10L,"actorId" to "user","reason" to "Create vendor")),"next" to null)
+        assertEquals("Create vendor",runBlocking{repo.history(l,key)}.rows.single().reason)
+        f.result=mapOf("records" to listOf(mapOf("record" to wire(restricted=true),"changedAtMillis" to 10L,"actorId" to "user")),"next" to null)
+        assertNull(runBlocking{repo.history(l,key)}.rows.single().reason)
+        val d=VendorOpeningPreview(1,1,null,0,"2026-12-01","Evidence","Opening review")
+        val record=mapOf("state" to "PREPARATION_ONLY","hotelId" to "hotel","propertyId" to "p","vendorId" to "vendor_one",
+            "revision" to 1,"vendorRevision" to 1,"operationId" to "op","draft" to mapOf("payablePaise" to null,
+                "advancePaise" to 0,"effectiveDate" to d.effectiveDate,"reference" to d.reference,"reason" to d.reason))
+        f.result=mapOf("state" to "PREPARATION_ONLY","record" to record)
+        assertEquals(d,runBlocking{repo.opening(l,key)})
+        assertEquals(d,runBlocking{repo.saveOpening(l,key,"op",d)})
+        val payload=f.request!!["draft"] as Map<*,*>
+        assertNull(payload["payablePaise"]);assertEquals(0L,payload["advancePaise"])
+        select(null);val before=f.calls
+        assertThrows(IllegalArgumentException::class.java){runBlocking{repo.saveOpening(lease(),key,"op",d)}}
+        assertEquals(before,f.calls)
+    }
 }

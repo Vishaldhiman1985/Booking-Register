@@ -33,6 +33,13 @@ internal class OperationalVendorScreenView(
     private var page:OperationalVendorPage?=null
     private var detail:OperationalVendorRow?=null
     private var editor:VendorEditor?=null
+    private var history:OperationalVendorHistoryPage?=null
+    private var openingEditor:OpeningEditor?=null
+    private var openingLoaded=false
+    private var opening:VendorOpeningPreview?=null
+    private data class PendingOpening(val key:VendorKey,val operation:String,val draft:VendorOpeningPreview)
+    private var pendingOpening:PendingOpening?=null
+    private var submittedQuery=""
     private var query=""
     private var archived:Boolean?=false
     private var cursor:OperationalVendorCursor?=null
@@ -75,9 +82,11 @@ internal class OperationalVendorScreenView(
     private fun clear(){
         generation++;job?.cancel();job=null;busy=false
         dialog?.dismiss();dialog=null
-        page=null;detail=null;editor=null;pending=null;query="";archived=false;cursor=null;prior.clear()
+        page=null;detail=null;editor=null;pending=null;query="";submittedQuery="";archived=false;cursor=null;prior.clear()
+        clearDetailExtras();pendingOpening=null
         message.text=""
     }
+    private fun clearDetailExtras(){history=null;openingEditor=null;opening=null;openingLoaded=false}
     fun hide(){
         active=false;auth?.removeAuthStateListener(authListener);auth=null
         clear();lease=null;header.removeAllViews();body.removeAllViews();visibility=GONE
@@ -85,7 +94,8 @@ internal class OperationalVendorScreenView(
     override fun onDetachedFromWindow(){hide();super.onDetachedFromWindow()}
     fun backWithin():Boolean{
         if(busy)return true
-        if(pending!=null){message.text="Save result unconfirmed. Retry the same operation or refresh before continuing.";return true}
+        if(pending!=null||pendingOpening!=null){message.text="Save result unconfirmed. Retry the same operation or refresh before continuing.";return true}
+        if(openingEditor!=null){openingEditor=null;render();return true}
         if(editor==null&&detail==null)return false
         if(editor!=null){editor=null;render()}else{detail=null;load()}
         return true
@@ -114,7 +124,7 @@ internal class OperationalVendorScreenView(
             }catch(e:CancellationException){throw e}
             catch(e:Exception){
                 if(token==generation&&sessionValid()){
-                    message.text=if(pending!=null)"Save not confirmed. Retry the same operation or refresh and check the vendor."
+                    message.text=if(pending!=null||pendingOpening!=null)"Save not confirmed. Retry the same operation or refresh and check the vendor."
                         else if(e is FirebaseFunctionsException&&e.code==FirebaseFunctionsException.Code.PERMISSION_DENIED)
                             "You do not have access to this property or action."
                         else if(e is FirebaseFunctionsException&&e.code==FirebaseFunctionsException.Code.FAILED_PRECONDITION)
@@ -129,14 +139,14 @@ internal class OperationalVendorScreenView(
         }
     }
     private fun load(){
-        page=null;detail=null
+        page=null;detail=null;clearDetailExtras()
         launchWork{l->
             val loaded=seed?:loadSeed()
-            val result=repo.search(l,query,archived,cursor)
+            val result=repo.search(l,submittedQuery,archived,cursor)
             binding.requireCurrent(l);seed=loaded;page=result
         }
     }
-    private fun resetList(){cursor=null;prior.clear();load()}
+    private fun resetList(){submittedQuery=query.trim();cursor=null;prior.clear();load()}
     private fun render(){
         header.removeAllViews();body.removeAllViews()
         val l=lease
@@ -152,6 +162,21 @@ internal class OperationalVendorScreenView(
             }
             return
         }
+        if(pendingOpening!=null){
+            line(body,"Opening preparation save awaiting confirmation.")
+            button(body,"Retry same save"){submitOpening(requireNotNull(pendingOpening))}
+            button(body,"Refresh opening preparation"){
+                dialog=MaterialAlertDialogBuilder(host).setTitle("Check saved preparation")
+                    .setMessage("The previous request may have succeeded. Check the current preparation before changing it.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Refresh"){_,_->
+                        val key=requireNotNull(pendingOpening).key
+                        pendingOpening=null;openingEditor=null;openingLoaded=false;opening=null
+                        launchWork{l->opening=repo.opening(l,key);openingLoaded=true}
+                    }.show()
+            }
+            return
+        }
+        if(openingEditor!=null){showOpening(requireNotNull(openingEditor));return}
         if(editor!=null){showEditor(requireNotNull(editor));return}
         if(detail!=null){showDetail(requireNotNull(detail));return}
         field(header,"Search vendor name",query,100){query=it}
@@ -198,7 +223,31 @@ internal class OperationalVendorScreenView(
                 submit(Pending(r.key,r.revision,"vendor-"+UUID.randomUUID(),null,reason,null,!r.archived))
             }
         }
-        line(body,"Opening balance preparation and revision history will be connected in the next checkpoint.")
+        button(body,"Revision history"){
+            launchWork{l->history=repo.history(l,r.key)}
+        }
+        history?.let{h->
+            if(h.rows.isEmpty())line(body,"No history available")
+            h.rows.forEach{row->
+                line(body,"Revision "+row.record.revision+" — "+row.record.name+" — "+
+                    (if(row.record.archived)"Archived" else "Active")+(row.reason?.let{" — "+it}.orEmpty()))
+            }
+            if(h.next!=null)button(body,"Older revisions"){launchWork{l->history=repo.history(l,r.key,h.next)}}
+        }
+        button(body,"Opening balance preparation"){
+            launchWork{l->opening=repo.opening(l,r.key);openingLoaded=true}
+        }
+        if(openingLoaded){
+            line(body,"Preparation only — not a posted balance")
+            val old=opening
+            line(body,if(old==null)"No preparation recorded" else
+                "Payable: "+VendorOpeningPreviewPolicy.format(old.payablePaise).ifBlank{"Unknown"}+
+                " | Advance: "+VendorOpeningPreviewPolicy.format(old.advancePaise).ifBlank{"Unknown"}+
+                " | As of: "+old.effectiveDate)
+            button(body,"Prepare opening balance",write&&!r.archived){
+                openingEditor=OpeningEditor(r.key,r.revision,old);render()
+            }
+        }
     }
     private fun showEditor(e:VendorEditor){
         val catalog=seed?:return
@@ -273,6 +322,32 @@ internal class OperationalVendorScreenView(
             }
         }
     }
+    private fun showOpening(e:OpeningEditor){
+        button(body,"Cancel"){openingEditor=null;render()}
+        line(body,"Opening balance preparation — no financial posting. Blank means unknown; 0 means confirmed zero.")
+        field(body,"Opening payable (₹)",e.payable,24){e.payable=it}.inputType=
+            android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        field(body,"Opening advance (₹)",e.advance,24){e.advance=it}.inputType=
+            android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        field(body,"Effective date (YYYY-MM-DD)",e.date,10){e.date=it}
+        field(body,"Evidence reference",e.reference,200){e.reference=it}
+        field(body,"Reason",e.reason,300){e.reason=it}
+        button(body,"Save preparation only"){
+            val draft=try{VendorOpeningPreview(e.revision+1,e.vendorRevision,
+                VendorOpeningPreviewPolicy.amount(e.payable),VendorOpeningPreviewPolicy.amount(e.advance),
+                e.date.trim(),e.reference.trim(),e.reason.trim()).also(VendorOpeningPreviewPolicy::validate)}
+            catch(ex:Exception){message.text=ex.message?:"Check opening details";return@button}
+            submitOpening(PendingOpening(e.key,"vendor-"+UUID.randomUUID(),draft))
+        }
+    }
+    private fun submitOpening(command:PendingOpening){
+        if(busy||!sessionValid())return
+        pendingOpening=command
+        launchWork{l->
+            val result=repo.saveOpening(l,command.key,command.operation,command.draft)
+            binding.requireCurrent(l);opening=result;openingLoaded=true;openingEditor=null;pendingOpening=null
+        }
+    }
     private fun askReason(title:String,description:String,confirm:(String)->Unit){
         val panel=LinearLayout(host).apply{orientation=VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
         line(panel,description)
@@ -294,6 +369,6 @@ internal class OperationalVendorScreenView(
     private suspend fun saveNow(l:MasterSelection,c:Pending){
         val row=if(c.profile!=null)repo.save(l,c.key,c.revision,c.operation,c.profile,c.reason,c.review)
             else repo.lifecycle(l,c.key,c.revision,c.operation,requireNotNull(c.archive),c.reason)
-        binding.requireCurrent(l);pending=null;editor=null;detail=row
+        binding.requireCurrent(l);pending=null;editor=null;clearDetailExtras();detail=row
     }
 }

@@ -26,7 +26,7 @@ internal class MasterGateway(private val binding:MasterScopeBinding,private val 
     suspend fun call(lease:MasterSelection,name:String,payload:Map<String,Any?>):Map<*,*> {
         binding.requireCurrent(lease)
         check(transport.matchesSession(lease.uid)){"Sign in again"}
-        require(name in setOf("stagingVendorRead","stagingVendorSearch","stagingVendorSave","stagingVendorLifecycle"))
+        require(name in setOf("stagingVendorRead","stagingVendorSearch","stagingVendorSave","stagingVendorLifecycle","stagingVendorPage","stagingVendorOpening"))
         require(payload["hotelId"]==lease.hotelId&&!payload.containsKey("uid")&&!payload.containsKey("actorId"))
         val answer=transport.call(name,payload)
         // A write may already have committed at the server. Discard stale UI results; do not retry

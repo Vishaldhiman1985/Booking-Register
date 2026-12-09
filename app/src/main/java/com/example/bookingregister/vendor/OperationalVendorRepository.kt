@@ -14,6 +14,8 @@ internal data class OperationalVendorRow(val key:VendorKey,val revision:Long,val
 }
 internal data class OperationalVendorCursor(val propertyId:String,val after:String?)
 internal data class OperationalVendorPage(val rows:List<OperationalVendorRow>,val next:OperationalVendorCursor?)
+internal data class OperationalVendorHistoryRow(val record:OperationalVendorRow,val changedAtMillis:Long,val reason:String?)
+internal data class OperationalVendorHistoryPage(val rows:List<OperationalVendorHistoryRow>,val next:Long?)
 internal class OperationalVendorRepository(private val gateway:MasterGateway) {
     private fun scopeMap(scope:CatalogueScope)=mapOf("hotelId" to scope.organizationId,"propertyId" to scope.propertyId)
     private fun target(key:VendorKey)=scopeMap(key.scope)+("vendorId" to key.id)
@@ -105,7 +107,55 @@ internal class OperationalVendorRepository(private val gateway:MasterGateway) {
             require(it.key==key&&it.revision==revision+1&&it.archived==archived)
         }
     }
+    suspend fun history(lease:MasterSelection,key:VendorKey,before:Long?=null):OperationalVendorHistoryPage {
+        requireReadable(lease,key)
+        require(before==null||before>0)
+        val response=gateway.call(lease,"stagingVendorPage",target(key)+mapOf(
+            "action" to "HISTORY","limit" to 20,"before" to before))
+        val raw=requireNotNull(response["records"] as? List<*>);require(raw.size<=20)
+        val rows=raw.map{
+            val m=map(it)
+            val record=decode(m["record"],lease.hotelId,listOf(key.scope.propertyId))
+            require(record.key==key&&(before==null||record.revision<before))
+            FinanceWireContract.id(string(m,"actorId"))
+            val reason=if(record.fullProfile==null){require(!m.containsKey("reason"));null}
+                else string(m,"reason").also{v->VendorPolicy.auditReason(v,record.revision==1L)}
+            OperationalVendorHistoryRow(record,integer(m["changedAtMillis"],0),reason)
+        }
+        require(rows.zipWithNext().all{(a,b)->a.record.revision==b.record.revision+1})
+        require(response.containsKey("next"))
+        val next=response["next"]?.let{integer(it,1)}
+        require(next==null||rows.lastOrNull()?.record?.revision==next)
+        return OperationalVendorHistoryPage(rows,next)
+    }
+    suspend fun opening(lease:MasterSelection,key:VendorKey):VendorOpeningPreview? {
+        requireReadable(lease,key)
+        val r=gateway.call(lease,"stagingVendorOpening",target(key)+mapOf("action" to "READ","revision" to null))
+        require(r["state"]=="PREPARATION_ONLY"&&r.containsKey("record"))
+        return r["record"]?.let{decodeOpening(it,key)}
+    }
+    suspend fun saveOpening(lease:MasterSelection,key:VendorKey,operationId:String,draft:VendorOpeningPreview):VendorOpeningPreview {
+        requireWritable(lease,key);FinanceWireContract.id(operationId)
+        require(draft.revision in 1 until 9_007_199_254_740_991L&&draft.vendorRevision in 1 until 9_007_199_254_740_991L)
+        VendorOpeningPreviewPolicy.validate(draft)
+        val r=gateway.call(lease,"stagingVendorOpening",target(key)+mapOf(
+            "action" to "SAVE","expectedRevision" to draft.revision-1,"expectedVendorRevision" to draft.vendorRevision,
+            "operationId" to operationId,"draft" to mapOf("payablePaise" to draft.payablePaise,"advancePaise" to draft.advancePaise,
+                "effectiveDate" to draft.effectiveDate,"reference" to draft.reference,"reason" to draft.reason)))
+        require(r["state"]=="PREPARATION_ONLY")
+        val record=map(r["record"]);require(record["operationId"]==operationId)
+        return decodeOpening(record,key).also{require(it==draft)}
+    }
     companion object {
+        private fun decodeOpening(raw:Any?,key:VendorKey):VendorOpeningPreview {
+            val m=map(raw);require(m["state"]=="PREPARATION_ONLY"&&m["hotelId"]==key.scope.organizationId&&
+                m["propertyId"]==key.scope.propertyId&&m["vendorId"]==key.id)
+            val d=map(m["draft"])
+            fun amount(k:String):Long?{require(d.containsKey(k));return d[k]?.let{integer(it,0)}}
+            return VendorOpeningPreview(integer(m["revision"],1),integer(m["vendorRevision"],1),
+                amount("payablePaise"),amount("advancePaise"),string(d,"effectiveDate"),string(d,"reference"),string(d,"reason"))
+                .also(VendorOpeningPreviewPolicy::validate)
+        }
         private fun map(raw:Any?)=requireNotNull(raw as? Map<*,*>)
         private fun string(m:Map<*,*>,k:String)=requireNotNull(m[k] as? String)
         private fun bool(m:Map<*,*>,k:String)=requireNotNull(m[k] as? Boolean)
