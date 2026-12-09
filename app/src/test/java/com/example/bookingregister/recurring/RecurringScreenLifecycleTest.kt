@@ -70,4 +70,27 @@ class RecurringScreenLifecycleTest {
         assertFalse(s.canLink(s.detail()!!))
         assertThrows(IllegalArgumentException::class.java){s.startEdit(s.detail())}
     }
+
+    @Test fun boundedPreviewWorkloadRecordsHostTimingWithoutDeviceClaim(){
+        val s=setup();val sample=s.detail()!!
+        for(n in 1..99){
+            val key=RecurringKey(a,"recurring_load_"+n.toString().padStart(3,'0'))
+            val p=sample.profile.copy(name="Demo lease "+n)
+            val candidates=s.workspace.agreements.candidates(key,p)
+            s.workspace.agreements.save(key,"load-"+n,0,"demo-actor",day,"Synthetic load fixture",
+                AgreementChange.SaveDraft(p,AgreementReview(candidates,"Separate demo contract")))
+        }
+        s.back()
+        fun workload(){
+            val page=s.page()
+            assertEquals(20,page.rows.size);assertNotNull(page.nextAfterId)
+            page.rows.forEach{assertNotNull(s.nextPlanned(it));assertFalse(s.reviewRequired(it))}
+        }
+        repeat(5){workload()}
+        val ns=List(30){val start=System.nanoTime();workload();System.nanoTime()-start}.sorted()
+        println("RECURRING_HOST_TIMING rows=100 page=20 samples=30 p50_ns="+ns[14]+" p95_ns="+ns[28]+" max_ns="+ns.last())
+        var total=0
+        while(true){total+=s.page().rows.size;if(!s.hasNext())break;s.next()}
+        assertEquals(100,total)
+    }
 }

@@ -26,6 +26,7 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
     private val scroll=ScrollView(host).apply{isFillViewport=true;addView(body)}
     private val message=TextView(host).apply{accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE}
     private var rendering=false
+    private var pendingScroll:Int?=null
     private var dialog:androidx.appcompat.app.AlertDialog?=null
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     init{
@@ -52,6 +53,7 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
         p.addView(Button(host).apply{text=t;minimumHeight=dp(48);isEnabled=enabled;setOnClickListener{if(isEnabled&&isShown)action()}})
     }
     private fun field(p:LinearLayout,label:String,value:String,max:Int=500,change:(String)->Unit){
+        line(p,label)
         p.addView(EditText(host).apply{hint=label;contentDescription=label;isSingleLine=true;minimumHeight=dp(48)
             filters=arrayOf(InputFilter.LengthFilter(max));setText(value);doAfterTextChanged{change(it?.toString().orEmpty())}})
     }
@@ -65,8 +67,9 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
     }
     private fun money(p:Long)="₹"+BigDecimal.valueOf(p,2).toPlainString()
     private fun render(){
-        rendering=true;header.removeAllViews();body.removeAllViews()
         val s=vm.session
+        val restore=s?.scroll?:0
+        rendering=true;header.removeAllViews();body.removeAllViews()
         if(s==null){
             line(body,if(shared.error.value==true)"Demo data unavailable" else "Loading demo agreements…")
             if(shared.error.value==true)button(body,"Retry"){open()}
@@ -74,7 +77,17 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
         else if(s.actionEditor!=null)actionEditor(s,requireNotNull(s.actionEditor))
         else if(s.detail()!=null)detail(s,requireNotNull(s.detail()))
         else list(s)
-        val y=s?.scroll?:0;scroll.post{scroll.scrollTo(0,y);rendering=false}
+        pendingScroll=restore
+        requestLayout()
+    }
+    override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int){
+        super.onLayout(changed,l,t,r,b)
+        pendingScroll?.let{y->
+            scroll.scrollTo(0,y)
+            pendingScroll=null
+            vm.session?.scroll=scroll.scrollY
+        }
+        rendering=false
     }
     private fun list(s:RecurringScreenSession){
         val labels=listOf("Demo property A","Demo property B","All demo properties")
@@ -113,7 +126,12 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
         line(body,"Frequency: "+r.profile.schedule.frequency.name+" | First due: "+r.profile.schedule.firstDueDate)
         line(body,"Start: "+r.profile.schedule.startDate+" | End: "+(r.profile.schedule.endDate?:"Not set"))
         r.stopFrom?.let{line(body,"First excluded due: "+it)}
-        line(body,"Tax declaration: "+r.terms.last().tax.treatment.name+" / "+r.terms.last().tax.amountBasis.name)
+        val latest=r.terms.last()
+        line(body,"Latest configured terms from "+latest.effectiveDate+" — "+money(latest.amountPaise))
+        line(body,"Tax declaration: "+latest.tax.treatment.name+" / "+latest.tax.amountBasis.name)
+        line(body,"Declared rate: "+(latest.tax.declaredRateBps?.let{BigDecimal.valueOf(it.toLong(),2).toPlainString()+"%"}?:"Not declared"))
+        if(latest.tax.sacHsn.isNotEmpty())line(body,"SAC/HSN: "+latest.tax.sacHsn)
+        if(latest.tax.reviewNote.isNotEmpty())line(body,"Tax review note: "+latest.tax.reviewNote)
         line(body,"Reference: "+r.terms.last().reference)
         line(body,"Notes: "+r.profile.notes)
         button(body,"Edit draft",s.editable&&r.status==AgreementStatus.DRAFT){perform{s.startEdit(r)}}
