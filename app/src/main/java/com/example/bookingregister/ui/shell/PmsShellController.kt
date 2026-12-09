@@ -102,7 +102,7 @@ internal class PmsShellController(
             screen.open()
         } else catalogue?.visibility = View.GONE
         if (state.vendorsOpen) {
-            val screen = vendors ?: VendorScreenView(activity).also {
+            val screen = vendors ?: VendorScreenView(activity,openContracts=::openRecurring).also {
                 empty.addView(it, FrameLayout.LayoutParams(-1, -1))
                 vendors = it
             }
@@ -173,6 +173,7 @@ internal class PmsShellController(
     fun returnToBooking(): Boolean {
         if (state.catalogueOpen && catalogue?.backWithin() == true) return true
         if (state.recurringOpen && recurring?.backWithin() == true) return true
+        if (state.recurringOpen) { openVendors(); return true }
         if (state.vendorsOpen && vendors?.backWithin() == true) return true
         if (state.closeDemo()) { renderDestination(); renderProperty(); return true }
         if (state.destination == PmsDestination.BOOKING) return false

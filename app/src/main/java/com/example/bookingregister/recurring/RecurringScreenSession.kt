@@ -106,6 +106,7 @@ internal class RecurringScreenSession(
         return v.profile.typeCodes.filter{code->VendorPolicy.selectable(seed,v.key,prefs,v.profile,v.archived,code)&&
             !CataloguePolicy.effectiveType(seed,code,prefs).stockable}.sorted()
     }
+    fun department(e:RecurringDraftEditor)=CataloguePolicy.effectiveType(seed,e.typeCode,settings(e.key.scope)).department
     fun profile(e:RecurringDraftEditor):AgreementProfile{
         require(canEdit(e.key))
         require(e.typeCode in types(e)){"Choose an eligible vendor and expense type"}
@@ -195,6 +196,8 @@ internal class RecurringDraftEditor(val key:RecurringKey,val revision:Long,p:Agr
     val operationId="recurring-"+UUID.randomUUID()
     var vendorId=p?.vendorId.orEmpty()
     var typeCode=p?.typeCode.orEmpty()
+    var categoryCode=""
+    var showAdvanced=false
     var frequency=p?.schedule?.frequency?:RecurringFrequency.MONTHLY
     var endOfMonth=p?.schedule?.endOfMonth?:false
     var treatment=p?.initial?.tax?.treatment?:RecurringTaxTreatment.UNKNOWN

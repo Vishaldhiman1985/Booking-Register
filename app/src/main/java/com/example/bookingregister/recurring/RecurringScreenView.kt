@@ -31,7 +31,7 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
     init{
         orientation=VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8))
-        line(this,"Recurring Expense Master").textSize=20f
+        line(this,"Recurring Contracts").textSize=20f
         line(this,"DEMO — synthetic contractual forecasts only. Not posted expenses or balances. Resets when process ends.")
         addView(header);addView(message);addView(scroll,LayoutParams(-1,0,1f))
         scroll.setOnScrollChangeListener{_,_,y,_,_->if(!rendering)vm.session?.scroll=y}
@@ -159,18 +159,42 @@ internal class RecurringScreenView(private val host:AppCompatActivity):LinearLay
         if(s.successorNeedsCutoff())field(body,"Predecessor first excluded due (YYYY-MM-DD)",e.cutoff,10){e.cutoff=it}
         val vendors=s.vendors(e)
         button(body,"Vendor: "+(vendors.firstOrNull{it.key.id==e.vendorId}?.profile?.name?:"Choose vendor"),vendors.isNotEmpty()){
-            choose("Eligible demo vendors",vendors.map{it.profile.name}){e.vendorId=vendors[it].key.id;e.typeCode="";e.reviewed=emptySet()}
+            choose("Eligible demo vendors",vendors.map{it.profile.name}){e.vendorId=vendors[it].key.id;e.typeCode="";e.categoryCode="";e.reviewed=emptySet()}
         }
         if(vendors.isEmpty())line(body,"Assign an eligible non-stockable expense type to an active demo vendor in Vendor Master first.")
-        val types=s.types(e)
-        button(body,"Expense type: "+(s.seed.typesByCode[e.typeCode]?.second?.name?:"Choose type"),types.isNotEmpty()){
-            choose("Eligible classifications",types.map{s.seed.typesByCode[it]!!.second.name}){e.typeCode=types[it];e.reviewed=emptySet()}
+        val eligible=s.types(e)
+        val categories=s.seed.expense.categories.filter{c->c.types.any{it.code in eligible}}
+        val category=e.categoryCode.ifBlank{s.seed.typesByCode[e.typeCode]?.first?.code.orEmpty()}.ifBlank{categories.singleOrNull()?.code.orEmpty()}
+        button(body,"CA Category: "+(categories.firstOrNull{it.code==category}?.name?:"Choose category"),categories.isNotEmpty()){
+            choose("CA Categories",categories.map{it.name}){e.categoryCode=categories[it].code;e.typeCode="";e.reviewed=emptySet()}
         }
+        val types=eligible.filter{s.seed.typesByCode[it]?.first?.code==category}
+        button(body,"Expense type: "+(s.seed.typesByCode[e.typeCode]?.second?.name?:"Choose type"),types.isNotEmpty()){
+            choose("Eligible classifications",types.map{s.seed.typesByCode[it]!!.second.name}){e.typeCode=types[it];e.categoryCode=category;e.reviewed=emptySet()}
+        }
+        if(e.typeCode in types)line(body,"Department: "+s.department(e))
         val frequencies=RecurringFrequency.values()
         button(body,"Frequency: "+e.frequency.name){choose("Frequency",frequencies.map{it.name}){e.frequency=frequencies[it];e.reviewed=emptySet()}}
         button(body,"End of month: "+if(e.endOfMonth)"Yes" else "No",e.frequency!=RecurringFrequency.WEEKLY){perform{e.endOfMonth=!e.endOfMonth;e.reviewed=emptySet()}}
         taxControls(e)
-        e.fields.forEach{(k,v)->field(body,k,v){e.fields[k]=it;e.reviewed=emptySet()}}
+        listOf("Agreement name","Amount (₹)").forEach{k->field(body,k,e.fields.getValue(k)){e.fields[k]=it;e.reviewed=emptySet()}}
+        listOf("Start date (YYYY-MM-DD)","First due date (YYYY-MM-DD)","End date (optional)").forEach{k->
+            field(body,k,e.fields.getValue(k),10){e.fields[k]=it;e.reviewed=emptySet()}
+            button(body,"Choose "+when(k){"Start date (YYYY-MM-DD)"->"starting date";"First due date (YYYY-MM-DD)"->"first due date";else->"end date"}){
+                val date=runCatching{java.time.LocalDate.parse(e.fields.getValue(k))}.getOrDefault(s.today())
+                android.app.DatePickerDialog(host,{_,year,month,day->perform{
+                    val selected=java.time.LocalDate.of(year,month+1,day)
+                    e.fields[k]=selected.toString();e.reviewed=emptySet()
+                    if(k=="First due date (YYYY-MM-DD)"&&!e.endOfMonth)e.fields["Due day (1–31)"]=selected.dayOfMonth.toString()
+                }},date.year,date.monthValue-1,date.dayOfMonth).show()
+            }
+        }
+        val optional=LinearLayout(host).apply{orientation=VERTICAL;visibility=if(e.showAdvanced)VISIBLE else GONE}
+        button(body,"More contract details"){e.showAdvanced=!e.showAdvanced;optional.visibility=if(e.showAdvanced)VISIBLE else GONE}
+        e.fields.filterKeys{it !in setOf("Agreement name","Amount (₹)","Start date (YYYY-MM-DD)","First due date (YYYY-MM-DD)","End date (optional)")}.forEach{(k,v)->
+            field(optional,k,v){e.fields[k]=it;e.reviewed=emptySet()}
+        }
+        body.addView(optional)
         field(body,"Audit reason",e.reason,300){e.reason=it}
         field(body,"Duplicate review reason",e.reviewReason,300){e.reviewReason=it}
         button(body,"Preview schedule"){try{

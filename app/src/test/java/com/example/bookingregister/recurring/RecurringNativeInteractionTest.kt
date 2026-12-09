@@ -72,7 +72,9 @@ class RecurringNativeInteractionTest {
         v.workspace.vendors.save(key,"seed-recurring-ui",0,"",VendorMutation.Save(VendorProfile("Demo lease supplier",typeCodes=setOf(code))))
         ViewModelProvider(this)[RecurringScreenViewModel::class.java].attach(
             RecurringScreenSession(v.seed,v.scopes,v.workspace,catalogue::vendorSettings){today})
-        shell.openRecurring();layout(this)
+        findViewById<FrameLayout>(R.id.pmsEmptyDestination).descendants().filterIsInstance<VendorScreenView>().single()
+            .descendants().filterIsInstance<Button>().single{it.text.toString()=="Recurring Contracts"}.performClick()
+        layout(this)
         assertSame(v.workspace,session().workspace)
         return key to code
     }
@@ -85,6 +87,7 @@ class RecurringNativeInteractionTest {
             a.choose("Expense type: Choose type",a.session().seed.typesByCode.getValue(code).second.name)
             a.enter("Agreement name","Rotation lease");a.enter("Amount (₹)","100.01")
             a.enter("First due date (YYYY-MM-DD)","2027-01-31");a.enter("Due day (1–31)","31")
+            a.click("More contract details")
             a.enter("Fixed contract reason if required","Fixed demo contract")
             a.enter("Audit reason","Prepare rotation lease")
             a.scroll().scrollTo(0,240);val y=a.scroll().scrollY;assertTrue(y>0)
@@ -142,6 +145,8 @@ class RecurringNativeInteractionTest {
             assertEquals("fixture-property",a.shell.selectedPropertyId)
             assertEquals(5,footer.menu.size())
             a.shell.openRecurring();layout(a);assertSame(screen,a.screen())
+            assertTrue(a.shell.returnToBooking());layout(a)
+            assertEquals(View.VISIBLE,empty.descendants().filterIsInstance<VendorScreenView>().single().visibility)
             assertTrue(a.shell.returnToBooking());layout(a)
             assertEquals(View.VISIBLE,a.findViewById<View>(R.id.pmsBookingDestination).visibility)
         }finally{controller.pause().stop().destroy()}

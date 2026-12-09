@@ -31,7 +31,8 @@ internal class VendorScreenViewModel(private val worker: CoroutineDispatcher=Dis
 
 /** Native child of existing PMS shell, synthetic process-local values only. */
 internal class VendorScreenView(private val host: AppCompatActivity,
-    private val vm: VendorScreenViewModel=ViewModelProvider(host)[VendorScreenViewModel::class.java]
+    private val vm: VendorScreenViewModel=ViewModelProvider(host)[VendorScreenViewModel::class.java],
+ private val openContracts: () -> Unit = {}
 ): LinearLayout(host) {
     private val catalogue=ViewModelProvider(host)[CatalogueScreenViewModel::class.java]
     private val body=LinearLayout(host).apply { orientation=VERTICAL }
@@ -124,6 +125,7 @@ internal class VendorScreenView(private val host: AppCompatActivity,
     private fun renderRows(s:VendorScreenSession) {
         body.removeAllViews()
         if(!s.editable)line(body,"All demo properties — read only")
+        button(body,"Recurring Contracts"){openContracts()}
         button(body,"Add vendor",s.editable){perform { s.startEdit(null) }}
         val page=s.page()
         if(page.rows.isEmpty())line(body,"No matching vendors on this page")
