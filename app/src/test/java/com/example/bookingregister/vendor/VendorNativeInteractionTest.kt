@@ -60,7 +60,7 @@ class VendorShellHarnessActivity : AppCompatActivity() {
             putString("pms.destination","BOOKING")
             putString("pms.property","fixture-property")
         }
-        shell=PmsShellController(this,"fixture-hotel","fixture-user",saved){}
+        shell=PmsShellController(this,"fixture-hotel","fixture-user",saved,previewMasters=true){}
         shell.updateProperties(listOf(ManagedPropertyEntity(remoteId="fixture-property",
             hotelRemoteId="fixture-hotel",propertyName="Fixture property")))
     }
