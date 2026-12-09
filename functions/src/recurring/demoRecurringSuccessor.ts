@@ -2,6 +2,7 @@
 import { getFirestore,FieldValue } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { validateRecurringClassification } from "../catalogue/demoCataloguePreference";
 import { businessDate,check,date,exactKeys,hash,id,object } from "../finance/financeContract";
 import { authorizeVendor,vendorCollection } from "../vendor/demoVendorAccess";
@@ -49,8 +50,8 @@ export function successorTransition(old:AgreementRecord,successorId:string,p:Agr
     revision:1,status:"ACTIVE",profile:p,terms:[p.initial],stopFrom:null,predecessorId:old.agreementId,successorId:null};
   return {predecessor,successor};
 }
-export const demoRecurringSuccessor=onCall(async request=>{
-  demoOnly();if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
+const recurringSuccessorCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyRecurring();}
   const c=parse(request.data),s={hotelId:c.hotelId,propertyId:c.propertyId},db=getFirestore(),root=recurringRegistry(s);
   const collection=root.collection("agreements"),target=collection.doc(c.agreementId),nextRef=collection.doc(c.successorId);
@@ -119,3 +120,6 @@ export const demoRecurringSuccessor=onCall(async request=>{
     return {predecessor:recurringView(predecessor,true),successor:recurringView(successor,true),replay:false};
   });
 });
+
+export const demoRecurringSuccessor=recurringSuccessorCallable(demoOnly);
+export const stagingRecurringSuccessor=recurringSuccessorCallable(stagingMasterOnly);

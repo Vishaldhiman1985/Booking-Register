@@ -2,6 +2,7 @@
 import { getFirestore,Timestamp } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { id,object,exactKeys,check,date,paise } from "../finance/financeContract";
 import { authorizeVendor,vendorCollection } from "../vendor/demoVendorAccess";
 import { normalizedVendorName,storedVendor,validVendorType } from "../vendor/demoVendorProfile";
@@ -55,8 +56,8 @@ function parse(raw:unknown):Command{
     return {...key,action:"FORECAST",limit,from,through,afterSlot,expectedRevision:recurringRevision(v.expectedRevision,1)};
   }catch{throw new HttpsError("invalid-argument","Invalid recurring projection request.");}
 }
-export const demoRecurringPage=onCall(async request=>{
-  demoOnly();if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
+const recurringPageCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyRecurring();}
   const c=parse(request.data);
   return getFirestore().runTransaction(async tx=>{
@@ -125,3 +126,6 @@ export const demoRecurringPage=onCall(async request=>{
       classificationReviewRequired:await recurringReviewRequired(tx,r)};
   });
 });
+
+export const demoRecurringPage=recurringPageCallable(demoOnly);
+export const stagingRecurringPage=recurringPageCallable(stagingMasterOnly);

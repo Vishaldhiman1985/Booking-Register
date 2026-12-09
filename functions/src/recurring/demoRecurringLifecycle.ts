@@ -2,6 +2,7 @@
 import { getFirestore,FieldValue } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { validateRecurringClassification } from "../catalogue/demoCataloguePreference";
 import { businessDate,check,date,exactKeys,hash,id,object } from "../finance/financeContract";
 import { authorizeVendor,vendorCollection } from "../vendor/demoVendorAccess";
@@ -57,8 +58,8 @@ export function lifecycleTransition(old:AgreementRecord,action:Action,today:stri
       catch{blocked();}
   }
 }
-export const demoRecurringLifecycle=onCall(async request=>{
-  demoOnly();if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
+const recurringLifecycleCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyRecurring();}
   const c=parse(request.data),s={hotelId:c.hotelId,propertyId:c.propertyId},db=getFirestore(),root=recurringRegistry(s);
   const target=root.collection("agreements").doc(c.agreementId),next=c.expectedRevision+1;
@@ -125,3 +126,6 @@ export const demoRecurringLifecycle=onCall(async request=>{
     return {record:recurringView(record,true),replay:false};
   });
 });
+
+export const demoRecurringLifecycle=recurringLifecycleCallable(demoOnly);
+export const stagingRecurringLifecycle=recurringLifecycleCallable(stagingMasterOnly);

@@ -3148,3 +3148,9 @@ export { stagingVendorSearch } from "./vendor/demoVendorSearch";
 export { stagingVendorOpening } from "./vendor/demoVendorOpening";
 export { stagingVendorSave } from "./vendor/demoVendorSave";
 export { stagingVendorLifecycle } from "./vendor/demoVendorSave";
+
+// Configuration and forecast only; never create bills or financial postings.
+export { stagingRecurringDraft } from "./recurring/demoRecurringDraft";
+export { stagingRecurringLifecycle } from "./recurring/demoRecurringLifecycle";
+export { stagingRecurringSuccessor } from "./recurring/demoRecurringSuccessor";
+export { stagingRecurringPage } from "./recurring/demoRecurringPage";

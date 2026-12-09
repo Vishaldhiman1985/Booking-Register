@@ -2,6 +2,7 @@
 import { getFirestore,FieldValue } from "firebase-admin/firestore";
 import { HttpsError,onCall } from "firebase-functions/v2/https";
 import { demoOnly } from "../catalogue/demoCatalogueBoundary";
+import { stagingMasterOnly } from "../masters/stagingMasterBoundary";
 import { validateRecurringClassification } from "../catalogue/demoCataloguePreference";
 import { check,exactKeys,hash,id,object } from "../finance/financeContract";
 import { authorizeVendor,vendorCollection } from "../vendor/demoVendorAccess";
@@ -27,8 +28,8 @@ function parse(raw:unknown):Command{
       review:agreementReview(v.review,{hotelId:key.hotelId,propertyId:key.propertyId})};
   }catch{throw new HttpsError("invalid-argument","Invalid recurring draft request.");}
 }
-export const demoRecurringDraft=onCall(async request=>{
-  demoOnly();if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
+const recurringDraftCallable=(boundary:()=>void)=>onCall(async request=>{
+  boundary();if(!request.auth)throw new HttpsError("unauthenticated","Sign in required.");
   let uid:string;try{uid=id(request.auth.uid);}catch{denyRecurring();}
   const c=parse(request.data),s={hotelId:c.hotelId,propertyId:c.propertyId},db=getFirestore(),registry=recurringRegistry(s);
   const collection=registry.collection("agreements"),target=collection.doc(c.agreementId);
@@ -104,3 +105,6 @@ export const demoRecurringDraft=onCall(async request=>{
     return {record:recurringView(record,true),replay:false};
   });
 });
+
+export const demoRecurringDraft=recurringDraftCallable(demoOnly);
+export const stagingRecurringDraft=recurringDraftCallable(stagingMasterOnly);

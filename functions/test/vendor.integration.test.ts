@@ -835,3 +835,18 @@ test("staging vendor endpoints deny demo runtime before reading or writing",asyn
   }
   expect((await db.doc(path).get()).get("revision")).toBe(1);
 },30000);
+
+// A granted emulator user must still be denied at the operational environment boundary.
+test("staging recurring endpoints deny demo runtime without changing vendor or agreement history",async()=>{
+  const {c}=await linkedRecurringFixture();
+  const before=(await db.doc(agreementPath).get()).data();
+  const witness=(await db.doc(witnessPath).get()).data();
+  const vendor=(await db.doc(path).get()).data();
+  const f=getFunctions(c.app,"asia-south1");
+  for(const name of ["Draft","Lifecycle","Successor","Page"]){
+    await expect(httpsCallable(f,"stagingRecurring"+name)(agreementScope)).rejects.toMatchObject({code:"functions/failed-precondition"});
+  }
+  expect((await db.doc(agreementPath).get()).data()).toEqual(before);
+  expect((await db.doc(witnessPath).get()).data()).toEqual(witness);
+  expect((await db.doc(path).get()).data()).toEqual(vendor);
+},30000);
