@@ -6,7 +6,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { Timestamp, collection, deleteDoc, doc, getDoc, getDocs, setDoc } from "firebase/firestore";
+import { Timestamp, deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, test } from "vitest";
 
 const PROJECT_ID = "demo-booking-register";
@@ -152,29 +152,4 @@ describe("firestore.rules", () => {
       roomName: "Renamed safely",
     }));
   });
-  test("new server-owned finance paths deny direct reads and writes for every client role", async () => {
-    const paths = [
-      "hotels/hotel-a/financeProperties/p/events/e",
-      "hotels/hotel-a/financeProperties/p/reversalGuards/e",
-      "hotels/hotel-a/financeProperties/p/periods/2030-04",
-      "hotels/hotel-a/financeProperties/p/fixtureSources/s",
-      "hotels/hotel-a/financeOperations/op",
-      "hotelAccounts/hotel-a/financeGrants/owner/properties/p",
-    ];
-    for (const [uid,role] of [["owner","OWNER"],["manager","MANAGER"],["staff","STAFF"]])
-      await seedHotel("hotel-a",uid,{role});
-    await seedHotel("hotel-b","other",{role:"OWNER"});
-    await env.withSecurityRulesDisabled(async context => {
-      for(const path of paths) await setDoc(doc(context.firestore(),path),{hotelId:"hotel-a",propertyId:"p"});
-    });
-    for(const context of [env.unauthenticatedContext(),...["owner","manager","staff","other"].map(uid=>env.authenticatedContext(uid))]) {
-      const db=context.firestore();
-      for(const path of paths) {
-        await assertFails(getDoc(doc(db,path)));
-        await assertFails(getDocs(collection(db,path.split("/").slice(0,-1).join("/"))));
-        await assertFails(setDoc(doc(db,path),{hotelId:"hotel-a",propertyId:"p"}));
-        await assertFails(deleteDoc(doc(db,path)));
-      }
-    }
-  }, 30000);
 });

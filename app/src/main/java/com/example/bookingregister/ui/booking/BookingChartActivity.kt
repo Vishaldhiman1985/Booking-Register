@@ -12,9 +12,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
@@ -69,11 +66,8 @@ import com.example.bookingregister.ui.payments.PaymentsActivity
 import com.example.bookingregister.ui.reporting.RevenueReportActivity
 import com.example.bookingregister.ui.login.LoginActivity
 import com.example.bookingregister.ui.views.BookingChartView
-import com.example.bookingregister.ui.shell.PmsPerformanceMarker
-import androidx.core.view.doOnPreDraw
+import com.example.bookingregister.ui.views.BookingDaysProvider
 import com.example.bookingregister.ui.shell.PmsShellController
-import com.example.bookingregister.ui.shell.PmsConnectivityLabel
-import com.example.bookingregister.ui.shell.configurePmsShellWindow
 import com.example.bookingregister.room.domain.RoomLifecycleStatus
 import com.example.bookingregister.source.domain.DefaultBookingSourceCatalog
 import com.google.android.material.button.MaterialButton
@@ -158,43 +152,12 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
     private var syncStatusDialog: AlertDialog? = null
     private lateinit var gstRepository: GstRepository
     private lateinit var pmsShell: PmsShellController
-    private lateinit var startupMarker: PmsPerformanceMarker
     private var pendingViewport: FloatArray? = null
-    private val connectivityManager by lazy { getSystemService(ConnectivityManager::class.java) }
-    private var networkCallbackRegistered = false
-    private val connectivityCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = refreshConnectivity()
-        override fun onLost(network: Network) = refreshConnectivity()
-        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
-            refreshConnectivity()
-    }
-
-    private fun refreshConnectivity() {
-        runOnUiThread {
-            if (networkCallbackRegistered && ::titleView.isInitialized && !isFinishing && !isDestroyed) {
-                updateSyncIndicator()
-            }
-        }
-    }
-
-    private fun validatedInternet(): Boolean? {
-        val manager = connectivityManager ?: return null
-        return try {
-            val network = manager.activeNetwork ?: return false
-            manager.getNetworkCapabilities(network)
-                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        } catch (_: SecurityException) {
-            null
-        }
-    }
 
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val createStarted = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
-        startupMarker = PmsPerformanceMarker(packageName, "booking", createStarted)
-        startupMarker.mark("super_create")
 
         val hotelRemoteId = intent.getStringExtra(EXTRA_HOTEL_REMOTE_ID)
         if (hotelRemoteId.isNullOrBlank()) {
@@ -208,10 +171,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         repository = BookingRepository(applicationContext, lifecycleScope, hotelRemoteId)
         gstRepository = GstRepository(AppDatabase.getInstance(applicationContext), hotelRemoteId)
         foodBillingRepository = FoodBillingRepository(applicationContext, lifecycleScope, hotelRemoteId)
-        startupMarker.mark("repositories_created")
         setContentView(R.layout.activity_booking_chart)
-        startupMarker.mark("layout_inflated")
-        configurePmsShellWindow()
         verifyAccessInBackground(hotelRemoteId)
 
         titleView = findViewById(R.id.tvBookingChartHeading)
@@ -220,8 +180,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         }
         chartView = findViewById<BookingChartView>(R.id.bookingChartView).apply {
             setListener(this@BookingChartActivity)
-            // The current renderer owns its date range; setDays ignores the input list.
-            setDays(emptyList())
+            setDays(BookingDaysProvider().getDaysList())
         }
         chartLoadingView = findViewById(R.id.chartLoadingView)
         val userId = FirebaseAuth.getInstance().currentUser?.uid
@@ -251,14 +210,10 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         revenueSummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_REVENUE) }
         occupancySummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_OCCUPANCY) }
         balanceSummaryButton.setOnClickListener { openLegacyReport(RevenueReportActivity.KIND_BALANCE) }
-        startupMarker.mark("shell_bound")
-        window.decorView.doOnPreDraw { startupMarker.mark("first_pre_draw") }
         observeLocalData()
-        startupMarker.mark("observers_registered")
         repository.startRealtimeSync()
         foodBillingRepository.startRealtimeSync()
         startAutoHealSyncLoop()
-        startupMarker.mark("sync_started")
 
         lifecycleScope.launch {
             val isFirstTime = !repository.hasHotel()
@@ -281,7 +236,6 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         if (pendingViewport == null) {
             chartView.post { chartView.scrollToDay(chartView.getTodayColumnIndex()) }
         }
-        startupMarker.mark("create_complete")
     }
 
     private fun openLegacyReport(kind: String) {
@@ -307,30 +261,6 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         }
         super.onDestroy()
     }
-    override fun onStart() {
-        super.onStart()
-        if (!::titleView.isInitialized) return
-        if (!networkCallbackRegistered) {
-            try {
-                connectivityManager?.let {
-                    it.registerDefaultNetworkCallback(connectivityCallback)
-                    networkCallbackRegistered = true
-                }
-            } catch (_: SecurityException) {
-                // Unknown connectivity must not be presented as a fresh cloud sync.
-            }
-        }
-        updateSyncIndicator()
-    }
-
-    override fun onStop() {
-        if (networkCallbackRegistered) {
-            networkCallbackRegistered = false
-            connectivityManager?.unregisterNetworkCallback(connectivityCallback)
-        }
-        super.onStop()
-    }
-
     override fun onResume() {
         super.onResume()
         refreshOpenBookingDialogFolioData()
@@ -623,14 +553,12 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
     private fun revealDashboard() {
         if (dashboardRevealed) return
         dashboardRevealed = true
-        startupMarker.mark("dashboard_render_complete")
         chartLoadingView.animate()
             .alpha(0f)
             .setDuration(160L)
             .withEndAction {
                 chartLoadingView.visibility = View.GONE
                 chartLoadingView.alpha = 1f
-                startupMarker.mark("dashboard_overlay_removed")
             }
             .start()
     }
@@ -639,9 +567,7 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
         showPropertyMenuDialog(
             title = "Menu",
             subtitle = "Manage your hotel",
-            actions = listOfNotNull(
-                if (pmsShell.catalogueAvailable) PropertyMenuAction("Global Catalogue", "Shared expense types and items") { pmsShell.openCatalogue() } else null,
-                if (pmsShell.catalogueAvailable) PropertyMenuAction("Vendors", "Property suppliers and contracts") { pmsShell.openVendors() } else null,
+            actions = listOf(
                 PropertyMenuAction("Organization", "Hotel name and contact") { showHotelDialog() },
                 PropertyMenuAction("Properties", "Rooms, billing and settings") { showPropertiesDialog() },
                 PropertyMenuAction("Manage orders", "Restaurant orders") {
@@ -2845,16 +2771,19 @@ class BookingChartActivity : AppCompatActivity(), BookingChartView.Listener {
 
     private fun updateSyncIndicator() {
         val hotelName = currentHotel?.hotelName?.takeIf { it.isNotBlank() } ?: "Booking Register"
-        val label = PmsConnectivityLabel.label(validatedInternet()) {
-            PmsConnectivityLabel.label(
-                internetValidated = true,
-                networkSyncError = hasNetworkSyncIssue(),
-                syncFailure = isActionableSyncError(realtimeSyncError) || hasActionableSyncFailure(),
-                pending = currentSyncStates().any { it == "PENDING" }
-            )
+        val allSyncStates = currentSyncStates()
+
+        val hasFailed = hasActionableSyncFailure()
+        val hasPending = allSyncStates.any { it == "PENDING" }
+        val hasRealtimeError = isActionableSyncError(realtimeSyncError)
+        val hasNetworkIssue = hasNetworkSyncIssue()
+
+        titleView.text = when {
+            hasNetworkIssue -> "$hotelName\nOffline"
+            hasRealtimeError || hasFailed -> "$hotelName\nSync issue"
+            hasPending -> "$hotelName\nSyncing..."
+            else -> "$hotelName\nSynced"
         }
-        val title = "$hotelName\n$label"
-        if (titleView.text.toString() != title) titleView.text = title
 
         refreshOpenSyncStatusDialog()
     }

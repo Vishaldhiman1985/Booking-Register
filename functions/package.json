@@ -4,7 +4,7 @@
   "private": true,
   "main": "lib/index.js",
   "scripts": {
-    "build": "tsc && node scripts/package-catalogue.cjs",
+    "build": "tsc",
     "serve": "npm run build && firebase emulators:start --only functions,firestore,auth",
     "test": "npm run test:emulators",
     "test:emulators": "npm run build && npx firebase-tools@latest emulators:exec --project demo-booking-register --config ../firebase.json --only auth,firestore,functions \"npx vitest run --reporter=verbose --fileParallelism=false\"",

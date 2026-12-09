@@ -21,27 +21,6 @@ class PmsShellStateTest {
         }
     }
 
-    @Test fun catalogueRouteIsStagingOnlyAndPreservesPreviousDestination() {
-        val state = PmsShellState(PmsDestination.PURCHASE, "p1")
-        assertFalse(state.openCatalogue(false))
-        assertFalse(state.catalogueOpen)
-        assertTrue(state.openCatalogue(true))
-        assertTrue(state.catalogueOpen)
-        assertEquals(PmsDestination.PURCHASE, state.destination)
-        assertEquals("p1", state.propertyId)
-        assertTrue(state.closeCatalogue())
-        assertFalse(state.closeCatalogue())
-        assertEquals(PmsDestination.PURCHASE, state.destination)
-    }
-
-    @Test fun footerNavigationClosesCatalogueWithoutChangingProperty() {
-        val state = PmsShellState(PmsDestination.BOOKING, "p1")
-        state.openCatalogue(true)
-        state.navigate(PmsDestination.BOOKING)
-        assertFalse(state.catalogueOpen)
-        assertEquals("p1", state.propertyId)
-    }
-
     @Test fun rejectUnknownProperty() {
         val state = PmsShellState()
         assertFalse(state.selectProperty("p1"))

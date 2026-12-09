@@ -6,9 +6,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Bundle
-import android.os.SystemClock
-import androidx.core.view.doOnPreDraw
-import com.example.bookingregister.ui.shell.PmsPerformanceMarker
 import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
@@ -74,8 +71,6 @@ class RevenueReportActivity : AppCompatActivity() {
     }
 
     private lateinit var content: LinearLayout
-    private lateinit var performanceMarker: PmsPerformanceMarker
-    private var firstSnapshotRecorded = false
     private lateinit var propertySpinner: Spinner
 
     private var hotelRemoteId: String = ""
@@ -105,7 +100,6 @@ class RevenueReportActivity : AppCompatActivity() {
     private var reportKind: ReportKind = ReportKind.REVENUE
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val createStarted = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -122,7 +116,6 @@ class RevenueReportActivity : AppCompatActivity() {
             return
         }
 
-        performanceMarker = PmsPerformanceMarker(packageName, "report_" + reportKind.name.lowercase(Locale.ROOT), createStarted)
         hotelRemoteId = requestedHotelRemoteId
         // Existing property choices validate this initial UI filter.
         selectedPropertyKey = intent.getStringExtra(EXTRA_INITIAL_PROPERTY_ID) ?: ALL_PROPERTIES_KEY
@@ -132,8 +125,6 @@ class RevenueReportActivity : AppCompatActivity() {
             hotelRemoteId = hotelRemoteId
         )
         setContentView(buildRoot())
-        performanceMarker.mark("create_complete")
-        window.decorView.doOnPreDraw { performanceMarker.mark("first_pre_draw") }
 
         loadReportingSnapshot()
     }
@@ -271,10 +262,6 @@ class RevenueReportActivity : AppCompatActivity() {
                 rebuildPropertyChoices(raw)
                 applyPropertyScope()
                 render()
-                if (!firstSnapshotRecorded) {
-                    firstSnapshotRecorded = true
-                    performanceMarker.mark("snapshot_render_complete")
-                }
             } catch (error: Throwable) {
                 if (error is CancellationException) throw error
                 if (!::content.isInitialized) return@launch

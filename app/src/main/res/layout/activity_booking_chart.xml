@@ -3,8 +3,8 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:id="@+id/pmsShellRoot"
-    android:background="@android:color/white">
+    android:background="#F5F5F5"
+    android:fitsSystemWindows="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -14,24 +14,23 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="@dimen/pms_ribbon_height"
-            android:background="@color/pms_ribbon"
+            android:background="@color/pms_brand"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="8dp">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnMenu"
-                android:layout_width="52dp"
+                android:layout_width="56dp"
                 android:layout_height="@dimen/pms_touch_target"
-                android:insetTop="6dp"
-                android:insetBottom="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:padding="0dp"
                 android:text="@string/pms_menu"
-                android:textSize="12sp"
                 android:textAllCaps="false"
                 android:textColor="@color/pms_brand"
-                app:backgroundTint="@color/pms_ribbon_control"
+                app:backgroundTint="@android:color/white"
                 app:cornerRadius="@dimen/pms_radius" />
 
             <TextView
@@ -45,7 +44,7 @@
                 android:maxLines="2"
                 android:paddingHorizontal="8dp"
                 android:text="@string/pms_title"
-                android:textColor="@color/pms_ribbon_text"
+                android:textColor="@android:color/white"
                 android:textSize="15sp" />
 
             <com.google.android.material.button.MaterialButton
@@ -53,8 +52,8 @@
                 android:layout_width="112dp"
                 android:layout_height="@dimen/pms_touch_target"
                 android:ellipsize="end"
-                android:insetTop="6dp"
-                android:insetBottom="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
                 android:maxLines="1"
                 android:minWidth="0dp"
                 android:paddingHorizontal="6dp"
@@ -62,7 +61,7 @@
                 android:textAllCaps="false"
                 android:textColor="@color/pms_brand"
                 android:textSize="12sp"
-                app:backgroundTint="@color/pms_ribbon_control"
+                app:backgroundTint="@android:color/white"
                 app:cornerRadius="@dimen/pms_radius" />
         </LinearLayout>
 
@@ -271,11 +270,6 @@
                 android:background="@android:color/white"
                 android:visibility="gone" />
         </FrameLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/pms_divider" />
 
         <com.google.android.material.bottomnavigation.BottomNavigationView
             android:id="@+id/pmsFooter"
