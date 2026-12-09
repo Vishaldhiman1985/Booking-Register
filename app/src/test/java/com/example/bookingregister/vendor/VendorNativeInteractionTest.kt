@@ -14,7 +14,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.bookingregister.R
-import com.example.bookingregister.catalogue.CatalogueScreenView
+import com.example.bookingregister.catalogue.GlobalCatalogueScreenView
+import com.example.bookingregister.catalogue.GlobalCatalogueViewModel
 import com.example.bookingregister.catalogue.CatalogueScreenViewModel
 import com.example.bookingregister.data.entities.ManagedPropertyEntity
 import com.example.bookingregister.ui.shell.PmsShellController
@@ -48,6 +49,11 @@ class VendorShellHarnessActivity : AppCompatActivity() {
             override fun <T:ViewModel> create(modelClass:Class<T>):T =
                 CatalogueScreenViewModel(Dispatchers.Main.immediate) as T
         })[CatalogueScreenViewModel::class.java]
+        ViewModelProvider(this,object:ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T:ViewModel> create(modelClass:Class<T>):T =
+                GlobalCatalogueViewModel(Dispatchers.Main.immediate) as T
+        })[GlobalCatalogueViewModel::class.java]
         val saved=savedInstanceState ?: Bundle().apply {
             putString("pms.hotel","fixture-hotel")
             putString("pms.user","fixture-user")
@@ -107,7 +113,12 @@ class VendorNativeInteractionTest {
             assertFalse(property.isEnabled);assertEquals(View.INVISIBLE,booking.visibility)
             a.shell.openCatalogue();layout(a)
             assertEquals(View.GONE,screen.visibility)
-            assertEquals(View.VISIBLE,empty.descendants().filterIsInstance<CatalogueScreenView>().single().visibility)
+            assertEquals(View.VISIBLE,empty.descendants().filterIsInstance<GlobalCatalogueScreenView>().single().visibility)
+            assertTrue(property.isEnabled)
+            assertEquals("fixture-property",a.shell.selectedPropertyId)
+            val catalogue=ViewModelProvider(a)[GlobalCatalogueViewModel::class.java]
+            assertEquals("CA Categories",catalogue.page.value?.title)
+            assertEquals(18,catalogue.page.value?.rows?.size)
             a.open();assertSame(screen,a.screen())
             footer.selectedItemId=R.id.pmsNavPurchase
             assertEquals(View.GONE,screen.visibility);assertTrue(property.isEnabled)
